@@ -245,21 +245,23 @@ public static class PokemonHistoryService
     }
 
     [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "PKHeX.Core is consumed whole.")]
-    private static IEnumerable<string> RibbonNames(PKM pk) =>
+    internal static IEnumerable<string> RibbonNames(PKM pk) =>
         RibbonInfo.GetRibbonInfo(pk).Where(r => r.HasRibbon || r.RibbonCount > 0).Select(r => r.Name);
 
-    private static void SetMoves(PKM into, PKM from)
+    internal static void SetMoves(PKM into, PKM from)
     {
         into.Move1 = from.Move1; into.Move2 = from.Move2; into.Move3 = from.Move3; into.Move4 = from.Move4;
         into.Move1_PPUps = from.Move1_PPUps; into.Move2_PPUps = from.Move2_PPUps;
         into.Move3_PPUps = from.Move3_PPUps; into.Move4_PPUps = from.Move4_PPUps;
     }
 
-    private static ushort[] Moves(PKM pk) => [pk.Move1, pk.Move2, pk.Move3, pk.Move4];
+    internal static ushort[] Moves(PKM pk) => [pk.Move1, pk.Move2, pk.Move3, pk.Move4];
 
-    private static int[] Evs(PKM pk) => [pk.EV_HP, pk.EV_ATK, pk.EV_DEF, pk.EV_SPA, pk.EV_SPD, pk.EV_SPE];
+    internal static int[] Evs(PKM pk) => [pk.EV_HP, pk.EV_ATK, pk.EV_DEF, pk.EV_SPA, pk.EV_SPD, pk.EV_SPE];
 
-    private static string Name(ushort species) => Label(Strings.Value.specieslist, species);
+    internal static string Name(ushort species) => Label(Strings.Value.specieslist, species);
 
-    private static string Label(string[] list, int index) => (uint)index < (uint)list.Length ? list[index] : $"#{index}";
+    internal static string MoveName(ushort move) => Label(Strings.Value.movelist, move);
+
+    internal static string Label(string[] list, int index) => (uint)index < (uint)list.Length ? list[index] : $"#{index}";
 }

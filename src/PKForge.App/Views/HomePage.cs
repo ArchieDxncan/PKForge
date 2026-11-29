@@ -17,6 +17,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     private HorizontalStackLayout _shelfItems = null!;
     private int _shelfIndex = -1;
     private DsCard[] _cards = [];
+    private DsCard _home = null!;
     private readonly StatusToast _toast = new();
     private int _zone;       // 0 = game shelf, 1 = the destination cards
     private int _cardIndex;
@@ -93,19 +94,22 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var park = new DsCard("park", "Poképark") { Tapped = () => _ = PushParkAsync() };
         var events = new DsCard("events", "Events") { Tapped = () => _ = ShowEventsMenuAsync() };
         var settings = new DsCard("settings", "Settings") { Tapped = () => _ = ShowSettingsAsync() };
-        _cards = [bank, saves, autopilot, park, events, settings];
+        _home = new DsCard("storage", "HOME") { Tapped = () => _ = ShowHomeTrackerAsync() };
+        var home = _home;
+        _cards = [bank, home, saves, autopilot, park, events, settings];
         foreach (var card in _cards) BlockNativeFocus(card);
         var cards = new Grid
         {
             ColumnSpacing = 10,
-            ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star)],
-            Children = { bank, saves, autopilot, park, events, settings },
+            ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star)],
+            Children = { bank, home, saves, autopilot, park, events, settings },
         };
-        Grid.SetColumn(saves, 1);
-        Grid.SetColumn(autopilot, 2);
-        Grid.SetColumn(park, 3);
-        Grid.SetColumn(events, 4);
-        Grid.SetColumn(settings, 5);
+        Grid.SetColumn(home, 1);
+        Grid.SetColumn(saves, 2);
+        Grid.SetColumn(autopilot, 3);
+        Grid.SetColumn(park, 4);
+        Grid.SetColumn(events, 5);
+        Grid.SetColumn(settings, 6);
 
         var body = new Grid
         {
@@ -269,6 +273,44 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     /// <summary>A short line in Home's toast (a widget's target that is gone, say).</summary>
     internal void Notice(string text) => _toast.Show(text);
 
+    private static HomeTrackerService? HomeTracker => IPlatformApplication.Current?.Services.GetService<HomeTrackerService>();
+
+    /// <summary>The HOME card says how many HOME copies are behind, and a new change is said once.</summary>
+    private void OnHomeTrackerChanged()
+    {
+        if (HomeTracker is not { } tracker) return;
+        var waiting = tracker.NeedingAttention;
+        _home.SetText(waiting > 0 ? $"HOME · {waiting}" : "HOME");
+        if (tracker.TakeNotice() is { } notice) _toast.Show(notice);
+    }
+
+    /// <summary>
+    /// The HOME card's count from the last check, then a quiet new check when that one is over
+    /// half an hour old (after the shelf's own scan, never beside it): coming back from playing
+    /// shows what changed without opening HOME.
+    /// </summary>
+    private async Task RefreshHomeTrackerAsync()
+    {
+        if (HomeTracker is not { } tracker) return;
+        OnHomeTrackerChanged();
+        if (tracker.Store.Entries().Count == 0) return;
+        var last = tracker.Statuses.Count > 0 ? tracker.Statuses.Max(s => s.CheckedUtc) : DateTimeOffset.MinValue;
+        if (DateTimeOffset.UtcNow - last < TimeSpan.FromMinutes(30)) return;
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        if (_viewModel.IsBusy || !_isAppearing) return;
+        try { await tracker.CheckAsync(); }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            AppLog.Warn("home", $"The background HOME check failed: {error.Message}");
+        }
+    }
+
+    private async Task ShowHomeTrackerAsync()
+    {
+        await HomeTrackerMenu.ShowAsync(_hostGrid, text => _viewModel.Status = text);
+        OnHomeTrackerChanged();
+    }
+
     protected override void OnAppearing()
     {
         base.OnAppearing();
@@ -294,7 +336,9 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             _viewModel.LinkReported += OnLinkReported;
             _viewModel.NoticeRaised += _toast.Show;
             _viewModel.PropertyChanged += OnViewModelChanged;
+            if (HomeTracker is { } tracker) tracker.Changed += OnHomeTrackerChanged;
             _eventsSubscribed = true;
+            _ = RefreshHomeTrackerAsync();
             // The PKForge folder syncs once per launch, then on resume and after data writes:
             // coming back to Home (from the boxes, the Bank, the park) is neither.
             IPlatformApplication.Current?.Services.GetService<PkforgeFolder>()?.Start(syncNow: !_folderSyncedThisLaunch);
@@ -394,6 +438,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             _viewModel.LinkReported -= OnLinkReported;
             _viewModel.NoticeRaised -= _toast.Show;
             _viewModel.PropertyChanged -= OnViewModelChanged;
+            if (HomeTracker is { } tracker) tracker.Changed -= OnHomeTrackerChanged;
             _eventsSubscribed = false;
         }
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Remove(this);

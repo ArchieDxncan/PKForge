@@ -329,6 +329,9 @@ public sealed class DsCard : Grid
 
     public Action? Tapped { get; set; }
 
+    /// <summary>Changes the card's label (the HOME card's count).</summary>
+    public void SetText(string text) => _label.Text = text;
+
     public DsCard(DsIcon icon, string label, double height = 88)
         : this((DsIcon?)icon, null, label, height) { }
 

@@ -49,3 +49,6 @@ src/PKForge.App/Resources/Raw/sgdb.key
 /docs/*.md
 dist-diagnostic/
 dist/
+
+# Third-party code kept for reference while porting (not built)
+research/

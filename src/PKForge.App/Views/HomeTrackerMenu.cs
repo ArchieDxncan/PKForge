@@ -1,0 +1,391 @@
+using PKForge.App.Services;
+using PKForge.App.ViewModels;
+using PKForge.Domain;
+using PKForge.Engine.Home;
+using PKForge.Infrastructure;
+
+namespace PKForge.App.Views;
+
+/// <summary>
+/// The HOME section, from Home's HOME card: the player's Pokémon HOME as last read (read only),
+/// what changed in the games since each HOME copy, and the ways in: the HOME-Live-Plugin's dump
+/// folder, or a read off the Switch. A HOME Pokémon opens to its links: copy it into a game or
+/// the Bank, compare a game copy with HOME's, confirm or make a link, or build an updated copy
+/// for HOME. Nothing here writes to HOME.
+/// </summary>
+public static class HomeTrackerMenu
+{
+    private static HomeTrackerService Service => IPlatformApplication.Current!.Services.GetRequiredService<HomeTrackerService>();
+
+    public static async Task ShowAsync(Grid host, Action<string> status)
+    {
+        while (true)
+        {
+            var service = Service;
+            var entries = service.Store.Entries();
+            var statuses = service.Statuses;
+            var changed = statuses.Count(s => s.State == HomeLinkState.ChangedInGame);
+            var unconfirmed = statuses.Count(s => s.State == HomeLinkState.Unconfirmed);
+            var linkedCount = statuses.Select(s => s.Link.Tracker).Distinct().Count();
+            var lastRead = entries.Count > 0 ? entries.Max(e => e.LastSeenUtc).ToLocalTime().ToString("MMM d, HH:mm") : null;
+            var message = entries.Count == 0
+                ? "PKForge reads your Pokémon HOME, never writes to it. Dump it with HOME-Live-Plugin in PKHeX and link the folder, or read it straight off a Switch running sys-botbase."
+                : $"{entries.Count} Pokémon in HOME, last read {lastRead}. {linkedCount} found in your games" +
+                  (changed > 0 ? $", {changed} changed there since their HOME copy." : ".");
+
+            var options = new List<PadOption>();
+            if (changed > 0) options.Add(new($"Changed in game ({changed})", IconPath: "update", Detail: "Their HOME copies are behind: re-import them to HOME."));
+            if (unconfirmed > 0) options.Add(new($"To confirm ({unconfirmed})", IconPath: "check", Detail: "Gen 1–2 Pokémon that are likely HOME ones."));
+            if (entries.Count > 0)
+            {
+                options.Add(new($"Browse HOME ({entries.Count})", IconPath: "storage", Detail: "By HOME box, with where each one is in your games."));
+                options.Add(new("Check games now", IconPath: "refresh", Detail: "Reads every game on Home and the Bank, and compares."));
+            }
+            options.Add(service.DumpFolderName is { } folder
+                ? new($"Import dumps ({folder})", IconPath: "import", Detail: "Reads the HOME-Live-Plugin files in the linked folder again.")
+                : new("Link the HOME dump folder…", IconPath: "folder", Detail: "The folder HOME-Live-Plugin dumped .ph4/.eh4 files into."));
+            options.Add(new("Read HOME from the Switch…", IconPath: "download", Detail: "Over Wi-Fi, with sys-botbase running and HOME open."));
+            if (service.DumpFolderName is not null) options.Add(new("Unlink the dump folder", IconPath: "unlink"));
+            options.Add(new("How HOME tracking works", IconPath: "info"));
+
+            var choice = await PadMenu.ShowAsync(host, "Pokémon HOME", message, [.. options]);
+            if (choice is null) return;
+            if (choice.StartsWith("Changed in game", StringComparison.Ordinal))
+                await ListAsync(host, "Changed in game", statuses.Where(s => s.State == HomeLinkState.ChangedInGame).Select(s => s.Link.Tracker), status);
+            else if (choice.StartsWith("To confirm", StringComparison.Ordinal))
+                await ListAsync(host, "To confirm", statuses.Where(s => s.State == HomeLinkState.Unconfirmed).Select(s => s.Link.Tracker), status);
+            else if (choice.StartsWith("Browse HOME", StringComparison.Ordinal)) await BrowseAsync(host, status);
+            else if (choice == "Check games now") await CheckAsync(host, status);
+            else if (choice.StartsWith("Import dumps", StringComparison.Ordinal)) await ImportAsync(host, status);
+            else if (choice == "Link the HOME dump folder…")
+            {
+                if (await service.LinkDumpFolderAsync()) await ImportAsync(host, status);
+            }
+            else if (choice == "Read HOME from the Switch…") await ReadSwitchAsync(host, status);
+            else if (choice == "Unlink the dump folder") service.UnlinkDumpFolder();
+            else if (choice == "How HOME tracking works") await PadMenu.ShowAsync(host, "HOME tracking", Explanation, "OK");
+        }
+    }
+
+    private const string Explanation =
+        "PKForge keeps its own copy of every Pokémon in your HOME, read from HOME-Live-Plugin dumps or off the Switch. It never writes to HOME.\n\n" +
+        "Copy a HOME Pokémon into any game (even Black or Ruby) and PKForge remembers the two belong together. It also finds HOME Pokémon already in your games: the same encryption constant and PID, or for Gen 3–5 games the PID HOME keeps as its encryption constant, with the same IDs and IVs. Gen 1–2 Pokémon keep no PID, so those are only likely matches you confirm.\n\n" +
+        "When a game copy levels up, evolves, learns moves or earns EVs, HOME shows it under Changed in game. After Pokémon Bank closes (26 February 2027) an old game cannot send it to HOME again, so PKForge can build an updated copy for a Switch game, keeping its HOME tracker, to deposit from there. That copy is generated, not an official transfer: HOME may refuse or flag it.";
+
+    // ── Lists ────────────────────────────────────────────────────────────────
+
+    private static async Task BrowseAsync(Grid host, Action<string> status)
+    {
+        while (true)
+        {
+            var boxes = Service.Store.Entries().GroupBy(e => e.Box).OrderBy(g => g.Key ?? int.MaxValue).ToArray();
+            var options = boxes.Select(g => new PadOption(g.Key is { } box ? $"Box {box + 1}" : "Unsorted",
+                IconPath: "box", Detail: $"{g.Count()} Pokémon")).ToArray();
+            var choice = await PadMenu.ShowAsync(host, "HOME boxes", "Dumps without box folders land in Unsorted.", options);
+            if (choice is null) return;
+            var picked = boxes.First(g => (g.Key is { } box ? $"Box {box + 1}" : "Unsorted") == choice);
+            await ListAsync(host, choice, picked.OrderBy(e => e.Slot ?? 99).Select(e => e.Tracker), status);
+        }
+    }
+
+    private static async Task ListAsync(Grid host, string title, IEnumerable<ulong> trackers, Action<string> status)
+    {
+        var order = trackers.Distinct().ToArray();
+        while (true)
+        {
+            var entries = Service.Store.Entries().ToDictionary(e => e.Tracker);
+            var shown = order.Where(entries.ContainsKey).Select(t => entries[t]).ToArray();
+            if (shown.Length == 0) return;
+            var options = shown.Select((e, i) => new PadOption(Row(e, i), IconPath: e.Shiny ? "shiny" : "ball", Detail: Where(e.Tracker))).ToArray();
+            var choice = await PadMenu.ShowAsync(host, title, null, options);
+            if (choice is null) return;
+            var index = Array.FindIndex(options, o => o.Label == choice);
+            if (index >= 0) await EntryAsync(host, shown[index], status);
+        }
+    }
+
+    private static string Row(HomeEntryInfo e, int index) =>
+        $"{index + 1}. {e.Nickname} · Lv. {e.Level}{(e.InLatestImport ? "" : " (gone)")}";
+
+    /// <summary>Where a HOME Pokémon is in the games, in a few words.</summary>
+    private static string Where(ulong tracker)
+    {
+        var mine = Service.Statuses.Where(s => s.Link.Tracker == tracker).ToArray();
+        if (mine.Length == 0) return "Not found in your games";
+        return string.Join(" · ", mine.Select(s => s.Link.GameLabel + s.State switch
+        {
+            HomeLinkState.ChangedInGame => ": changed",
+            HomeLinkState.CopyNotFound => ": not found",
+            HomeLinkState.WaitingForHome => ": waiting for HOME",
+            HomeLinkState.Unconfirmed => ": to confirm",
+            HomeLinkState.NotInHome => ": not in HOME",
+            _ => ": up to date",
+        }));
+    }
+
+    // ── One HOME Pokémon ─────────────────────────────────────────────────────
+
+    private static async Task EntryAsync(Grid host, HomeEntryInfo entry, Action<string> status)
+    {
+        while (true)
+        {
+            var service = Service;
+            var links = service.Statuses.Where(s => s.Link.Tracker == entry.Tracker).ToArray();
+            var lines = new List<string>
+            {
+                $"OT {entry.OriginalTrainer} · from Gen {entry.OriginGeneration} · Lv. {entry.Level}" +
+                (entry.Box is { } box ? $" · HOME box {box + 1}" + (entry.Slot is { } slot ? $" slot {slot + 1}" : "") : ""),
+                entry.InLatestImport ? $"Tracker {entry.Key}" : $"Tracker {entry.Key} · not in HOME at the last full read",
+            };
+            foreach (var link in links)
+            {
+                lines.Add($"{link.Link.GameLabel}{(link.Link.DocumentId == HomeLink.BankDocument ? "" : $", box {link.Link.Box + 1}")}: {StateText(link.State)}");
+                lines.AddRange(link.Changes.Select(c => "  · " + c.Text));
+            }
+
+            var options = new List<PadOption>
+            {
+                new("Copy to a game…", IconPath: "send", Detail: "A copy: HOME keeps its own. PKForge remembers they belong together."),
+                new("Copy to the Bank", IconPath: "bank"),
+            };
+            foreach (var link in links)
+            {
+                var game = link.Link.GameLabel;
+                if (link.State == HomeLinkState.Unconfirmed)
+                    options.Add(new($"Confirm it is the one in {game}", IconPath: "check"));
+                if (link.State is not (HomeLinkState.CopyNotFound or HomeLinkState.NotInHome))
+                    options.Add(new($"Compare with {game}", IconPath: "info"));
+                if (link.State == HomeLinkState.ChangedInGame)
+                    options.Add(new($"Build an updated copy from {game}…", IconPath: "update", Detail: "For a Switch game, to deposit into HOME again."));
+                options.Add(new($"Unlink {game}", IconPath: "unlink"));
+            }
+            options.Add(new("Link to a game Pokémon…", IconPath: "link", Detail: "When PKForge cannot tell it is the same one."));
+            options.Add(new("Forget this HOME Pokémon", IconPath: "delete", Detail: "Only PKForge's copy: HOME is not touched."));
+
+            var choice = await PadMenu.ShowAsync(host, $"{entry.Nickname}{(entry.Shiny ? " ★" : "")}", string.Join("\n", lines), [.. options]);
+            if (choice is null) return;
+            var target = links.FirstOrDefault(l => choice.EndsWith(l.Link.GameLabel, StringComparison.Ordinal)
+                || choice.EndsWith(l.Link.GameLabel + "…", StringComparison.Ordinal));
+            try
+            {
+                if (choice == "Copy to a game…") await CopyToGameAsync(host, entry, status);
+                else if (choice == "Copy to the Bank")
+                {
+                    var added = service.CopyToBank(entry);
+                    status(added is null ? "This HOME Pokémon could not be copied." : $"{entry.Nickname} was copied to the Bank (box {added.Box + 1}).");
+                }
+                else if (choice.StartsWith("Confirm it is", StringComparison.Ordinal) && target is not null)
+                {
+                    service.Confirm(target.Link);
+                    await CheckAsync(host, status);
+                }
+                else if (choice.StartsWith("Compare with", StringComparison.Ordinal) && target is not null) await CompareAsync(host, entry, target.Link);
+                else if (choice.StartsWith("Build an updated copy", StringComparison.Ordinal) && target is not null) await BuildUpdateAsync(host, target.Link, status);
+                else if (choice.StartsWith("Unlink", StringComparison.Ordinal) && target is not null) service.Unlink(target.Link);
+                else if (choice == "Link to a game Pokémon…") await LinkManuallyAsync(host, entry, status);
+                else if (choice == "Forget this HOME Pokémon"
+                    && await PadMenu.ConfirmAsync(host, "Forget it?", $"PKForge forgets its copy of {entry.Nickname} and its links. HOME is not touched; the next import brings it back.", "Forget"))
+                {
+                    service.Forget(entry.Tracker);
+                    return;
+                }
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                AppLog.Error("home", $"HOME action '{choice}' failed", error);
+                status(ErrorText.Plain(error));
+            }
+        }
+    }
+
+    private static string StateText(HomeLinkState state) => state switch
+    {
+        HomeLinkState.UpToDate => "up to date",
+        HomeLinkState.ChangedInGame => "changed since its HOME copy",
+        HomeLinkState.CopyNotFound => "not found in that save at the last check",
+        HomeLinkState.NotInHome => "HOME no longer has it",
+        HomeLinkState.WaitingForHome => "updated copy built, waiting for HOME",
+        HomeLinkState.Unconfirmed => "likely the same Pokémon: confirm it",
+        _ => state.ToString(),
+    };
+
+    private static async Task<DetectedSave?> PickGameAsync(Grid host, string title, IReadOnlyList<DetectedSave> saves)
+    {
+        if (saves.Count == 0)
+        {
+            await PadMenu.ShowAsync(host, title, "No game to choose from: link one on Home first.", "OK");
+            return null;
+        }
+        var labels = SaveTargets.Labels(saves);
+        var choice = await PadMenu.ShowAsync(host, title, null,
+            labels.Select((label, i) => new PadOption(label, IconPath: "game", Detail: SaveTargets.Detail(saves[i]))).ToArray());
+        var index = Array.IndexOf(labels, choice);
+        return index >= 0 ? saves[index] : null;
+    }
+
+    private static IReadOnlyList<DetectedSave> ShelfSaves() =>
+        SaveTargets.LiveFirst(IPlatformApplication.Current?.Services.GetService<SavePickerViewModel>()?.Saves ?? []);
+
+    private static async Task CopyToGameAsync(Grid host, HomeEntryInfo entry, Action<string> status)
+    {
+        if (await PickGameAsync(host, $"Copy {entry.Nickname} to…", ShelfSaves()) is not { } target) return;
+        var service = Service;
+        var preview = await service.PreviewCopyAsync(entry, target);
+        if (preview is null) { status("PKForge's copy of this HOME Pokémon could not be read."); return; }
+        if (!await TransferPreviewPrompt.ConfirmAsync(host, preview, entry.Nickname, target.GameLabel)) return;
+        var outcome = await service.CopyToGameAsync(entry, target);
+        status(outcome.Success ? $"{outcome.Message} Linked to its HOME copy." : outcome.Message);
+    }
+
+    private static async Task CompareAsync(Grid host, HomeEntryInfo entry, HomeLink link)
+    {
+        var services = IPlatformApplication.Current!.Services;
+        var engine = services.GetRequiredService<ISaveEngine>();
+        var summaries = services.GetRequiredService<IMonSummaryService>();
+        var sprites = services.GetRequiredService<ISpriteService>();
+        var service = Service;
+        if (service.Entity(entry.Tracker) is not { } home || HomeTracking.GameCopy(home) is not { } held) return;
+        if (await service.FindCopyAsync(link) is not { } game)
+        {
+            await PadMenu.ShowAsync(host, "Not found", $"{entry.Nickname} is not in {link.GameLabel} any more.", "OK");
+            return;
+        }
+        var homeSummary = await Task.Run(() =>
+        {
+            using var session = engine.OpenEntitySession(held.Data, entry.Nickname, held.Format);
+            return session is null ? null : summaries.Build(session, 0, 0, false);
+        });
+        var gameSummary = await Task.Run(() =>
+        {
+            using var session = engine.OpenEntitySession(game.Data, entry.Nickname, game.Format);
+            return session is null ? null : summaries.Build(session, 0, 0, false);
+        });
+        if (homeSummary is null || gameSummary is null) return;
+        await MonCompareScreen.ShowAsync(host, sprites, new CompareCandidate(homeSummary, "HOME"), new CompareCandidate(gameSummary, link.GameLabel));
+    }
+
+    private static async Task BuildUpdateAsync(Grid host, HomeLink link, Action<string> status)
+    {
+        var service = Service;
+        if (!await PadMenu.ConfirmAsync(host, "An updated copy for HOME",
+                "PKForge makes the HOME copy again with what it did in " + link.GameLabel + " on top, keeping its HOME tracker, and puts it in a Switch game for you to deposit into HOME.\n\n" +
+                "This is a generated Pokémon, not an official transfer. HOME already holds the old copy under the same tracker: withdraw or release that one first, and HOME may still refuse or flag the new one.",
+                "Continue"))
+            return;
+        var overlay = LoadingOverlay.Show(host, "Finding Switch games", "Only a Switch game can take it to HOME.");
+        IReadOnlyList<DetectedSave> games;
+        try { games = await service.HomeGamesAsync(overlay.Cancellation.Token); }
+        finally { overlay.Close(); }
+        if (await PickGameAsync(host, "Put the updated copy in…", games) is not { } target) return;
+        var (copy, notes, refusal) = await service.BuildUpdateAsync(link, target);
+        if (copy is null)
+        {
+            await PadMenu.ShowAsync(host, "Not built", refusal ?? "The updated copy could not be made.", "OK");
+            return;
+        }
+        var transfer = IPlatformApplication.Current!.Services.GetRequiredService<TransferService>();
+        var preview = await transfer.PreviewAsync(copy.Data, copy.Nickname, target, format: copy.Format);
+        if (notes.Count > 0) await PadMenu.ShowAsync(host, "What it carries", "Carried over: " + string.Join(", ", notes) + ".", "OK");
+        if (!await TransferPreviewPrompt.ConfirmAsync(host, preview, copy.Nickname, target.GameLabel)) return;
+        var outcome = await service.SendUpdateAsync(link, copy, target);
+        status(outcome.Success ? $"{outcome.Message} Deposit it into HOME from there; the next HOME read confirms it." : outcome.Message);
+    }
+
+    private static async Task LinkManuallyAsync(Grid host, HomeEntryInfo entry, Action<string> status)
+    {
+        var bankChoice = new DetectedSave(HomeLink.BankDocument, "Bank", "Bank", EmulatorKind.LinkedFile, false, null);
+        if (await PickGameAsync(host, "Which game has it?", [.. ShelfSaves(), bankChoice]) is not { } save) return;
+        var service = Service;
+        var overlay = LoadingOverlay.Show(host, "Reading " + save.GameLabel, "Looking for its Pokémon.");
+        IReadOnlyList<HomeGameSlot> slots;
+        try
+        {
+            var all = await service.ReadGamesAsync(null, overlay.Cancellation.Token);
+            slots = [.. all.Where(s => s.DocumentId == save.DocumentId)];
+        }
+        finally { overlay.Close(); }
+        var home = service.Entity(entry.Tracker);
+        var candidates = home is null ? slots : [.. slots.Where(s => HomeTracking.SameFamily(home, s.Data, s.Format))];
+        if (candidates.Count == 0)
+        {
+            await PadMenu.ShowAsync(host, "None found", $"No Pokémon of {entry.Nickname}'s family in {save.GameLabel}.", "OK");
+            return;
+        }
+        var options = candidates.Select((s, i) => new PadOption($"{i + 1}. Box {s.Box + 1}, slot {s.Slot + 1}", IconPath: "ball")).ToArray();
+        var choice = await PadMenu.ShowAsync(host, $"Which one is {entry.Nickname}?", null, options);
+        var index = Array.FindIndex(options, o => o.Label == choice);
+        if (index < 0) return;
+        service.LinkManually(entry, candidates[index]);
+        await CheckAsync(host, status);
+    }
+
+    // ── Reading HOME and the games ───────────────────────────────────────────
+
+    private static async Task CheckAsync(Grid host, Action<string> status)
+    {
+        var overlay = LoadingOverlay.Show(host, "Checking your games", "Comparing every game and the Bank with HOME.");
+        try
+        {
+            var statuses = await Service.CheckAsync(new Progress<string>(text => overlay.Report(text, 0.5)), overlay.Cancellation.Token);
+            var changed = statuses.Count(s => s.State == HomeLinkState.ChangedInGame);
+            status(changed == 0 ? $"{statuses.Count} HOME Pokémon found in your games, all up to date." : $"{changed} changed in game since their HOME copy.");
+        }
+        catch (OperationCanceledException) { status("Check stopped."); }
+        finally { overlay.Close(); }
+    }
+
+    private static async Task ImportAsync(Grid host, Action<string> status)
+    {
+        var overlay = LoadingOverlay.Show(host, "Reading HOME dumps", "The files HOME-Live-Plugin wrote.");
+        try
+        {
+            var (read, changed, unreadable) = await Service.ImportDumpFolderAsync(new Progress<string>(text => overlay.Report(text, 0.5)), overlay.Cancellation.Token);
+            status($"{read} HOME Pokémon read, {changed} new or changed" + (unreadable > 0 ? $", {unreadable} files unreadable." : "."));
+        }
+        catch (OperationCanceledException) { status("Import stopped."); }
+        catch (Exception error)
+        {
+            AppLog.Error("home", "Reading the HOME dump folder failed", error);
+            status(ErrorText.Plain(error));
+            return;
+        }
+        finally { overlay.Close(); }
+        await CheckAsync(host, status);
+    }
+
+    private static async Task ReadSwitchAsync(Grid host, Action<string> status)
+    {
+        var service = Service;
+        var address = await TextPopup.ShowLineAsync(host, "Switch IP address",
+            "In sys-botbase's Switch: System Settings › Internet shows it. HOME must be open, and tapped once.", service.SwitchHost, "Connect");
+        if (string.IsNullOrWhiteSpace(address)) return;
+        var range = await PadMenu.ShowAsync(host, "Which boxes?", "Reading all 300 takes a few minutes over Wi-Fi.",
+            new PadOption("All boxes", Detail: "Also shows which HOME Pokémon left HOME."),
+            new PadOption("Boxes 1–10"),
+            new PadOption("Boxes 1–50"));
+        (int First, int Last)? boxes = range switch
+        {
+            "All boxes" => (0, HomeOffsets.BoxCount - 1),
+            "Boxes 1–10" => (0, 9),
+            "Boxes 1–50" => (0, 49),
+            _ => null,
+        };
+        if (boxes is not { } span) return;
+        var overlay = LoadingOverlay.Show(host, "Reading HOME", "Nothing is written to the Switch.");
+        try
+        {
+            var (read, changed, version) = await service.ReadSwitchAsync(address.Trim(), span.First, span.Last,
+                new Progress<string>(text => overlay.Report(text, 0.5)), overlay.Cancellation.Token);
+            status($"HOME {version}: {read} Pokémon read, {changed} new or changed.");
+        }
+        catch (OperationCanceledException) { status("Reading HOME stopped."); return; }
+        catch (Exception error) when (error is IOException or InvalidOperationException or NotSupportedException or System.Net.Sockets.SocketException)
+        {
+            AppLog.Error("home", "Reading HOME off the Switch failed", error);
+            await PadMenu.ShowAsync(host, "Could not read HOME", error.Message, "OK");
+            return;
+        }
+        finally { overlay.Close(); }
+        await CheckAsync(host, status);
+    }
+}

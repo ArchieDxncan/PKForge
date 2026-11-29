@@ -111,6 +111,9 @@ public static class MauiProgram
         builder.Services.AddSingleton<SpritePackDownloader>();
         builder.Services.AddSingleton<AppUpdateService>();
         builder.Services.AddSingleton<TransferService>();
+        // Pokémon HOME, read only: PKForge's own copy of it and the links to the games.
+        builder.Services.AddSingleton(_ => new HomeStore(Path.Combine(FileSystem.AppDataDirectory, "home")));
+        builder.Services.AddSingleton<HomeTrackerService>();
         builder.Services.AddSingleton<Services.MusicPlayer>();
         builder.Services.AddSingleton<IMusicPlayer>(sp => sp.GetRequiredService<Services.MusicPlayer>());
 #if ANDROID

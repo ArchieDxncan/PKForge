@@ -70,6 +70,13 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
   have rare events. Feed them, play with them, take photos. The Nuzlocke report tracks
   first encounters and dupes per route, and the encounter browser shows every way to
   catch a species in each game.
+- **Pokémon HOME tracker.** Read your HOME boxes (read only) from
+  [HOME-Live-Plugin](https://github.com/Manu098vm/HOME-Live-Plugin) dumps or straight off a
+  Switch running sys-botbase. Copy a HOME Pokémon back into any game, even Black or Ruby, and
+  PKForge keeps the two linked: when the game copy levels up, evolves or learns moves, the HOME
+  card says which HOME copies are behind. It also recognises HOME Pokémon already in your games,
+  and can build an updated copy for a Switch game to deposit into HOME after Pokémon Bank
+  closes (a generated copy, not an official transfer).
 - **Pokéwalker.** Take a Poképark resident on walks counted by your phone's step
   counter, with the Poké Radar, Dowsing, catches and HeartGold / SoulSilver sync.
 - **Home-screen widgets.** A living Poképark, the Pokéwalker, your partner Pokémon and
