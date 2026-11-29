@@ -1,3 +1,4 @@
+#if ANDROID
 using PKForge.App.Services;
 using PKForge.Chrome;
 using PKForge.Domain;
@@ -470,3 +471,4 @@ public sealed class WidgetMenu : IPadHandler
         _closed.TrySetResult();
     }
 }
+#endif

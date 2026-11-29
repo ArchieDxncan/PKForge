@@ -939,7 +939,8 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             options.Add(new PadOption("Evolve…", IconPath: "evolve", Detail: "Evolves it right here in the bank."));
         }
         options.Add(new PadOption("Send to Poképark", IconPath: "park", Detail: "It joins the Poképark visitors. The bank is not changed."));
-        options.Add(new PadOption("Set as widget partner", IconPath: "park", Detail: "The home-screen Partner widget shows it. The bank is not changed."));
+        if (PlatformFeatures.HomeWidgets)
+            options.Add(new PadOption("Set as widget partner", IconPath: "park", Detail: "The home-screen Partner widget shows it. The bank is not changed."));
         if (Allowed(SaveAction.Duplicate)) options.Add(new PadOption("Duplicate", IconPath: "copy", Detail: "An exact copy goes into the first free bank slot."));
         var held = IsLocked(entry.Box); // a locked box keeps it: nothing that takes it out or moves it
         if (!held) options.Add(new PadOption("Send to game…", IconPath: "send", Detail: "Moves it into a game's boxes and out of the bank."));
@@ -962,6 +963,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 _boxViewModel.Status = IPlatformApplication.Current!.Services.GetRequiredService<PokeparkService>().AddBankVisitor(entry.Id);
                 await PadMenu.ShowAsync(_hostGrid, "Poképark", _boxViewModel.Status, new PadOption("OK"));
                 return;
+#if ANDROID
             case "Set as widget partner":
             {
                 var data = _bank.GetData(entry.Id);
@@ -974,6 +976,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 await WidgetMenu.OfferOnceAsync(_hostGrid, HomeWidgetKind.Partner, $"{partner.Name} can keep you company on your home screen: the Partner widget shows it, asleep at night.");
                 return;
             }
+#endif
             case "Summary":
                 await OpenSummaryAsync();
                 return;
@@ -1943,7 +1946,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             var name = $"{entry.Info.Species:000} - {entry.Info.Nickname}{BankEntryFiles.ExtensionFor(entry.Info)}";
             var path = System.IO.Path.Combine(FileSystem.CacheDirectory, name);
             await File.WriteAllBytesAsync(path, bytes);
-            await Share.Default.RequestAsync(new ShareFileRequest { Title = name, File = new ShareFile(path) });
+            await PKForge.App.Services.Sharing.RequestAsync(new ShareFileRequest { Title = name, File = new ShareFile(path) });
         }
         catch (Exception error)
         {

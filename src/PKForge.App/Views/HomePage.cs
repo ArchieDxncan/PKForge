@@ -171,11 +171,20 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     {
         view.HandlerChanged += (_, _) =>
         {
+#if ANDROID
             if (view.Handler?.PlatformView is Android.Views.View platform)
             {
                 platform.Focusable = false;
                 platform.FocusableInTouchMode = false;
             }
+#elif WINDOWS
+            // Windows draws its own focus rectangle on a focused control: the pad's cursor is PKForge's.
+            if (view.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.Control control)
+            {
+                control.IsTabStop = false;
+                control.UseSystemFocusVisuals = false;
+            }
+#endif
         };
     }
 
@@ -188,6 +197,9 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     /// </summary>
     private static void AttachPress(View view, Action onTap, Action onLongPress)
     {
+#if WINDOWS
+        Platforms.Windows.WindowsPress.Attach(view, onTap, onLongPress);
+#elif ANDROID
         view.HandlerChanged += (_, _) =>
         {
             if (view.Handler?.PlatformView is not Android.Views.View platform) return;
@@ -231,6 +243,9 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 e.Handled = true;
             };
         };
+#else
+        view.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(onTap) });
+#endif
     }
 
     // Once per launch, not per page: a color scheme change rebuilds Home, and the new page
@@ -582,7 +597,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 new PadOption("Single save file", IconPath: "file"));
             if (platform is null) return;
             if (platform == "Single save file") { await LinkFileAsync(); return; }
-            var options = platform switch
+            var options = PlatformFeatures.IsDesktop ? DesktopEmulators(platform) : platform switch
             {
                 "Game Boy / Game Boy Color" => new[]
                 {
@@ -620,7 +635,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             };
             var choice = await PadMenu.ShowAsync(_hostGrid, platform, null, options);
             if (choice is null) continue;
-            var guidance = choice switch
+            var guidance = (PlatformFeatures.IsDesktop ? DesktopGuidance(choice) : null) ?? choice switch
             {
                 "Dolphin" => "Save in game and stop emulation before editing Colosseum or XD. Select Dolphin's GC folder, a region folder, or Card A / Card B containing .gci saves. For .raw memory cards, export the game as GCI with Dolphin's Memory Card Manager, or configure that card slot as GCI Folder. After editing, start the game normally; loading an old save state can undo your edits.",
                 "DraStic" => "Save in game and close DraStic. Select its backup folder containing .dsv battery saves, or the DraStic data folder. Save states are not supported. Restart the game normally after editing.",
@@ -635,11 +650,22 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 "melonDS" => "Save in game and close melonDS. Select the folder containing your .sav battery saves: next to your ROMs by default, or the save folder set in melonDS's settings. Save states are not supported. Restart the game normally after editing.",
                 _ => "Save in game and close the emulator. Select its saves folder (or the folder containing your battery saves). Save states are not supported. Restart the game normally after editing.",
             };
+            var known = KnownFolders(choice);
             var proceed = await PadMenu.ShowAsync(_hostGrid, $"Link {choice}",
-                guidance + " If Android does not offer access to the folder, use Single save file with an exported save.",
-                choice == "Afterplay" ? new PadOption("Choose file", IconPath: "file") : new PadOption("Choose folder", IconPath: "folder"),
-                new PadOption("Back", IconPath: "back"));
+                guidance + (PlatformFeatures.IsDesktop
+                    ? " If the saves are somewhere else, choose their folder, or use Single save file."
+                    : " If Android does not offer access to the folder, use Single save file with an exported save."),
+                [
+                    .. known.Select(folder => new PadOption($"Use {folder.TreeId}", IconPath: "folder", Detail: "Found where the emulator keeps its saves.")),
+                    choice == "Afterplay" ? new PadOption("Choose file", IconPath: "file") : new PadOption("Choose folder", IconPath: "folder"),
+                    new PadOption("Back", IconPath: "back"),
+                ]);
             if (proceed == "Choose file") { await LinkFileAsync(); return; }
+            if (known.FirstOrDefault(folder => proceed == $"Use {folder.TreeId}") is { } preset && EmulatorKindOf(choice) is { } presetKind)
+            {
+                await _viewModel.LinkKnownFolderAsync(presetKind, preset);
+                return;
+            }
             if (proceed != "Choose folder") continue;
             switch (choice)
             {
@@ -659,6 +685,47 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             }
             return;
         }
+    }
+
+    /// <summary>The emulators a PC runs, per platform (the Android-only ones are not offered).</summary>
+    private static PadOption[] DesktopEmulators(string platform) => platform switch
+    {
+        "Game Boy / Game Boy Color" or "Game Boy Advance" => [new PadOption("RetroArch", IconPath: "retroarch")],
+        "Nintendo DS" => [new PadOption("melonDS", IconPath: "melonds"), new PadOption("RetroArch", IconPath: "retroarch")],
+        "GameCube" => [new PadOption("Dolphin", IconPath: "dolphin")],
+        "Nintendo 3DS" => [new PadOption("Azahar / Lime3DS", IconPath: "azahar")],
+        _ => [new PadOption("Eden", IconPath: "eden", Detail: "Also yuzu, suyu, citron and sudachi.")],
+    };
+
+    /// <summary>Where each emulator's saves are on a PC, or null for the shared wording.</summary>
+    private static string? DesktopGuidance(string choice) => choice switch
+    {
+        "RetroArch" => "Save in game and close RetroArch. Select RetroArch's folder (the one holding its saves folder, such as C:\\RetroArch-Win64 or %APPDATA%\\RetroArch), or the saves folder itself. Save states are not supported. Restart the game normally after editing.",
+        "Dolphin" => "Save in game and stop emulation before editing Colosseum or XD. Select Dolphin's GC folder (Documents\\Dolphin Emulator\\GC by default), a region folder, or Card A / Card B containing .gci saves. For .raw memory cards, export the game as GCI with Dolphin's Memory Card Manager, or configure that card slot as GCI Folder. After editing, start the game normally; loading an old save state can undo your edits.",
+        "Azahar / Lime3DS" => "Save in game and close the emulator. Select its user folder, the one containing sdmc (%APPDATA%\\Azahar, %APPDATA%\\Lime3DS or %APPDATA%\\Citra by default). Restart the game normally after editing.",
+        "Eden" => "Save in game and close the emulator. Select its user folder, the one containing nand (%APPDATA%\\eden, or yuzu, suyu, citron, sudachi). Restart the game normally after editing.",
+        _ => null,
+    };
+
+    private static EmulatorKind? EmulatorKindOf(string choice) => choice switch
+    {
+        "RetroArch" => EmulatorKind.RetroArch,
+        "melonDS" => EmulatorKind.MelonDS,
+        "Azahar / Lime3DS" => EmulatorKind.Azahar,
+        "Eden" => EmulatorKind.Eden,
+        "Dolphin" => EmulatorKind.Dolphin,
+        _ => null,
+    };
+
+    /// <summary>The emulator's default save folders that exist on this PC; none on Android, where the picker grants access.</summary>
+    private static IReadOnlyList<PickedFolder> KnownFolders(string choice)
+    {
+#if WINDOWS
+        return EmulatorKindOf(choice) is { } kind ? Platforms.Windows.WindowsEmulatorFolders.Suggest(kind) : [];
+#else
+        _ = choice;
+        return [];
+#endif
     }
 
     // ── Settings ────────────────────────────────────────────────────────────
@@ -687,7 +754,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                     : "Emulators, files, rescan"),
                 new(LookSection, IconPath: "palette", Detail: "Colors, animations, music"),
                 // Its own row, one press from Home: the widgets live outside PKForge, so nothing inside points at them.
-                new(WidgetsSection, IconPath: "park", Detail: "Living park, Pokéwalker, partner, egg"),
+                .. PlatformFeatures.HomeWidgets ? [new PadOption(WidgetsSection, IconPath: "park", Detail: "Living park, Pokéwalker, partner, egg")] : Array.Empty<PadOption>(),
                 new(EditingSection, IconPath: "history", Detail: "Restore points and modes"),
                 new(HelpSection, IconPath: "info", Detail: "About, updates, logs"),
                 new("Quit PKForge", IconPath: "quit"),
@@ -699,7 +766,9 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             {
                 GamesSection => await ShowGamesSettingsAsync(),
                 LookSection => await ShowLookSettingsAsync(),
+#if ANDROID
                 WidgetsSection => await StayAsync(() => WidgetMenu.ShowAsync(_hostGrid, HomeWidgetTab.Pokepark)),
+#endif
                 EditingSection => await ShowEditingSettingsAsync(),
                 HelpSection => await ShowHelpSettingsAsync(),
                 _ => await QuitAsync(),
@@ -763,7 +832,9 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         (new(SecondScreenMode.UserOff ? "Second screen: OFF" : "Second screen: ON", IconPath: "compact", Detail: "OFF leaves the other screen free, for an emulator."), Stay(ToggleSecondScreenAsync)),
         (new($"Sprite packs (full pack {SpritePackDownloader.SizeHint})", IconPath: "download", Detail: "Download, resume or delete each pack."), Leave(() => DownloadSpritePackAsync(start: false))),
         (new("Music", IconPath: "music", Detail: "Play your own audio files in the background."), Stay(ShowMusicAsync)),
+#if ANDROID
         (new("Home-screen widgets", IconPath: "park", Detail: "Living park, Pokéwalker, partner and egg."), Stay(() => WidgetMenu.ShowAsync(_hostGrid, HomeWidgetTab.Pokepark))),
+#endif
     ]);
 
     /// <summary>
@@ -821,7 +892,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 await mirror.ExportAsync([new PkFile(System.IO.Path.GetFileName(path), bytes)]);
                 _viewModel.Status = $"Archive saved to {mirror.Folder!.DisplayName} › Exports.";
             }
-            await Share.Default.RequestAsync(new ShareFileRequest("PKForge data", new ShareFile(path, "application/zip")));
+            await PKForge.App.Services.Sharing.RequestAsync(new ShareFileRequest("PKForge data", new ShareFile(path, "application/zip")));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -903,7 +974,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var waiting = AppDataTransfer.ToRelink;
         var names = string.Join("\n", waiting.Select(r => $"• {SaveDescriptions.EmulatorName(r.Kind)} · {r.DisplayName}"));
         var choice = await PadMenu.ShowAsync(_hostGrid, "Folders to link again",
-            $"An Android folder permission stays on the device that gave it. Link these again here:\n{names}",
+            $"A linked folder stays on the device that linked it. Link these again here:\n{names}",
             "Link an emulator", "Forget the list", "Close");
         if (choice == "Link an emulator") await ShowLinkMenuAsync();
         else if (choice == "Forget the list") AppDataTransfer.SetToRelink([]);
@@ -1110,7 +1181,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         }
         catch (Exception error)
         {
-            Android.Util.Log.Warn("PKForgeUpdate", $"Automatic update check failed: {error}");
+            AppLog.Warn("update", $"Automatic update check failed: {error}");
             if (!automatic)
                 _viewModel.Status = $"Update check failed. {Domain.ErrorText.Plain(error)}";
             return;
@@ -1149,7 +1220,9 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     {
         var service = IPlatformApplication.Current!.Services.GetRequiredService<AppUpdateService>();
         var overlay = LoadingOverlay.Show(_hostGrid, "Downloading the update!",
-            $"PKForge {update.Version} is on its way. Android will confirm the installation.");
+            PlatformFeatures.IsDesktop
+                ? $"PKForge {update.Version} is on its way. PKForge restarts to finish the update."
+                : $"PKForge {update.Version} is on its way. Android will confirm the installation.");
         AppUpdateInstallResult result;
         try
         {
@@ -1166,10 +1239,12 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         }
         catch (Exception error)
         {
-            Android.Util.Log.Error("PKForgeUpdate", $"Download/install failed: {error}");
+            AppLog.Error("update", "Download/install failed", error);
             _viewModel.Status = $"Update failed. {Domain.ErrorText.Plain(error)}";
             var openRelease = await PadMenu.ConfirmAsync(_hostGrid, "Open the release page?",
-                "The in-app installer could not finish. The GitHub release page has the same APK.", "Open");
+                PlatformFeatures.IsDesktop
+                    ? "The update could not finish. The GitHub release page has the same Windows build."
+                    : "The in-app installer could not finish. The GitHub release page has the same APK.", "Open");
             if (openRelease)
                 await Launcher.OpenAsync(update.ReleaseUrl);
             return;
@@ -1182,7 +1257,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         switch (result)
         {
             case AppUpdateInstallResult.InstallerOpened:
-                _viewModel.Status = "Android is installing the update.";
+                _viewModel.Status = PlatformFeatures.IsDesktop ? "PKForge restarts to finish the update." : "Android is installing the update.";
 #if ANDROID
                 // Android answers later, through the install receiver; a refusal is shown here.
                 void OnFailed(string reason)
@@ -1262,7 +1337,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 ["scan-report.txt"] = _viewModel.ScanReport,
             }));
             AppLog.MarkCrashesSeen();
-            await Share.Default.RequestAsync(new ShareFileRequest("PKForge logs", new ShareFile(archive, "application/zip")));
+            await PKForge.App.Services.Sharing.RequestAsync(new ShareFileRequest("PKForge logs", new ShareFile(archive, "application/zip")));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

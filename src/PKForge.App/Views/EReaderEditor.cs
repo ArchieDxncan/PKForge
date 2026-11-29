@@ -130,7 +130,7 @@ public static class EReaderEditor
             var path = Path.Combine(FileSystem.CacheDirectory, "export", name);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             await File.WriteAllBytesAsync(path, bytes);
-            await Share.Default.RequestAsync(new ShareFileRequest { Title = name, File = new ShareFile(path) });
+            await PKForge.App.Services.Sharing.RequestAsync(new ShareFileRequest { Title = name, File = new ShareFile(path) });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

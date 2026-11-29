@@ -1,12 +1,11 @@
-using Android.Media;
 using PKForge.Domain;
 
-namespace PKForge.App.Platforms.Android;
+namespace PKForge.App.Services;
 
 /// <summary>
-/// MediaPlayer-based background music: one platform player, gapless-enough track
+/// Background music on one platform voice (<see cref="AudioVoice"/>): gapless-enough track
 /// advancement on completion, persisted library + order + autostart + each place's music in
-/// Preferences. Tracks live as SAF document ids (read via ContentResolver), never copied.
+/// Preferences. Tracks live as document ids (SAF on Android, file paths on Windows), never copied.
 /// Moving to a place with other music fades one out and the other in; coming back to a
 /// place picks its music up where it was left.
 /// </summary>
@@ -14,7 +13,7 @@ public sealed class MusicPlayer : IMusicPlayer, IDisposable
 {
     private const int FadeSteps = 12, FadeStepMs = 50;
 
-    private MediaPlayer? _player;
+    private AudioVoice? _player;
     private readonly List<MusicTrack> _library = [];
     private readonly Random _rng = new();
     private readonly Dictionary<string, (int Index, int Position)> _resume = new();
@@ -55,11 +54,11 @@ public sealed class MusicPlayer : IMusicPlayer, IDisposable
     private float _level = 1;
 
     // Fades work in 0..1 and the user's volume scales them.
-    private void Apply(MediaPlayer player, float level)
+    private void Apply(AudioVoice player, float level)
     {
         _level = level;
         var gain = level * MusicPlaces.Gain(Volume);
-        player.SetVolume(gain, gain);
+        player.SetVolume(gain);
     }
 
     private bool Shuffling => MusicPlaces.Shuffles(_place, SourceFor, Order);
@@ -253,32 +252,32 @@ public sealed class MusicPlayer : IMusicPlayer, IDisposable
         LastError = null;
         try
         {
-            var context = global::Android.App.Application.Context ?? throw new InvalidOperationException("No app context.");
-            _player = new MediaPlayer();
-            var attrs = new AudioAttributes.Builder()
-                .SetUsage(AudioUsageKind.Media)!
-                .SetContentType(AudioContentType.Music)!
-                .Build()!;
-            _player.SetAudioAttributes(attrs);
-            _player.SetDataSource(context, global::Android.Net.Uri.Parse(track.DocumentId)!);
-            _player.Prepare();
-            if (position > 0) _player.SeekTo(position);
-            Apply(_player, volume);
+            var player = AudioVoice.Open(track.DocumentId, music: true);
+            _player = player;
+            if (position > 0) player.SeekTo(position);
+            Apply(player, volume);
             // Hidden by another app or the Bad Apple egg: it starts when they give the screen back.
-            if (!_pausedInBackground) _player.Start();
+            if (!_pausedInBackground) player.Start();
             _failures = 0;
-            _player.Completion += (_, _) => Skip();
+            player.Completed += () => { if (_player == player) Skip(); };
+            // A voice that opens its track in the background (Windows) reports a bad file later.
+            player.Failed += message => { if (_player == player) Fail(message); };
         }
         catch (Exception error)
         {
-            LastError = error.Message;
-            // A player that never opened its track cannot be stopped or started again: let it go,
-            // so Play tries afresh instead of poking a dead one.
-            _player?.Release();
-            _player = null;
-            // Unplayable track: skip forward instead of dying.
-            if (_playerList is { Length: > 1 } list && ++_failures < list.Length) Skip();
+            Fail(error.Message);
         }
+    }
+
+    private void Fail(string message)
+    {
+        LastError = message;
+        // A player that never opened its track cannot be stopped or started again: let it go,
+        // so Play tries afresh instead of poking a dead one.
+        _player?.Release();
+        _player = null;
+        // Unplayable track: skip forward instead of dying.
+        if (_playerList is { Length: > 1 } list && ++_failures < list.Length) Skip();
     }
 
     private void StopInternal()

@@ -20,7 +20,9 @@ public sealed class ParkCanvas
     public event Action<SKCanvas, int, int>? Paint;
     public event EventHandler<SKTouchEventArgs>? Touch;
 
-    public static bool UsesGpu => Preferences.Default.Get(RendererKey, "gpu") != "cpu";
+    // A PC's CPU draws the park at full speed, and Windows' GL path goes through ANGLE, which some
+    // drivers render black: the GPU is the player's choice there, from the park's options.
+    public static bool UsesGpu => Preferences.Default.Get(RendererKey, Services.PlatformFeatures.IsDesktop ? "cpu" : "gpu") != "cpu";
 
     public ParkCanvas()
     {

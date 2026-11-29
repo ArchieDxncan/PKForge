@@ -432,8 +432,10 @@ public sealed class WalkerScreen : IPadHandler
         _lcd = "";
         _status = $"{mon.Name} sets off on {course.Name}!";
         Invalidate();
+#if ANDROID
         await WidgetMenu.OfferOnceAsync(_host, HomeWidgetKind.Walker,
             $"{mon.Name} can walk on your home screen: the Pocket Pokéwalker widget shows its steps and watts while PKForge is closed.");
+#endif
     }
 
     private async Task RadarAsync()

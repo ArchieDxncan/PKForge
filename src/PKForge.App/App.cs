@@ -12,8 +12,8 @@ public sealed class App : Application
         base.OnSleep();
     }
 
-    private static Platforms.Android.MusicPlayer? Music =>
-        IPlatformApplication.Current?.Services.GetService<Domain.IMusicPlayer>() as Platforms.Android.MusicPlayer;
+    private static Services.MusicPlayer? Music =>
+        IPlatformApplication.Current?.Services.GetService<Domain.IMusicPlayer>() as Services.MusicPlayer;
 
     /// <summary>The user's optional default background music starts with the app, once.</summary>
     protected override void OnStart()
@@ -62,6 +62,8 @@ public sealed class App : Application
     {
 #if ANDROID
         Android.Util.Log.Info("PKForgeBoot", message);
+#else
+        System.Diagnostics.Debug.WriteLine($"PKForgeBoot: {message}");
 #endif
     }
 

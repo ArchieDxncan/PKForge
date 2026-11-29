@@ -1,0 +1,571 @@
+using PKForge.Domain;
+using PKForge.Infrastructure;
+using System.Runtime.CompilerServices;
+using System.Threading.Channels;
+
+namespace PKForge.App.Services;
+
+/// <summary>
+/// Walks a linked emulator folder looking for parseable Pokémon saves. File-name filters are only
+/// a pre-filter; every candidate's bytes must pass engine validation before being reported. The
+/// folder itself is the platform's (<see cref="ListChildren"/>, <see cref="OpenRead"/>): a SAF tree
+/// on Android, the file system on Windows. A node's id is that platform's: a SAF document id, or
+/// a full path with '/' separators.
+/// </summary>
+public abstract class EmulatorScanner(ISaveEngine engine) : IIncrementalEmulatorDetectionService
+{
+    /// <summary>A file or folder met on the walk.</summary>
+    protected sealed record ChildDocument(string DocId, string Name, bool IsDirectory, DateTimeOffset? LastModified);
+
+    /// <summary>The linked folder's own node id.</summary>
+    protected abstract string RootDocId(string treeId);
+
+    /// <summary>The folder's direct children; empty when it cannot be listed.</summary>
+    protected abstract List<ChildDocument> ListChildren(string treeId, string parentDocId);
+
+    /// <summary>The document id a found save is opened and written by.</summary>
+    protected abstract string? DocumentIdOf(string treeId, ChildDocument child);
+
+    /// <summary>The document's bytes, or null when the platform gives no stream.</summary>
+    protected abstract Stream? OpenRead(string documentId);
+
+    /// <summary>A linked single file's shown name and modification time, when the platform knows them.</summary>
+    protected abstract (string? Name, DateTimeOffset? Modified) Describe(string documentId);
+
+    /// <summary>Changes with every install of PKForge, so each new build reads every file once.</summary>
+    protected abstract long InstallEpoch { get; }
+
+    /// <summary>The scanner's name in scan reports.</summary>
+    protected abstract string ScannerName { get; }
+
+    /// <summary>How a linked folder's id is shown in scan reports.</summary>
+    protected virtual string TraceRoot(string treeId) => treeId;
+
+    private const int EdenMaxDepth = 8;
+
+    private sealed class ScanState
+    {
+        public int FilesSeen;
+        /// <summary>The emulator this root was linked for; decides which folders are pruned.</summary>
+        public EmulatorKind Kind;
+        /// <summary>Names in the folder currently being walked, for ROM-name hints.</summary>
+        public IReadOnlyList<string>? Siblings;
+        /// <summary>The linked folder's document id: a save's path is judged from here down.</summary>
+        public string RootDocId = "";
+        public readonly List<string> Rejected = [];
+        public readonly List<string> Diagnostics = [];
+
+        public void Trace(string message)
+        {
+            const int maxLines = 2000;
+            if (Diagnostics.Count < maxLines)
+                Diagnostics.Add(message);
+            else if (Diagnostics.Count == maxLines)
+                Diagnostics.Add("DIAGNOSTICS TRUNCATED after 2000 lines");
+        }
+    }
+
+    public ValueTask<EmulatorScanResult> ScanAsync(string treeId, EmulatorKind kind, CancellationToken cancellationToken = default)
+    {
+        return new ValueTask<EmulatorScanResult>(Task.Run(() =>
+            ScanCore(treeId, kind, cancellationToken, null), cancellationToken));
+    }
+
+    public async IAsyncEnumerable<EmulatorScanUpdate> ScanIncrementalAsync(
+        string treeId, EmulatorKind kind,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var channel = Channel.CreateUnbounded<EmulatorScanUpdate>(
+            new UnboundedChannelOptions { SingleWriter = true, SingleReader = true });
+        var producer = Task.Run(() =>
+        {
+            try
+            {
+                var result = ScanCore(treeId, kind, cancellationToken,
+                    save => channel.Writer.TryWrite(new EmulatorScanUpdate(save, false)));
+                channel.Writer.TryWrite(new EmulatorScanUpdate(
+                    null, true, result.FilesSeen, result.Saves.Count,
+                    result.RejectedCandidates, result.Diagnostics));
+                ScanCache.Flush();
+                channel.Writer.TryComplete();
+            }
+            catch (Exception error)
+            {
+                channel.Writer.TryComplete(error);
+            }
+        });
+
+        await foreach (var update in channel.Reader.ReadAllAsync(cancellationToken))
+            yield return update;
+        await producer;
+    }
+
+    private EmulatorScanResult ScanCore(
+        string treeId, EmulatorKind kind, CancellationToken cancellationToken,
+        Action<DetectedSave>? onSave)
+    {
+        if (kind == EmulatorKind.LinkedFile)
+            return ScanLinkedFile(treeId, onSave);
+        var treeUri = treeId;
+        var rootDocId = RootDocId(treeId);
+        var state = new ScanState { Kind = kind, RootDocId = rootDocId };
+        state.Trace($"Scanner={ScannerName} kind={kind}");
+        state.Trace($"TreeUri={TraceRoot(treeId)}");
+        state.Trace($"RootDocId={rootDocId}");
+        List<DetectedSave> found;
+        try
+        {
+            found = kind switch
+            {
+                EmulatorKind.RetroArch or EmulatorKind.MelonDS or EmulatorKind.Linkboy or
+                EmulatorKind.DraStic or EmulatorKind.PizzaBoyGba or EmulatorKind.PizzaBoyGbc or EmulatorKind.Dolphin or
+                EmulatorKind.MyBoy or EmulatorKind.MyOldBoy or EmulatorKind.PokeDaisy =>
+                    ScanFlatFolder(treeUri, rootDocId, kind, cancellationToken, state, onSave),
+                EmulatorKind.Eden => ScanEden(treeUri, rootDocId, cancellationToken, state, onSave),
+                EmulatorKind.Azahar or EmulatorKind.CitraMmj => ScanThreeDs(treeUri, rootDocId, kind, cancellationToken, state, onSave),
+                _ => [],
+            };
+        }
+        catch (Exception error)
+        {
+            if (error is OperationCanceledException)
+                throw;
+            state.Trace($"SCAN EXCEPTION {error}");
+            found = [];
+        }
+        state.Trace($"Scanner complete files={state.FilesSeen} saves={found.Count} rejected={state.Rejected.Count}");
+        ScanCache.Flush();
+        return new EmulatorScanResult(EmulatorSaveHeuristics.Normalize(found), state.FilesSeen,
+            [.. state.Rejected], [.. state.Diagnostics]);
+    }
+
+    /// <summary>
+    /// A single linked save file (#37): read through its persisted document grant and
+    /// described like any scanned save. A file that is gone or no longer readable is
+    /// reported as rejected and stays linked, so it comes back when it is readable again.
+    /// </summary>
+    private EmulatorScanResult ScanLinkedFile(string documentId, Action<DetectedSave>? onSave)
+    {
+        var state = new ScanState { Kind = EmulatorKind.LinkedFile };
+        state.Trace($"Scanner={ScannerName} kind={EmulatorKind.LinkedFile}");
+        state.Trace($"DocumentUri={documentId}");
+        var found = new List<DetectedSave>();
+        string name = "Pokémon save";
+        try
+        {
+            var (shown, modified) = Describe(documentId);
+            if (shown is { Length: > 0 }) name = shown;
+            state.FilesSeen = 1;
+            using var stream = OpenRead(documentId) ?? throw new IOException("The document provider returned no stream.");
+            const long maxSaveBytes = 32 * 1024 * 1024;
+            using var buffer = new MemoryStream();
+            var chunk = new byte[81920];
+            int read;
+            while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
+            {
+                buffer.Write(chunk, 0, read);
+                if (buffer.Length > maxSaveBytes) throw new IOException($"larger than {maxSaveBytes} bytes");
+            }
+            var description = engine.TryDescribe(buffer.ToArray(), name);
+            if (description is null)
+            {
+                state.Trace($"PARSER REJECTED: {engine.DescribeRejection(buffer.ToArray()) ?? "ISaveEngine.TryDescribe returned null"}");
+                state.Rejected.Add(name);
+            }
+            else
+            {
+                var guess = SaveIdentityRules.Guess(description.GameName, description.Generation, name, null, name);
+                state.Trace($"PARSER ACCEPTED game={description.GameName} generation={description.Generation} label={guess.Label}");
+                var save = new DetectedSave(documentId, name, guess.Label, EmulatorKind.LinkedFile,
+                    RequiresExtraCare: false, modified, description.Generation, description.TrainerName,
+                    description.PlayTime, guess, Language: description.Language, TrainerId: description.TrainerId);
+                found.Add(save);
+                onSave?.Invoke(save);
+            }
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            state.Trace($"LINKED FILE UNREADABLE {error.Message}");
+            state.Rejected.Add($"{name} (linked file not readable: {error.Message})");
+        }
+        return new EmulatorScanResult(found, state.FilesSeen, [.. state.Rejected], [.. state.Diagnostics]);
+    }
+
+    /// <summary>Emulator folders whose contents can never be saves - pruned so a whole-RetroArch grant stays fast.</summary>
+    private static readonly HashSet<string> PrunedDirectories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "assets", "autoconfig", "cheats", "config", "cores", "database", "downloads", "filters",
+        "info", "logs", "overlays", "playlists", "remaps", "screenshots", "shaders", "states",
+        "system", "thumbnails", "cache", "temp", "roms", "shader_cache",
+    };
+
+    // RetroArch keeps ROMs apart from its saves folder, so skipping "roms" keeps a whole-folder
+    // grant fast. Standalone emulators (melonDS, DraStic, Pizza Boy...) save beside the ROM.
+    private static bool IsPruned(string folder, EmulatorKind kind) =>
+        PrunedDirectories.Contains(folder)
+        && (kind == EmulatorKind.RetroArch || !string.Equals(folder, "roms", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Battery saves and GCI files can be nested: RetroArch uses per-core folders,
+    /// DraStic uses backup/, and Dolphin uses GC/&lt;region&gt;/Card A or Card B.
+    /// Prefer the emulator's save subtrees when its whole data folder was granted.
+    /// Direct save-folder grants and custom locations are also supported.
+    /// </summary>
+    private List<DetectedSave> ScanFlatFolder(string treeUri, string rootDocId, EmulatorKind kind,
+        CancellationToken cancellationToken, ScanState state, Action<DetectedSave>? onSave)
+    {
+        const int maxDepth = 8;
+        var results = new List<DetectedSave>();
+        void OnFile(ChildDocument child)
+        {
+            state.FilesSeen++;
+            if (kind == EmulatorKind.Dolphin && EmulatorSaveHeuristics.IsDolphinMemoryCard(child.Name))
+            {
+                state.Rejected.Add($"{child.Name}: export Colosseum/XD as GCI with Dolphin's Memory Card Manager, or use GCI Folder for the card slot.");
+                state.Trace($"RAW MEMORY CARD {child.Name}: individual GCI export required");
+                return;
+            }
+            if (!EmulatorSaveHeuristics.IsCandidateFileName(child.Name, kind)) return;
+            if (TryDetect(treeUri, child, kind, gameLabel: child.Name, state: state) is { } save)
+            {
+                results.Add(save);
+                onSave?.Invoke(save);
+            }
+            else
+                state.Rejected.Add(child.Name);
+        }
+
+        var rootChildren = ListChildren(treeUri, rootDocId);
+        string[] preferredFolders = kind switch
+        {
+            EmulatorKind.Dolphin => ["GC"],
+            EmulatorKind.DraStic => ["backup"],
+            EmulatorKind.PizzaBoyGba or EmulatorKind.PizzaBoyGbc or EmulatorKind.MyBoy or EmulatorKind.MyOldBoy => ["save", "saves"],
+            _ => ["saves"],
+        };
+        var savesDirs = rootChildren.Where(x => x.IsDirectory && preferredFolders.Contains(x.Name, StringComparer.OrdinalIgnoreCase)).ToArray();
+        if (savesDirs.Length > 0)
+        {
+            state.Siblings = rootChildren.Where(x => !x.IsDirectory).Select(x => x.Name).ToArray();
+            foreach (var file in rootChildren.Where(x => !x.IsDirectory))
+                OnFile(file);
+            foreach (var savesDir in savesDirs)
+                FindFilesRecursive(treeUri, savesDir.DocId, maxDepth, cancellationToken, OnFile, state);
+        }
+        else
+        {
+            FindFilesRecursive(treeUri, rootDocId, maxDepth, cancellationToken, OnFile, state);
+        }
+        return results;
+    }
+
+    /// <summary>
+    /// Eden (Switch): saves are files named "main" (or "*.bin" for BDSP) under nand/user/save/…
+    /// The user may have granted the files root, nand/, or user/ - try each prefix.
+    /// </summary>
+    private List<DetectedSave> ScanEden(string treeUri, string rootDocId, CancellationToken cancellationToken,
+        ScanState state, Action<DetectedSave>? onSave)
+    {
+        string[][] prefixes = [["nand", "user", "save"], ["user", "save"], ["save"]];
+        string? saveDirDocId = null;
+        foreach (var prefix in prefixes)
+        {
+            state.Trace($"Trying Eden prefix {string.Join('/', prefix)}");
+            saveDirDocId = NavigatePath(treeUri, rootDocId, prefix, state.Trace);
+            state.Trace(saveDirDocId is null ? "Prefix not found" : $"Save root found: {saveDirDocId}");
+            if (saveDirDocId is not null)
+                break;
+        }
+        if (saveDirDocId is null)
+        {
+            state.Trace("EDEN FAILURE: none of nand/user/save, user/save, or save exists under the granted root");
+            return [];
+        }
+
+        var results = new List<DetectedSave>();
+        FindFilesRecursive(treeUri, saveDirDocId, EdenMaxDepth, cancellationToken, child =>
+        {
+            state.FilesSeen++;
+            if (!EmulatorSaveHeuristics.IsEdenSaveFileName(child.Name))
+            {
+                state.Trace($"SKIP file name={child.Name} docId={child.DocId}");
+                return;
+            }
+            state.Trace($"CANDIDATE name={child.Name} modified={child.LastModified?.ToString("O") ?? "unknown"} docId={child.DocId}");
+            var label = EmulatorSaveHeuristics.GuessSwitchGameLabel(child.DocId);
+            if (TryDetect(treeUri, child, EmulatorKind.Eden, label, state) is { } save)
+            {
+                results.Add(save);
+                onSave?.Invoke(save);
+            }
+            else
+                state.Rejected.Add(child.Name);
+        }, state, diagnostic: true);
+        return results;
+    }
+
+    /// <summary>
+    /// Citra-family 3DS (Azahar, Lime3DS, Citra MMJ): sdmc/Nintendo 3DS/&lt;ID0&gt;/&lt;ID1&gt;/title/00040000/&lt;game&gt;/data/00000001/main,
+    /// with the root resolved from whichever level the user granted (see <see cref="ThreeDsSaveLayout"/>).
+    /// </summary>
+    private List<DetectedSave> ScanThreeDs(string treeUri, string rootDocId, EmulatorKind kind,
+        CancellationToken cancellationToken, ScanState state, Action<DetectedSave>? onSave)
+    {
+        var results = new List<DetectedSave>();
+        IEnumerable<TreeEntry<ChildDocument>> List(ChildDocument doc) =>
+            ListChildren(treeUri, doc.DocId).Select(x => new TreeEntry<ChildDocument>(x.Name, x.IsDirectory, x));
+        var rootName = ThreeDsSaveLayout.LastSegment(rootDocId);
+        var root = new ChildDocument(rootDocId, rootName, true, null);
+        foreach (var hit in ThreeDsSaveLayout.FindMainSaves(root, rootName, List, state.Trace, cancellationToken))
+        {
+            state.FilesSeen++;
+            var main = hit.File;
+            if (TryDetect(treeUri, main, kind, gameLabel: $"3DS save ({hit.TitleId})", state: state) is { } save)
+            {
+                results.Add(save);
+                onSave?.Invoke(save);
+            }
+            else
+                state.Rejected.Add($"3DS save {hit.TitleId}");
+        }
+        return results;
+    }
+
+    /// <summary>Reads a candidate's bytes and reports it only if the engine can parse them.</summary>
+    private DetectedSave? TryDetect(string treeUri, ChildDocument child, EmulatorKind kind,
+        string gameLabel, ScanState state)
+    {
+        try
+        {
+            var documentUri = DocumentIdOf(treeUri, child);
+            if (documentUri is null)
+            {
+                state.Trace("REJECT document URI could not be built");
+                return null;
+            }
+            state.Trace($"DocumentUri={documentUri}");
+
+            // A file already parsed at this modification time never gets re-read: rescans
+            // are instant. The install epoch in the key makes each fresh APK re-read every
+            // file exactly once, so detection improvements (new romhack labels, say) reach
+            // saves whose timestamps have not changed since the previous install.
+            var cacheKey = documentUri + "#" + kind + "#" + InstallEpoch;
+            var modifiedTicks = child.LastModified?.UtcTicks ?? 0;
+            // A backup or a sync tool's old version is still a save the player may want: it
+            // is found like the others and only starts off the shelf, in Hidden saves.
+            var isCopy = SaveNoise.IsCopyPath(PathBelowRoot(state.RootDocId, child.DocId),
+                kind == EmulatorKind.DraStic ? "backup" : null);
+            if (isCopy) state.Trace("COPY (backup or hidden folder): starts in Hidden saves");
+            if (ScanCache.TryGet(cacheKey, modifiedTicks, out var cached))
+            {
+                state.Trace(cached is null ? "CACHED rejection (unchanged since it last failed to parse)" : $"CACHED {cached.GameLabel}");
+                return cached is null ? null : cached with { IsCopy = isCopy };
+            }
+
+            using var stream = OpenRead(documentUri);
+            if (stream is null)
+            {
+                state.Trace("REJECT the document opened no stream");
+                return null;
+            }
+            // Saves are small; a matching extension on a ROM/archive must not stall the scan.
+            const long maxSaveBytes = 32 * 1024 * 1024;
+            using var buffer = new MemoryStream();
+            var chunk = new byte[81920];
+            int read;
+            while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
+            {
+                buffer.Write(chunk, 0, read);
+                if (buffer.Length > maxSaveBytes)
+                {
+                    state.Trace($"REJECT larger than {maxSaveBytes} bytes");
+                    return null;
+                }
+            }
+            if (buffer.Length == 0)
+            {
+                state.Trace("REJECT zero-byte file");
+                return null;
+            }
+
+            var bytes = buffer.ToArray();
+            var headerLength = Math.Min(16, bytes.Length);
+            var bdspSize = bytes.Length is 956456 or 973856 or 978316 or 979108;
+            state.Trace($"BYTES length={bytes.Length} header16={Convert.ToHexString(bytes.AsSpan(0, headerLength))} knownBdspSize={bdspSize}");
+
+            // Describe consumes a copy: the engine decrypts Switch saves in place during parsing.
+            var description = engine.TryDescribe(bytes, child.Name);
+            if (description is null)
+            {
+                state.Trace($"PARSER REJECTED: {engine.DescribeRejection(bytes) ?? "ISaveEngine.TryDescribe returned null"}");
+                // Remembering a rejection keeps big RetroArch folders fast. A 3DS or Switch save
+                // is one known file per game: always re-read it, so a read that caught the
+                // emulator mid-write does not hide the game until the file changes again.
+                if (!EmulatorSaveHeuristics.RequiresExtraCare(kind))
+                    ScanCache.Store(cacheKey, modifiedTicks, null);
+                return null;
+            }
+            state.Trace($"PARSER ACCEPTED game={description.GameName} generation={description.Generation} trainer={description.TrainerName} playTime={description.PlayTime}");
+
+            // The label comes from the bytes alone; the save/ROM name is only a Rename prefill.
+            var romName = EmulatorSaveHeuristics.FindSiblingRom(child.Name, state.Siblings);
+            var guess = SaveIdentityRules.Guess(description.GameName, description.Generation, child.Name, romName, gameLabel);
+            state.Trace($"IDENTITY label={guess.Label} family={guess.Family} format={guess.Format} language={description.Language ?? "-"} rom={romName ?? "-"}");
+            var detected = new DetectedSave(
+                documentUri,
+                child.Name,
+                guess.Label,
+                kind,
+                EmulatorSaveHeuristics.RequiresExtraCare(kind),
+                child.LastModified,
+                description.Generation,
+                description.TrainerName,
+                description.PlayTime,
+                guess,
+                romName,
+                EmulatorSaveHeuristics.FolderHint(child.DocId),
+                Language: description.Language,
+                IsCopy: isCopy,
+                TrainerId: description.TrainerId);
+            ScanCache.Store(cacheKey, modifiedTicks, detected);
+            return detected;
+        }
+        catch (Exception error)
+        {
+            state.Trace($"CANDIDATE EXCEPTION {error}");
+            return null; // unreadable candidates are simply not saves
+        }
+    }
+
+    /// <summary>The part of a document id below the linked folder ("mGBA/Emerald.srm").</summary>
+    private static string PathBelowRoot(string rootDocId, string docId)
+    {
+        if (rootDocId.Length > 0 && docId.StartsWith(rootDocId, StringComparison.Ordinal))
+            return docId[rootDocId.Length..].TrimStart('/');
+        var volume = docId.IndexOf(':');
+        return volume >= 0 ? docId[(volume + 1)..] : docId;
+    }
+
+    /// <summary>
+    /// Persistent parse cache keyed by document URI + last-modified time. A null entry
+    /// records "this file is not a save" so rescans skip reading it entirely.
+    /// </summary>
+    private static class ScanCache
+    {
+        // Detection support can expand between releases. Keep cached negative
+        // results versioned so a newly supported save is always retried once.
+        private const string Key = "scan_cache_v7"; // v7: Elite Redux saves are read (v6 cached them as rejected)
+        private const int MaxEntries = 512;
+        private static Dictionary<string, CacheEntry>? _entries;
+        private static readonly Lock Gate = new();
+        private static bool _dirty;
+
+        private sealed record CacheEntry(long ModifiedTicks, DetectedSave? Save);
+
+        public static bool TryGet(string documentId, long modifiedTicks, out DetectedSave? save)
+        {
+            lock (Gate)
+            {
+                Load();
+                if (_entries!.TryGetValue(documentId, out var entry) && entry.ModifiedTicks == modifiedTicks && modifiedTicks != 0)
+                {
+                    save = entry.Save;
+                    return true;
+                }
+            }
+            save = null;
+            return false;
+        }
+
+        public static void Store(string documentId, long modifiedTicks, DetectedSave? save)
+        {
+            if (modifiedTicks == 0) return; // no timestamp, no safe caching
+            lock (Gate)
+            {
+                Load();
+                _entries![documentId] = new CacheEntry(modifiedTicks, save);
+                while (_entries.Count > MaxEntries)
+                    _entries.Remove(_entries.Keys.First());
+                _dirty = true;
+            }
+        }
+
+        public static void Flush()
+        {
+            lock (Gate)
+            {
+                if (!_dirty || _entries is null) return;
+                Preferences.Default.Set(Key, System.Text.Json.JsonSerializer.Serialize(_entries));
+                _dirty = false;
+            }
+        }
+
+        private static void Load()
+        {
+            if (_entries is not null) return;
+            try
+            {
+                var raw = Preferences.Default.Get(Key, string.Empty);
+                _entries = string.IsNullOrEmpty(raw)
+                    ? []
+                    : System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, CacheEntry>>(raw) ?? [];
+            }
+            catch
+            {
+                _entries = [];
+            }
+        }
+    }
+
+    private void FindFilesRecursive(string treeUri, string parentDocId, int maxDepth,
+        CancellationToken cancellationToken, Action<ChildDocument> onFile, ScanState state,
+        bool diagnostic = false)
+    {
+        if (maxDepth <= 0)
+        {
+            if (diagnostic) state.Trace($"DEPTH LIMIT reached at {parentDocId}");
+            return;
+        }
+        var children = ListChildren(treeUri, parentDocId);
+        var siblings = children.Where(x => !x.IsDirectory).Select(x => x.Name).ToArray();
+        if (diagnostic) state.Trace($"WALK depthRemaining={maxDepth} parent={parentDocId} children={children.Count}");
+        foreach (var child in children)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (child.IsDirectory)
+            {
+                if (diagnostic) state.Trace($"DIR name={child.Name} docId={child.DocId}");
+                if (IsPruned(child.Name, state.Kind))
+                {
+                    if (diagnostic) state.Trace($"PRUNED directory {child.Name}");
+                    continue;
+                }
+                FindFilesRecursive(treeUri, child.DocId, maxDepth - 1, cancellationToken, onFile, state, diagnostic);
+            }
+            else
+            {
+                state.Siblings = siblings;
+                onFile(child);
+            }
+        }
+    }
+
+    private string? NavigatePath(string treeUri, string fromDocId, string[] segments, Action<string>? trace = null)
+    {
+        var current = fromDocId;
+        foreach (var segment in segments)
+        {
+            var children = ListChildren(treeUri, current);
+            trace?.Invoke($"At {current}: {children.Count} children [{string.Join(", ", children.Select(x => x.IsDirectory ? x.Name + "/" : x.Name))}]");
+            var next = children.FirstOrDefault(x => x.IsDirectory && x.Name == segment);
+            if (next is null)
+            {
+                trace?.Invoke($"Missing directory segment '{segment}'");
+                return null;
+            }
+            trace?.Invoke($"Matched '{segment}' -> {next.DocId}");
+            current = next.DocId;
+        }
+        return current;
+    }
+}

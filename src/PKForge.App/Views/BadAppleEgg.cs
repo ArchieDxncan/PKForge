@@ -1,4 +1,3 @@
-using MediaPlayer = Android.Media.MediaPlayer;
 using PKForge.App.Services;
 using PKForge.Chrome;
 using PKForge.Domain;
@@ -24,9 +23,9 @@ public sealed class BadAppleEgg : IPadHandler
     private readonly BadAppleFrames _frames;
     private readonly BadApplePainter _painter;
     private readonly SKFont _font = new(BoxBrowserPage.PixelTypeface(), 20);
-    private readonly Platforms.Android.MusicPlayer? _music;
+    private readonly MusicPlayer? _music;
     private readonly System.Diagnostics.Stopwatch _clock = new();
-    private MediaPlayer? _song;
+    private AudioVoice? _song;
     private bool _closed;
 
     public static async Task PlayAsync(Grid host)
@@ -53,7 +52,7 @@ public sealed class BadAppleEgg : IPadHandler
         _painter = new BadApplePainter(_font, "PKFORGE·" + string.Concat(names.Select(name => name.ToUpperInvariant() + "·")));
 
         // The player's music steps aside the way it does when the app leaves the screen.
-        _music = services?.GetService<IMusicPlayer>() as Platforms.Android.MusicPlayer;
+        _music = services?.GetService<IMusicPlayer>() as MusicPlayer;
         _music?.PauseForBackground();
         App.Suspended += Close;
 
@@ -74,7 +73,7 @@ public sealed class BadAppleEgg : IPadHandler
         _ = StartSongAsync();
     }
 
-    /// <summary>The song plays from a copy in the cache: MediaPlayer cannot read the APK's compressed assets.</summary>
+    /// <summary>The song plays from a copy in the cache: a media player cannot read the package's compressed assets.</summary>
     private async Task StartSongAsync()
     {
         try
@@ -88,15 +87,18 @@ public sealed class BadAppleEgg : IPadHandler
                 File.Move(partial, path, overwrite: true);
             }
             if (_closed) return;
-            var song = new MediaPlayer();
-            song.SetDataSource(path);
-            song.Prepare();
-            song.Completion += (_, _) => MainThread.BeginInvokeOnMainThread(Close);
+            var song = AudioVoice.Open(path, music: false);
+            song.Completed += () => MainThread.BeginInvokeOnMainThread(Close);
+            song.Failed += message => AppLog.Warn("about", $"The easter egg's song stopped: {message}");
             if (_closed) { song.Release(); return; }
             _song = song;
             song.Start();
         }
+#if ANDROID
         catch (Exception error) when (error is IOException or Java.Lang.Exception)
+#else
+        catch (Exception error) when (error is IOException or InvalidOperationException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+#endif
         {
             // No song: the picture still plays, on its own clock.
             AppLog.Warn("about", $"The easter egg plays without its song: {error.Message}");

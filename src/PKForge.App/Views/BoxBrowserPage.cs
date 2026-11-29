@@ -1396,7 +1396,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 Directory.CreateDirectory(directory);
                 var paths = _viewModel.BulkExport(directory);
                 if (paths.Count == 0) return;
-                await Share.Default.RequestAsync(new ShareMultipleFilesRequest
+                await PKForge.App.Services.Sharing.RequestAsync(new ShareMultipleFilesRequest
                 {
                     Title = $"{paths.Count} Pokémon",
                     Files = paths.Select(p => new ShareFile(p)).ToList(),
@@ -1685,7 +1685,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             case "Share as file":
                 var path = System.IO.Path.Combine(FileSystem.CacheDirectory, $"box-{_viewModel.BoxIndex + 1}.txt");
                 await File.WriteAllTextAsync(path, text);
-                await Share.Default.RequestAsync(new ShareFileRequest { Title = "Showdown team", File = new ShareFile(path) });
+                await PKForge.App.Services.Sharing.RequestAsync(new ShareFileRequest { Title = "Showdown team", File = new ShareFile(path) });
                 return;
         }
     }
@@ -1757,7 +1757,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         if (text.Length == 0) { _viewModel.Status = "This box is empty"; return; }
         var path = Path.Combine(FileSystem.CacheDirectory, $"box-{_viewModel.BoxIndex + 1:00}-showdown.txt");
         File.WriteAllText(path, text);
-        await Share.Default.RequestAsync(new ShareFileRequest { Title = $"Box {_viewModel.BoxIndex + 1:00} Showdown", File = new ShareFile(path) });
+        await PKForge.App.Services.Sharing.RequestAsync(new ShareFileRequest { Title = $"Box {_viewModel.BoxIndex + 1:00} Showdown", File = new ShareFile(path) });
     }
 
     private Task ImportShowdownSetsToBoxAsync() => ImportShowdownPreviewedAsync("Import Showdown sets");
@@ -2120,7 +2120,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         {
             var path = System.IO.Path.Combine(FileSystem.CacheDirectory, "pkforge-audit.txt");
             await File.WriteAllTextAsync(path, text);
-            await Share.Default.RequestAsync(new ShareFileRequest
+            await PKForge.App.Services.Sharing.RequestAsync(new ShareFileRequest
             {
                 Title = "PKForge audit report",
                 File = new ShareFile(path),
@@ -2436,7 +2436,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             if (string.IsNullOrWhiteSpace(extension)) extension = ".sav";
             var path = Path.Combine(FileSystem.CacheDirectory, $"{baseName}-modified{extension}");
             await File.WriteAllBytesAsync(path, session.Serialize().ToArray());
-            await Share.Default.RequestAsync(new ShareFileRequest
+            await PKForge.App.Services.Sharing.RequestAsync(new ShareFileRequest
             {
                 Title = "Export modified save",
                 File = new ShareFile(path),
@@ -4026,6 +4026,10 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     /// <summary>The Pokémon becomes the home-screen Partner widget's: a read-only copy, the save is not changed.</summary>
     private async Task SetWidgetPartnerAsync(int slot)
     {
+#if !ANDROID
+        await Task.CompletedTask;
+        _ = slot;
+#else
         var services = IPlatformApplication.Current!.Services;
         var document = services.GetService<ISaveSessionService>()?.Current?.Document;
         if (_sessionsFor() is not { } session || document is null) return;
@@ -4038,6 +4042,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             ? $"{partner.Name} is your partner on the home screen."
             : $"{partner.Name} is your partner. Add the Partner widget from Settings › Home-screen widgets.";
         await WidgetMenu.OfferOnceAsync(_hostGrid, HomeWidgetKind.Partner, $"{partner.Name} can keep you company on your home screen: the Partner widget shows it, asleep at night.");
+#endif
     }
 
     /// <summary>The open save's Day Care, for the egg widget's tap.</summary>
@@ -4067,7 +4072,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             new PadOption("Edit", IconPath: "editor"),
             Allowed(SaveAction.EditMon, new("Evolve…", IconPath: "evolve")),
             new PadOption("Send to Poképark", IconPath: "park", Detail: "A visit only: the save is not changed."),
-            new PadOption("Set as widget partner", IconPath: "park", Detail: "It stays here; the home-screen widget shows it."),
+            PlatformFeatures.HomeWidgets ? new PadOption("Set as widget partner", IconPath: "park", Detail: "It stays here; the home-screen widget shows it.") : null,
             new PadOption("Move", IconPath: "move", Detail: "Carry it to another slot."),
             Allowed(SaveAction.Duplicate, new("Duplicate", IconPath: "copy", Detail: "Into the next empty slot.")),
             new PadOption("Send to Bank", IconPath: "bank", Detail: "It leaves this save."),
@@ -4569,7 +4574,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             var export = session.ExportSlot(_viewModel.BoxIndex, slot);
             var path = System.IO.Path.Combine(FileSystem.CacheDirectory, export.FileName);
             await File.WriteAllBytesAsync(path, export.Data);
-            await Share.Default.RequestAsync(new ShareFileRequest
+            await PKForge.App.Services.Sharing.RequestAsync(new ShareFileRequest
             {
                 Title = export.FileName,
                 File = new ShareFile(path),
@@ -4716,8 +4721,10 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         // The mode gates this whole screen, so the strip says so the moment it opens.
         if (HardcoreMode.IsOn) _viewModel.Status = HardcoreMode.StatusLine;
         _ = CheckLayoutRiskAsync();
+#if ANDROID
         // The egg widget and "Open last save" follow the save opened last (read only).
         _ = HomeWidgets.CaptureOpenSaveAsync();
+#endif
         // The lower screen's inspector follows this box's cursor while the page is in front.
         _secondClaim ??= IPlatformApplication.Current?.Services.GetService<SecondScreenState>()?.Routes.CreateClaim(SecondScreenOwner.Box);
         _secondClaim?.Activate();
@@ -4732,7 +4739,9 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         PerfTrace.Mark("home");
         if (_boxManageMode) ExitBoxManageMode();
         if (_selectHeld) { _selectHeld = false; _viewModel.CommitRectangle(); }
+#if ANDROID
         _ = HomeWidgets.CaptureOpenSaveAsync();
+#endif
         PortalOverlay.Stop();
         EvolutionOverlay.Stop();
         base.OnDisappearing();

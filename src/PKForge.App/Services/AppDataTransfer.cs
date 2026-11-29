@@ -1,5 +1,7 @@
 using System.Globalization;
+#if ANDROID
 using Android.Content;
+#endif
 using PKForge.Domain;
 using PKForge.Infrastructure;
 
@@ -19,6 +21,7 @@ public static class AppDataTransfer
     /// <summary>Safety archives live beside the data but outside what an archive holds.</summary>
     public static string SafetyFolder => Path.Combine(Root, "data-safety");
 
+#if ANDROID
     // MAUI keeps Preferences.Default in the app's default shared preferences file.
     private static ISharedPreferences Store =>
         Android.App.Application.Context.GetSharedPreferences($"{Android.App.Application.Context.PackageName}_preferences", FileCreationMode.Private)
@@ -60,6 +63,70 @@ public static class AppDataTransfer
         }
         if (!editor.Commit()) throw new IOException("The settings could not be saved.");
     }
+#else
+    // MAUI keeps an unpackaged Windows app's Preferences.Default as text in one JSON file beside
+    // the app data ({ sharedName: { key: value } }), every value written in the invariant culture.
+    private static string StorePath => Path.GetFullPath(Path.Combine(Root, "..", "Settings", "preferences.dat"));
+
+    public static IReadOnlyList<PreferenceValue> ReadPreferences()
+    {
+        var values = new List<PreferenceValue>();
+        if (!File.Exists(StorePath)) return values;
+        Dictionary<string, Dictionary<string, string?>>? stored;
+        try
+        {
+            using var file = File.OpenRead(StorePath);
+            stored = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string?>>>(file);
+        }
+        catch (Exception error) when (error is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
+        {
+            AppLog.Warn("transfer", $"The settings file could not be read: {error.Message}");
+            return values;
+        }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (key, text) in (stored ?? []).Values.SelectMany(shared => shared))
+        {
+            if (text is null || !seen.Add(key)) continue;
+            values.Add(Typed(key, text));
+        }
+        return [.. values.OrderBy(v => v.Key, StringComparer.Ordinal)];
+    }
+
+    /// <summary>
+    /// The type an archive records, read back from the text Windows keeps: Android needs it to
+    /// put each value back with its own type. Whole numbers are ints (longs past an int), and
+    /// numbers with a decimal point floats, as PKForge stores them.
+    /// </summary>
+    private static PreferenceValue Typed(string key, string text)
+    {
+        if (text is "True" or "False") return new(key, "bool", text == "True" ? "true" : "false");
+        if (System.Text.RegularExpressions.Regex.IsMatch(text, "^-?[0-9]{1,19}$"))
+        {
+            if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)) return new(key, "int", text);
+            if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)) return new(key, "long", text);
+        }
+        if (System.Text.RegularExpressions.Regex.IsMatch(text, @"^-?[0-9]+\.[0-9]+(E[-+]?[0-9]+)?$")
+            && float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+            return new(key, "float", text);
+        return new(key, "string", text);
+    }
+
+    /// <summary>Writes the preferences an import applies, each with its own type.</summary>
+    public static void ApplyPreferences(IReadOnlyList<PreferenceValue> values)
+    {
+        foreach (var value in DataTransfer.ToApply(values))
+        {
+            switch (value.Type)
+            {
+                case "bool": Preferences.Default.Set(value.Key, value.Value == "true"); break;
+                case "int": Preferences.Default.Set(value.Key, int.Parse(value.Value, CultureInfo.InvariantCulture)); break;
+                case "long": Preferences.Default.Set(value.Key, long.Parse(value.Value, CultureInfo.InvariantCulture)); break;
+                case "float": Preferences.Default.Set(value.Key, float.Parse(value.Value, CultureInfo.InvariantCulture)); break;
+                default: Preferences.Default.Set(value.Key, value.Value); break;
+            }
+        }
+    }
+#endif
 
     /// <summary>Writes an archive of everything here to <paramref name="path"/>.</summary>
     public static DataArchiveManifest ExportTo(string path)

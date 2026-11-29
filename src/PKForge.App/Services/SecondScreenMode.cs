@@ -10,8 +10,9 @@ public static class SecondScreenMode
 {
     private const string Key = "second_screen_off";
 
-    /// <summary>The player chose "Second screen: OFF" in Settings.</summary>
-    public static bool UserOff => Preferences.Default.Get(Key, false);
+    /// <summary>The player chose "Second screen: OFF" in Settings. On a desktop it starts off: a
+    /// second monitor is usually busy with something else until the player turns it on.</summary>
+    public static bool UserOff => Preferences.Default.Get(Key, PlatformFeatures.IsDesktop);
 
     public static void SetUserOff(bool off) => Preferences.Default.Set(Key, off);
 

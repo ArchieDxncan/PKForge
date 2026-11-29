@@ -6,6 +6,9 @@ using PKForge.Domain;
 using PKForge.Engine;
 using PKForge.Infrastructure;
 using SkiaSharp.Views.Maui.Controls.Hosting;
+#if WINDOWS
+using Microsoft.Maui.LifecycleEvents;
+#endif
 
 namespace PKForge.App;
 
@@ -108,15 +111,25 @@ public static class MauiProgram
         builder.Services.AddSingleton<SpritePackDownloader>();
         builder.Services.AddSingleton<AppUpdateService>();
         builder.Services.AddSingleton<TransferService>();
+        builder.Services.AddSingleton<Services.MusicPlayer>();
+        builder.Services.AddSingleton<IMusicPlayer>(sp => sp.GetRequiredService<Services.MusicPlayer>());
 #if ANDROID
         builder.Services.AddSingleton<ISaveFileAccess, AndroidSafFileAccess>();
-        builder.Services.AddSingleton<Platforms.Android.MusicPlayer>();
-        builder.Services.AddSingleton<IMusicPlayer>(sp => sp.GetRequiredService<Platforms.Android.MusicPlayer>());
         builder.Services.AddSingleton<IDocumentPicker, AndroidDocumentPicker>();
         builder.Services.AddSingleton<ISecondaryDisplayHost, AndroidSecondaryDisplayHost>();
         builder.Services.AddSingleton<IFolderPicker, AndroidFolderPicker>();
         builder.Services.AddSingleton<IFolderFileAccess, AndroidFolderFileAccess>();
         builder.Services.AddSingleton<IEmulatorDetectionService, AndroidEmulatorScanner>();
+#elif WINDOWS
+        // Save documents and linked folders are plain paths; the scanner walks the file system.
+        builder.Services.AddSingleton<ISaveFileAccess, Platforms.Windows.WindowsFileAccess>();
+        builder.Services.AddSingleton<IDocumentPicker, Platforms.Windows.WindowsDocumentPicker>();
+        builder.Services.AddSingleton<ISecondaryDisplayHost, Platforms.Windows.WindowsSecondaryDisplayHost>();
+        builder.Services.AddSingleton<IFolderPicker, Platforms.Windows.WindowsFolderPicker>();
+        builder.Services.AddSingleton<IFolderFileAccess, Platforms.Windows.WindowsFolderFileAccess>();
+        builder.Services.AddSingleton<IEmulatorDetectionService, Platforms.Windows.WindowsEmulatorScanner>();
+        builder.ConfigureLifecycleEvents(events => events.AddWindows(windows => windows
+            .OnWindowCreated(Platforms.Windows.WindowsShell.OnWindowCreated)));
 #endif
         builder.Services.AddSingleton<IWatchedRootStore, PreferencesWatchedRootStore>();
         builder.Services.AddSingleton<BoxBrowserViewModel>();

@@ -1,3 +1,4 @@
+#if ANDROID
 using PKForge.App.Services;
 using PKForge.Domain;
 
@@ -255,3 +256,4 @@ public static class WidgetLinks
         return value;
     }
 }
+#endif

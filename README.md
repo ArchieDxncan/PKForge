@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/logo-transparent.png" alt="PKForge" width="140" /></p>
 
-<p align="center"><b>A Pokémon save editor and bank for Android, with support for dual-screen handhelds.</b></p>
+<p align="center"><b>A Pokémon save editor and bank for Android and Windows, with support for dual-screen handhelds.</b></p>
 
 <p align="center">
   <a href="https://discord.gg/bMtzZmTDfu"><img src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
@@ -173,6 +173,9 @@ Link a storage unit and PKForge finds your saves automatically:
 - **Nintendo Switch:** Eden
 - **All in one:** PokeDaisy (Game Boy, Game Boy Advance and Nintendo DS)
 
+On Windows: RetroArch, melonDS, Dolphin, Azahar / Lime3DS / Citra, and Eden (or yuzu, suyu,
+citron, sudachi). PKForge offers each emulator's default save folder when it finds one.
+
 You can also open a single save file directly.
 
 ## Installation
@@ -180,6 +183,28 @@ You can also open a single save file directly.
 Download the APK from [Releases](https://github.com/sofianeelhor/PKForge/releases) and
 allow installs from unknown sources. First run walks you through linking an emulator or
 opening a single save file.
+
+### Windows
+
+Download `PKForge-<version>-windows-x64.zip` (or `-arm64` for ARM PCs) from
+[Releases](https://github.com/sofianeelhor/PKForge/releases), unzip it anywhere you can write
+to (not Program Files, so it can update itself) and run `PKForge.App.exe`. Windows 10 1809 or
+later. Your data lives in `%LOCALAPPDATA%`, not beside the exe.
+
+Controls: the mouse, any Xbox / XInput controller, or the keyboard (melonDS's layout):
+
+| Pad | Keys |
+| --- | --- |
+| A | X, Enter, Space |
+| B | Z, Esc, Backspace |
+| X / Y | S / A |
+| L / R | Q / W, Page Up / Page Down |
+| Start / Select | Tab / Shift |
+| D-pad | Arrow keys |
+
+Right-click is a long press. F11 toggles full screen. With two monitors, Settings ›
+Look and feel › Second screen puts the lower screen on the other one. Home-screen
+widgets, launcher shortcuts and the Pokéwalker's step counter are Android only.
 
 New to PKForge? Start with [Getting Started](https://github.com/sofianeelhor/PKForge/wiki/Getting-Started).
 If PKForge finds no saves, the folder picked is usually the wrong one: see
@@ -195,7 +220,8 @@ Join for updates, support, bug reports, feature requests, or just to chat about 
 
 ## Building
 
-.NET 10 SDK with the `maui-android` workload, Android SDK (API 36).
+.NET 10 SDK with the `maui-android` workload, Android SDK (API 36). For Windows, the
+`maui-windows` workload on a Windows PC.
 
 ```bash
 git submodule update --init --recursive
@@ -204,7 +230,13 @@ dotnet test tests/PKForge.Engine.Tests/PKForge.Engine.Tests.csproj
 dotnet build src/PKForge.App/PKForge.App.csproj -f net10.0-android
 ```
 
-Version tags build and publish the APK from CI.
+Windows (on Windows; `PKForgePlatform=windows` skips the Android target):
+
+```bash
+dotnet publish src/PKForge.App/PKForge.App.csproj -f net10.0-windows10.0.19041.0 -c Release -p:PKForgePlatform=windows -r win-x64 -o publish/PKForge
+```
+
+Version tags build and publish the APK and the Windows zips from CI.
 
 ### Layout
 
@@ -214,6 +246,7 @@ src/PKForge.Engine          adapters over pinned PKHeX.Core
 src/PKForge.AutoMod         compiles the Auto Legality Mod against our Core
 src/PKForge.Infrastructure  bank, backups, atomic save writer
 src/PKForge.App             MAUI app, SkiaSharp UI, gamepad and second screen
+                            (Platforms/Android and Platforms/Windows hold each platform's side)
 src/PKForge.Chrome          the design system: tokens and painters, pure Skia
 tools/ChromePreview         renders the design system off-device
 docs/                       architecture, bank model, development, art direction

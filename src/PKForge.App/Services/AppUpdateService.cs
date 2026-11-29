@@ -1,15 +1,17 @@
 using System.Text.Json;
-using Android.App;
 using PKForge.Domain;
 
 #if ANDROID
+using Android.App;
+
 [assembly: UsesPermission(Android.Manifest.Permission.RequestInstallPackages)]
 [assembly: UsesPermission(Android.Manifest.Permission.UpdatePackagesWithoutUserAction)]
 #endif
 
 namespace PKForge.App.Services;
 
-/// <summary>Checks GitHub Releases and installs the matching Android APK.
+/// <summary>Checks GitHub Releases and installs the matching Android APK (on Windows: opens the
+/// release page with the matching zip).
 /// Auto-check failures stay silent; manual checks surface their error in the status bar.</summary>
 public sealed class AppUpdateService
 {
@@ -51,15 +53,15 @@ public sealed class AppUpdateService
 
         var asset = root.TryGetProperty("assets", out var assets)
             ? assets.EnumerateArray()
-                .Where(a => a.TryGetProperty("name", out var name) && name.GetString()?.EndsWith(".apk", StringComparison.OrdinalIgnoreCase) == true)
+                .Where(a => a.TryGetProperty("name", out var name) && name.GetString()?.EndsWith(AssetSuffix, StringComparison.OrdinalIgnoreCase) == true)
                 .FirstOrDefault()
             : default;
         if (asset.ValueKind == JsonValueKind.Undefined)
-            throw new InvalidDataException("The latest release did not include an APK.");
+            throw new InvalidDataException($"The latest release did not include {AssetName}.");
 
         var downloadUrl = asset.GetProperty("browser_download_url").GetString();
         if (string.IsNullOrWhiteSpace(downloadUrl))
-            throw new InvalidDataException("The release APK had no download URL.");
+            throw new InvalidDataException($"The release's {AssetName} had no download URL.");
         var size = asset.TryGetProperty("size", out var sizeElement) && sizeElement.TryGetInt64(out var bytes) ? bytes : 0;
         var update = new AvailableAppUpdate(version, releaseUrl, downloadUrl, size);
         return new AppUpdateCheck(
@@ -69,6 +71,17 @@ public sealed class AppUpdateService
                 ? $"Version {update.Version} is available."
                 : $"PKForge {AppInfo.Current.VersionString} is up to date.");
     }
+
+#if ANDROID
+    private const string AssetSuffix = ".apk";
+    private const string AssetName = "an APK";
+#else
+    // The release zip built for this PC's processor (see the build workflow's Windows job).
+    private static string AssetSuffix =>
+        System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64
+            ? "-windows-arm64.zip" : "-windows-x64.zip";
+    private const string AssetName = "a Windows build";
+#endif
 
     public bool ShouldPromptAutomatically(AvailableAppUpdate update) =>
         AppUpdateRules.ShouldPromptAutomatically(AppInfo.Current.VersionString, update.Version, SkippedVersion);
@@ -81,15 +94,21 @@ public sealed class AppUpdateService
         Action<long, long> onProgress,
         CancellationToken cancellationToken)
     {
-#if ANDROID
+#if ANDROID || WINDOWS
         if (!CanRequestInstalls())
         {
+#if WINDOWS
+            // A copy in a folder Windows does not let PKForge write to (Program Files) is updated by hand.
+            await Launcher.OpenAsync(update.ReleaseUrl).ConfigureAwait(false);
+            return AppUpdateInstallResult.ReleasePageOpened;
+#else
             return AppUpdateInstallResult.InstallPermissionRequired;
+#endif
         }
 
         var directory = Path.Combine(FileSystem.CacheDirectory, "updates");
         Directory.CreateDirectory(directory);
-        foreach (var old in Directory.EnumerateFiles(directory, "pkforge-*.apk*"))
+        foreach (var old in Directory.EnumerateFiles(directory, "pkforge-*" + PackageExtension + "*"))
             File.Delete(old);
 
         using var request = new HttpRequestMessage(HttpMethod.Get, update.DownloadUrl);
@@ -97,8 +116,8 @@ public sealed class AppUpdateService
         using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         var total = response.Content.Headers.ContentLength ?? update.SizeBytes;
-        var temporary = Path.Combine(directory, $"pkforge-{update.Version}.apk.part");
-        var destination = Path.Combine(directory, $"pkforge-{update.Version}.apk");
+        var temporary = Path.Combine(directory, $"pkforge-{update.Version}{PackageExtension}.part");
+        var destination = Path.Combine(directory, $"pkforge-{update.Version}{PackageExtension}");
 
         await using var download = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         await using (var output = File.Create(temporary))
@@ -116,19 +135,40 @@ public sealed class AppUpdateService
             }
 
             if (received < 1024 * 1024)
-                throw new InvalidDataException("The downloaded update was not a complete APK.");
+                throw new InvalidDataException($"The downloaded update was not a complete {PackageKind}.");
             if (total > 0 && received != total)
                 throw new InvalidDataException($"The update stopped at {received} of {total} bytes.");
         }
 
         File.Move(temporary, destination, overwrite: true);
+#if WINDOWS
+        await Task.Run(() => Platforms.Windows.WindowsUpdater.Stage(destination, update.Version), cancellationToken).ConfigureAwait(false);
+#else
         StartAndroidInstall(destination);
+#endif
         return AppUpdateInstallResult.InstallerOpened;
 #else
         await Launcher.OpenAsync(update.ReleaseUrl).ConfigureAwait(false);
         return AppUpdateInstallResult.ReleasePageOpened;
 #endif
     }
+
+#if WINDOWS
+    private const string PackageExtension = ".zip";
+    private const string PackageKind = "Windows build";
+
+    /// <summary>The portable copy can replace itself only where it may write beside its own exe.</summary>
+    private static bool CanRequestInstalls() => Platforms.Windows.WindowsUpdater.CanReplaceInstalledFiles();
+
+    public static void OpenInstallPermissionSettings() { }
+#elif ANDROID
+    private const string PackageExtension = ".apk";
+    private const string PackageKind = "APK";
+#else
+    private static bool CanRequestInstalls() => false;
+
+    public static void OpenInstallPermissionSettings() { }
+#endif
 
 #if ANDROID
 #pragma warning disable CA1416 // Every guarded call checks Build.VERSION explicitly.

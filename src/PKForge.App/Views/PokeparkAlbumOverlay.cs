@@ -139,7 +139,7 @@ public sealed class PokeparkAlbumOverlay : IPadHandler
         {
             var copy = Path.Combine(FileSystem.CacheDirectory, $"Poképark {photo.TakenAt:yyyy-MM-dd HH-mm-ss}.jpg");
             File.Copy(photo.Path, copy, overwrite: true);
-            await Share.Default.RequestAsync(new ShareFileRequest { Title = photo.Caption, File = new ShareFile(copy, "image/jpeg") });
+            await PKForge.App.Services.Sharing.RequestAsync(new ShareFileRequest { Title = photo.Caption, File = new ShareFile(copy, "image/jpeg") });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

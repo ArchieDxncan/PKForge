@@ -60,6 +60,10 @@ public static class AppLog
         };
         var previous = Java.Lang.Thread.DefaultUncaughtExceptionHandler;
         Java.Lang.Thread.DefaultUncaughtExceptionHandler = new JavaCrashHandler(previous);
+#elif WINDOWS
+        // A crash on the WinUI thread leaves its report, as Android's main-thread handler does.
+        if (Microsoft.UI.Xaml.Application.Current is { } winui)
+            winui.UnhandledException += (_, args) => WriteCrash("Unhandled exception on the Windows UI thread", args.Exception, null);
 #endif
         Info("app", $"Started · {DeviceSummary()}");
     }
@@ -162,6 +166,8 @@ public static class AppLog
     {
 #if ANDROID
         return $"PKForge {AppInfo.Current.VersionString} ({AppInfo.Current.BuildString}) · {Android.OS.Build.Manufacturer} {Android.OS.Build.Model} · Android {Android.OS.Build.VERSION.Release} (API {(int)Android.OS.Build.VERSION.SdkInt})";
+#elif WINDOWS
+        return $"PKForge {AppInfo.Current.VersionString} ({AppInfo.Current.BuildString}) · {System.Runtime.InteropServices.RuntimeInformation.OSDescription} · {System.Runtime.InteropServices.RuntimeInformation.OSArchitecture}";
 #else
         return $"PKForge {AppInfo.Current.VersionString}";
 #endif

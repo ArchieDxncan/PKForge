@@ -308,6 +308,8 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
         var window = Platform.CurrentActivity?.Window;
         if (on) window?.AddFlags(Android.Views.WindowManagerFlags.KeepScreenOn);
         else window?.ClearFlags(Android.Views.WindowManagerFlags.KeepScreenOn);
+#else
+        DeviceDisplay.Current.KeepScreenOn = on;
 #endif
     }
 
@@ -648,6 +650,10 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
 
     private async Task PublishWidgetAsync()
     {
+#if !ANDROID
+        Volatile.Write(ref _publishedWidgetRevision, Volatile.Read(ref _widgetRevision));
+        await Task.CompletedTask;
+#else
         if (!PokeparkWidgetPublisher.HasActiveWidgets())
         {
             Volatile.Write(ref _publishedWidgetRevision, Volatile.Read(ref _widgetRevision));
@@ -663,6 +669,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
             Volatile.Write(ref _publishedWidgetRevision, revision);
         }
         finally { _widgetPublishGate.Release(); }
+#endif
     }
 
     private async Task OptionsAsync()
@@ -681,6 +688,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
                 ScreensaverMinutes == 0 ? "Screensaver: Off" : $"Screensaver: {ScreensaverMinutes} min",
                 "Auto-fill mode", $"Auto-fill size: {_park.Settings.Count}", "Invite Pokémon", "Empty park", "Credits", _scene.ShowCaptions ? "Captions: On" : "Captions: Off",
                 ParkCanvas.UsesGpu ? "Drawing: GPU" : "Drawing: CPU" };
+            if (!PlatformFeatures.HomeWidgets) options.Remove("Home-screen widgets");
 #if DIAGNOSTIC
             // Frame times over the park, for measuring on a device.
             options.Add(_scene.ShowPerformance ? "Hide performance" : "Show performance");
@@ -731,11 +739,13 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
                 _park.RemoveAllVisitors();
                 Reload();
             }
+#if ANDROID
             else if (choice == "Home-screen widgets")
             {
                 _menuOpen = false;
                 await WidgetMenu.ShowAsync(_host, HomeWidgetTab.Pokepark);
             }
+#endif
             else if (choice == "Credits") { _menuOpen = false; await CreditsAsync(); }
             else if (choice == "Time and weather") await SkyAsync();
             else if (choice?.StartsWith("Screensaver", StringComparison.Ordinal) == true) await ScreensaverAsync();

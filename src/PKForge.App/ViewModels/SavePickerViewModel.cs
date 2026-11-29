@@ -555,10 +555,13 @@ public partial class SavePickerViewModel : ObservableObject
 
     private const string CopiesNoticedKey = "backup_copies_noticed";
 
-    private async Task AddRootAndScanAsync(EmulatorKind kind)
+    /// <summary>Links a folder PKForge already knows (an emulator's default place on a PC), without the picker.</summary>
+    public Task LinkKnownFolderAsync(EmulatorKind kind, PickedFolder folder) => AddRootAndScanAsync(kind, folder);
+
+    private async Task AddRootAndScanAsync(EmulatorKind kind, PickedFolder? known = null)
     {
         if (IsBusy) return;
-        var folder = await _folderPicker.PickFolderAsync();
+        var folder = known ?? await _folderPicker.PickFolderAsync();
         if (folder is null) return;
         _roots.AddRoot(new WatchedRoot(kind, folder.TreeId, folder.DisplayName));
         CompleteSetup();
@@ -589,7 +592,15 @@ public partial class SavePickerViewModel : ObservableObject
     }
 
     /// <summary>Which folder to pick, per emulator, for the "nothing found" message.</summary>
-    private static string WhereToPoint(EmulatorKind kind) => kind switch
+    private static string WhereToPoint(EmulatorKind kind) => PlatformFeatures.IsDesktop ? kind switch
+    {
+        EmulatorKind.RetroArch => "Pick RetroArch's own folder (the one holding its saves folder), or its saves folder.",
+        EmulatorKind.Azahar => "Pick the emulator's user folder, the one that contains sdmc (%APPDATA%\\Azahar, Lime3DS or Citra by default).",
+        EmulatorKind.MelonDS => "Pick the folder that holds your .sav files: next to your ROMs by default, or the save folder set in melonDS's settings.",
+        EmulatorKind.Eden => "Pick the emulator's user folder, the one that contains nand (%APPDATA%\\eden or yuzu by default).",
+        EmulatorKind.Dolphin => "Pick Dolphin's GC folder (Documents\\Dolphin Emulator\\GC by default) holding .gci saves.",
+        _ => "Pick the folder that holds your save files.",
+    } : kind switch
     {
         EmulatorKind.Azahar or EmulatorKind.CitraMmj =>
             "Pick the emulator's user folder, the one that contains sdmc (sdmc or Nintendo 3DS work too). Saves live in sdmc/Nintendo 3DS/…/title/00040000/<game>/data/00000001/main.",

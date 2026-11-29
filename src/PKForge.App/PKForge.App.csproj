@@ -1,6 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0-android</TargetFramework>
+    <!-- Android everywhere; Windows when building on Windows, or on any host with
+         -p:EnableWindowsTargeting=true (compile checks). -p:PKForgePlatform=android or
+         =windows builds only that one, so a Windows build needs no Android workload. -->
+    <TargetFrameworks Condition="'$(PKForgePlatform)' != 'windows'">net10.0-android</TargetFrameworks>
+    <TargetFrameworks Condition="'$(PKForgePlatform)' != 'android' and ($([MSBuild]::IsOSPlatform('windows')) or '$(EnableWindowsTargeting)' == 'true')">$(TargetFrameworks);net10.0-windows10.0.19041.0</TargetFrameworks>
     <OutputType>Exe</OutputType>
     <RootNamespace>PKForge.App</RootNamespace>
     <UseMaui>true</UseMaui>
@@ -12,7 +16,27 @@
     <ApplicationTitle>PKForge</ApplicationTitle>
     <ApplicationVersion>320</ApplicationVersion>
     <ApplicationDisplayVersion>3.2.0</ApplicationDisplayVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+  <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <!-- The self-contained Windows App SDK needs an architecture: the host's, unless one is
+         given (-p:RuntimeIdentifierOverride=win-arm64; a plain -r would also reach Android). -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(RuntimeIdentifierOverride)</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <!-- A portable build: PKForge.exe and its files in one folder, no MSIX, no installer,
+         the Windows App SDK carried along instead of installed system-wide. -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <ApplicationManifest>Platforms/Windows/app.manifest</ApplicationManifest>
+    <!-- The toolkit's WinRT marshalling advice is for XAML bindings; PKForge binds no WinUI XAML. -->
+    <NoWarn>$(NoWarn);MVVMTK0045</NoWarn>
   </PropertyGroup>
   <PropertyGroup Condition="'$(DiagnosticBuild)' == 'true'">
     <!-- Diagnostic builds install beside production and cannot overwrite its app-private data. -->
@@ -34,7 +58,7 @@
     <PackageReference Include="ZXing.Net" Version="0.16.10" />
   </ItemGroup>
   <ItemGroup>
-    <AndroidLinkDescription Include="Platforms/Android/linker.xml" />
+    <AndroidLinkDescription Include="Platforms/Android/linker.xml" Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'" />
     <MauiIcon Include="Resources/AppIcon/pkforge.png" Color="#14121D" />
     <MauiSplashScreen Include="Resources/Splash/splash.png" Color="#14121D" BaseSize="180,180" />
     <MauiFont Include="Resources/Fonts/*.ttf" />

@@ -741,6 +741,12 @@ public static class Kit
                 platform.Focusable = false;
                 platform.FocusableInTouchMode = false;
             }
+#elif WINDOWS
+            if (view.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.Control control)
+            {
+                control.IsTabStop = false;
+                control.UseSystemFocusVisuals = false;
+            }
 #endif
         }
         view.HandlerChanged += (_, _) => Apply();

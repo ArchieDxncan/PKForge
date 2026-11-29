@@ -1,4 +1,6 @@
+#if ANDROID
 using Android.Views;
+#endif
 
 namespace PKForge.App.Services;
 
@@ -7,9 +9,14 @@ namespace PKForge.App.Services;
 /// (Android's Choreographer). A dispatcher timer of 16 ms is not that: Android re-arms it only
 /// after each tick has run, so it really fires every 17 to 20 ms, drifts against the screen,
 /// and every few frames a frame goes by with nothing new drawn. Motion stepped from this loop
-/// lands on every frame, and the step is told the real time since the last one.
+/// lands on every frame, and the step is told the real time since the last one. On Windows
+/// the same frame comes from the compositor (CompositionTarget.Rendering).
 /// </summary>
+#if ANDROID
 public sealed class VsyncLoop : Java.Lang.Object, Choreographer.IFrameCallback
+#else
+public sealed class VsyncLoop
+#endif
 {
     private readonly Func<float, bool> _step;
     private long _last;
@@ -26,7 +33,7 @@ public sealed class VsyncLoop : Java.Lang.Object, Choreographer.IFrameCallback
     {
         if (IsRunning) return;
         IsRunning = true;
-        _last = Java.Lang.JavaSystem.NanoTime();
+        _last = NowNanos();
         Post();
     }
 
@@ -36,8 +43,11 @@ public sealed class VsyncLoop : Java.Lang.Object, Choreographer.IFrameCallback
         if (!IsRunning) return;
         IsRunning = false;
         _posted = false;
-        Choreographer.Instance?.RemoveFrameCallback(this);
+        Unpost();
     }
+
+#if ANDROID
+    private static long NowNanos() => Java.Lang.JavaSystem.NanoTime();
 
     private void Post()
     {
@@ -46,6 +56,39 @@ public sealed class VsyncLoop : Java.Lang.Object, Choreographer.IFrameCallback
         _posted = true;
         Choreographer.Instance?.PostFrameCallback(this);
     }
+
+    private void Unpost() => Choreographer.Instance?.RemoveFrameCallback(this);
+#else
+    private static long NowNanos() =>
+        (long)(System.Diagnostics.Stopwatch.GetTimestamp() * (1_000_000_000.0 / System.Diagnostics.Stopwatch.Frequency));
+
+#if WINDOWS
+    private void Post()
+    {
+        if (_posted) return;
+        _posted = true;
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnRendering;
+    }
+
+    private void Unpost() => Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnRendering;
+
+    // The compositor's next frame; one handler at a time, removed before the step runs.
+    private void OnRendering(object? sender, object args)
+    {
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnRendering;
+        DoFrame(NowNanos());
+    }
+#else
+    private void Post()
+    {
+        if (_posted) return;
+        _posted = true;
+        Application.Current?.Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(16), () => DoFrame(NowNanos()));
+    }
+
+    private void Unpost() { }
+#endif
+#endif
 
     public void DoFrame(long frameTimeNanos)
     {
