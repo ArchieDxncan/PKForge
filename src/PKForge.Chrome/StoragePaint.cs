@@ -366,14 +366,15 @@ public static class StoragePaint
     }
 
     /// <summary>
-    /// The HOME sync badge in a cell's top-left corner (the shiny star keeps the top-right): a
+    /// The HOME sync badge in the shiny star's corner (left of the star on a shiny): a
     /// green disc with two turning arrows when the game copy and HOME's copy agree, an amber one
     /// with "!" when one of them is behind the other.
     /// </summary>
-    public static void HomeSyncBadge(SKCanvas c, SKRect cell, bool inSync, float unit)
+    public static void HomeSyncBadge(SKCanvas c, SKRect cell, bool inSync, float unit, bool shiny = false)
     {
         var r = 13f * unit;
-        var center = new SKPoint(cell.Left + 22f * unit, cell.Top + 20f * unit);
+        // In the shiny star's place (the cell's top-right corner); on a shiny, just left of its star.
+        var center = new SKPoint(cell.Right - 22f * unit - (shiny ? 30f * unit : 0f), cell.Top + 18f * unit);
         using var disc = Fill(inSync ? new SKColor(0x3C, 0xC8, 0x6E) : new SKColor(0xF2, 0xA6, 0x26));
         using var rim = new SKPaint { Color = SKColors.White, IsStroke = true, StrokeWidth = 2f * unit, IsAntialias = true };
         c.DrawCircle(center, r, disc);

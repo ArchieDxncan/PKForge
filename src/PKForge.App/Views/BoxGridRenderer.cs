@@ -262,7 +262,7 @@ public static class BoxGridRenderer
             if (occupied && lockedSlots is not null && lockedSlots.Contains(index))
                 DrawLockBadge(canvas, tile, layout.CellHeight);
 
-            if (occupied && !isCarryOrigin && slots[index].HasItem)
+            if (occupied && !isCarryOrigin && slots[index].HasItem && Services.BoxBadges.HeldItems)
                 DrawHeldItemBadge(canvas, tile, besideLock: lockedSlots is not null && lockedSlots.Contains(index));
 
             if (occupied && verdicts is not null && verdicts.TryGetValue(index, out var legal))

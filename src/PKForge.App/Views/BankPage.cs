@@ -2106,7 +2106,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             var layout = BoxGridRenderer.StorageMetrics(new SKSize(args.Info.Width, args.Info.Height));
             foreach (var (index, entry) in _boxEntries)
                 if (_home.TrackerOf(entry.Id) is { } tracker && sync.TryGetValue(tracker, out var inSync))
-                    StoragePaint.HomeSyncBadge(args.Surface.Canvas, layout.Cell(index), inSync, layout.Unit);
+                    StoragePaint.HomeSyncBadge(args.Surface.Canvas, layout.Cell(index), inSync, layout.Unit, slots[index].IsShiny);
         }
         // The side panel follows every repaint but the grid's own motion frames (the hop, the
         // hand's glide): those change nothing it shows, and it is the costlier of the two.

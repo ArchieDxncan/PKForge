@@ -876,6 +876,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         (new($"UI scale: {UiScaleSetting.Name(UiScaleSetting.Percent)}", IconPath: "compact", Detail: UiScaleSetting.Describe(UiScaleSetting.Percent)), Stay(CycleUiScaleAsync)),
         (new($"Storage screens: {StorageScreens.Name}", IconPath: "box",
             Detail: StorageScreens.Classic ? "The original Bank and game screens." : "Like Pokémon HOME: Bank left, game right."), Stay(CycleStorageScreensAsync)),
+        (new($"Held-item icons: {(BoxBadges.HeldItems ? "ON" : "OFF")}", IconPath: "box", Detail: "The badge on a boxed Pokémon holding an item."), Stay(ToggleHeldItemBadgesAsync)),
         (new(SecondScreenMode.UserOff ? "Second screen: OFF" : "Second screen: ON", IconPath: "compact", Detail: "OFF leaves the other screen free, for an emulator."), Stay(ToggleSecondScreenAsync)),
         (new($"Sprite packs (full pack {SpritePackDownloader.SizeHint})", IconPath: "download", Detail: "Download, resume or delete each pack."), Leave(() => DownloadSpritePackAsync(start: false))),
         (new("Music", IconPath: "music", Detail: "Play your own audio files in the background."), Stay(ShowMusicAsync)),
@@ -1760,6 +1761,13 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         // The paired screen's Change game opens the next game the way Home does.
         StorageScreens.OpenGame = OpenSaveAsync;
         await Navigation.PushAsync(screen(services));
+    }
+
+    private Task ToggleHeldItemBadgesAsync()
+    {
+        BoxBadges.HeldItems = !BoxBadges.HeldItems;
+        _viewModel.Status = BoxBadges.HeldItems ? "Held-item icons: ON. Boxed Pokémon show the item they hold." : "Held-item icons: OFF.";
+        return Task.CompletedTask;
     }
 
     private Task CycleStorageScreensAsync()

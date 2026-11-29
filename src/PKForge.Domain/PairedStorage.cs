@@ -42,7 +42,8 @@ public enum PairedRoute
 public readonly record struct PairedSpot(int Side, int Slot)
 {
     public const int Left = 0, Right = 1;
-    public const int Banner = -1, SpacesButton = -2;
+    /// <summary>Off the grid: the box name, Box Spaces, and the banner's previous/next-box arrows.</summary>
+    public const int Banner = -1, SpacesButton = -2, PrevArrow = -3, NextArrow = -4;
 
     public bool InGrid => Slot >= 0;
 }
@@ -62,10 +63,27 @@ public static class PairedStorage
     /// </summary>
     public static PairedSpot Step(PairedSpot at, int dx, int dy, bool hasRight)
     {
+        // The banner row: ‹ arrow, the box name, › arrow. Left/Right walk along it (and on to the
+        // other side's arrows); Down drops into the box under where the cursor is.
         if (at.Slot == PairedSpot.Banner)
-            return dy > 0 ? at with { Slot = 0 } : at; // Left/Right on the banner page boxes: the page does that
+        {
+            if (dy > 0) return at with { Slot = Columns / 2 - 1 };
+            return dx < 0 ? at with { Slot = PairedSpot.PrevArrow } : dx > 0 ? at with { Slot = PairedSpot.NextArrow } : at;
+        }
+        if (at.Slot == PairedSpot.PrevArrow)
+        {
+            if (dy > 0) return at with { Slot = 0 };
+            if (dx > 0) return at with { Slot = PairedSpot.Banner };
+            return dx < 0 && at.Side == PairedSpot.Right ? new PairedSpot(PairedSpot.Left, PairedSpot.NextArrow) : at;
+        }
+        if (at.Slot == PairedSpot.NextArrow)
+        {
+            if (dy > 0) return at with { Slot = Columns - 1 };
+            if (dx < 0) return at with { Slot = PairedSpot.Banner };
+            return dx > 0 && at.Side == PairedSpot.Left && hasRight ? new PairedSpot(PairedSpot.Right, PairedSpot.PrevArrow) : at;
+        }
         if (at.Slot == PairedSpot.SpacesButton)
-            return dy < 0 ? at with { Slot = SlotsPerBox - Columns } : at;
+            return dy < 0 ? at with { Slot = SlotsPerBox - Columns + Columns / 2 - 1 } : at; // it sits under the middle of the box
         var col = at.Slot % Columns;
         var row = at.Slot / Columns;
         if (dy < 0 && row == 0) return at with { Slot = PairedSpot.Banner };
@@ -79,9 +97,12 @@ public static class PairedStorage
         return at with { Slot = row * Columns + col };
     }
 
-    /// <summary>The next tab left (ZL, -1) or right (ZR, +1); the ends stay put, as HOME's tabs do.</summary>
-    public static PairedCursorMode Next(PairedCursorMode mode, int delta) =>
-        (PairedCursorMode)Math.Clamp((int)mode + Math.Sign(delta), (int)PairedCursorMode.Swap, (int)PairedCursorMode.Range);
+    /// <summary>The next tab left (ZL, -1) or right (ZR, +1), wrapping round: left of Swap is Range, right of Range is Swap.</summary>
+    public static PairedCursorMode Next(PairedCursorMode mode, int delta)
+    {
+        const int count = (int)PairedCursorMode.Range + 1;
+        return (PairedCursorMode)((((int)mode + Math.Sign(delta)) % count + count) % count);
+    }
 
     /// <summary>Every slot in the rectangle between two slots of one box, in slot order.</summary>
     public static IReadOnlyList<int> Rectangle(int from, int to)

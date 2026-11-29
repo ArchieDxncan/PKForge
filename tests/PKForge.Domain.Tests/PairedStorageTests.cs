@@ -21,18 +21,34 @@ public sealed class PairedStorageTests
     public void UpAndDownReachTheBannerAndTheButtons()
     {
         Assert.Equal(PairedSpot.Banner, Step(new(PairedSpot.Left, 3), 0, -1).Slot);
-        Assert.Equal(0, Step(new(PairedSpot.Left, PairedSpot.Banner), 0, 1).Slot);
+        Assert.Equal(2, Step(new(PairedSpot.Left, PairedSpot.Banner), 0, 1).Slot);
         Assert.Equal(PairedSpot.SpacesButton, Step(new(PairedSpot.Left, 27), 0, 1).Slot);
         Assert.Equal(PairedSpot.SpacesButton, Step(new(PairedSpot.Right, PairedSpot.SpacesButton), 1, 0).Slot);
-        Assert.Equal(24, Step(new(PairedSpot.Left, PairedSpot.SpacesButton), 0, -1).Slot);
+        Assert.Equal(26, Step(new(PairedSpot.Left, PairedSpot.SpacesButton), 0, -1).Slot);
     }
 
     [Fact]
-    public void ZlAndZrWalkTheTabsWithoutWrapping()
+    public void LeftAndRightOnTheBannerWalkToItsArrowsAndOnToTheOtherSide()
+    {
+        var name = new PairedSpot(PairedSpot.Left, PairedSpot.Banner);
+        Assert.Equal(PairedSpot.PrevArrow, Step(name, -1, 0).Slot);
+        Assert.Equal(PairedSpot.NextArrow, Step(name, 1, 0).Slot);
+        Assert.Equal(name, Step(name with { Slot = PairedSpot.PrevArrow }, 1, 0));
+        Assert.Equal(name with { Slot = PairedSpot.PrevArrow }, Step(name with { Slot = PairedSpot.PrevArrow }, -1, 0)); // the far left edge stops
+        Assert.Equal(new PairedSpot(PairedSpot.Right, PairedSpot.PrevArrow), Step(name with { Slot = PairedSpot.NextArrow }, 1, 0));
+        Assert.Equal(name with { Slot = PairedSpot.NextArrow }, Step(name with { Slot = PairedSpot.NextArrow }, 1, 0, hasRight: false));
+        Assert.Equal(new PairedSpot(PairedSpot.Left, PairedSpot.NextArrow), Step(new(PairedSpot.Right, PairedSpot.PrevArrow), -1, 0));
+        Assert.Equal(0, Step(name with { Slot = PairedSpot.PrevArrow }, 0, 1).Slot);
+        Assert.Equal(5, Step(name with { Slot = PairedSpot.NextArrow }, 0, 1).Slot);
+    }
+
+    [Fact]
+    public void ZlAndZrWalkTheTabsRoundInALoop()
     {
         Assert.Equal(PairedCursorMode.Range, PairedStorage.Next(PairedCursorMode.Normal, 1));
-        Assert.Equal(PairedCursorMode.Range, PairedStorage.Next(PairedCursorMode.Range, 1));
-        Assert.Equal(PairedCursorMode.Swap, PairedStorage.Next(PairedCursorMode.Swap, -1));
+        Assert.Equal(PairedCursorMode.Swap, PairedStorage.Next(PairedCursorMode.Range, 1));
+        Assert.Equal(PairedCursorMode.Range, PairedStorage.Next(PairedCursorMode.Swap, -1));
+        Assert.Equal(PairedCursorMode.Swap, PairedStorage.Next(PairedCursorMode.Normal, -1));
     }
 
     [Fact]
