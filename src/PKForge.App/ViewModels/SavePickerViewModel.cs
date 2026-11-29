@@ -70,7 +70,7 @@ public sealed partial class SaveCard(IReadOnlyList<DetectedSave> saves) : Observ
         }
     }
 
-    /// <summary>The tile's last line: emulator and date only; folders live in the chooser and the save menu.</summary>
+    /// <summary>The tile's last line: the date it was last played. Emulators and folders live in the chooser and the save menu.</summary>
     public string DetailLine => SaveDescriptions.GroupDetail(Saves.Count > 0 ? Saves : [Save]);
 
     public string? ColorKey => Save.Identity?.ColorKey;
@@ -89,14 +89,9 @@ public static class SaveDescriptions
         return string.Join(" · ", parts);
     }
 
-    /// <summary>A tile: its emulators and the latest play date ("melonDS, DraStic · Sep 3, 2026").</summary>
-    public static string GroupDetail(IReadOnlyList<DetectedSave> saves)
-    {
-        var emulators = saves.Select(s => EmulatorName(s.Emulator)).Distinct().ToArray();
-        var parts = new List<string> { emulators.Length <= 2 ? string.Join(", ", emulators) : $"{emulators.Length} emulators" };
-        if (saves.Max(s => s.LastModified) is { } latest) parts.Add(latest.ToLocalTime().ToString("MMM d, yyyy"));
-        return string.Join(" · ", parts);
-    }
+    /// <summary>A tile: the latest play date ("Sep 3, 2026"). The emulator is not named on Home.</summary>
+    public static string GroupDetail(IReadOnlyList<DetectedSave> saves) =>
+        saves.Max(s => s.LastModified) is { } latest ? latest.ToLocalTime().ToString("MMM d, yyyy") : "";
 
     public static string EmulatorName(EmulatorKind kind) => kind switch
     {

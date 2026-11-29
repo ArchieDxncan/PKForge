@@ -18,7 +18,7 @@ public sealed class PokeparkCardOverlay : IPadHandler
     /// above it instead of covering its button hints (QA 2026-11-12).</summary>
     public static double ReservedBottom { get; set; }
 
-    private static float ReservedPixels => (float)(ReservedBottom * DeviceDisplay.Current.MainDisplayInfo.Density);
+    private static float ReservedPixels => (float)(ReservedBottom * Services.PixelDensity.PixelsPerDip);
 
     private static readonly string[] Keys = ["talk", "snack", "play", "relax", "leave", "find"];
     private const float CharactersPerSecond = 45;

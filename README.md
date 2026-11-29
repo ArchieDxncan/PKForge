@@ -202,7 +202,8 @@ Controls: the mouse, any Xbox / XInput controller, or the keyboard (melonDS's la
 | Start / Select | Tab / Shift |
 | D-pad | Arrow keys |
 
-Right-click is a long press. F11 toggles full screen. With two monitors, Settings ›
+Right-click is a long press. PKForge opens full screen; F11 switches to a window and back
+(it remembers which). Alt+F4 or Settings › Quit PKForge closes it. With two monitors, Settings ›
 Look and feel › Second screen puts the lower screen on the other one. Home-screen
 widgets, launcher shortcuts and the Pokéwalker's step counter are Android only.
 

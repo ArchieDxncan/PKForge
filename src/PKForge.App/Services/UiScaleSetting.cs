@@ -21,8 +21,15 @@ public static class UiScaleSetting
             var value = Preferences.Default.Get(Key, 0);
             return Array.IndexOf(Choices, value) >= 0 ? value : 0;
         }
-        set => Preferences.Default.Set(Key, Array.IndexOf(Choices, value) >= 0 ? value : 0);
+        set
+        {
+            Preferences.Default.Set(Key, Array.IndexOf(Choices, value) >= 0 ? value : 0);
+            Changed?.Invoke();
+        }
     }
+
+    /// <summary>The setting changed (Windows applies it at once; Android at the next start).</summary>
+    public static event Action? Changed;
 
     /// <summary>The scale the setting asks for: 1 at Auto.</summary>
     public static double Scale => Percent == 0 ? 1.0 : Percent / 100.0;

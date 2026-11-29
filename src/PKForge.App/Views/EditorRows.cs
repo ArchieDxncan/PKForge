@@ -23,6 +23,10 @@ internal static class EditorRows
     /// </summary>
     internal static double Design(double pixels)
     {
+#if WINDOWS
+        // Windows lays its windows out at the Thor's proportions (WindowsScaler): exact as on the Thor.
+        return pixels / 2;
+#else
         var display = DeviceDisplay.MainDisplayInfo;
         var longSide = Math.Max(display.Width, display.Height);
         var shortSide = Math.Min(display.Width, display.Height);
@@ -31,6 +35,7 @@ internal static class EditorRows
         // instead of growing past its height (exactly 1 on the Thor's 16:9).
         var fit = Math.Min(longSide / 1920, shortSide / 1080);
         return pixels * fit / display.Density;
+#endif
     }
 
     /// <summary>A row's height and text size (the mockup's 64 and 32 pixels).</summary>

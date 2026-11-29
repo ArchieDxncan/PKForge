@@ -290,13 +290,13 @@ public static class EventGallery
     private static SKSize BeginDp(SKCanvas canvas, SKImageInfo info)
     {
         canvas.Clear(SKColors.Transparent);
-        var density = (float)DeviceDisplay.MainDisplayInfo.Density;
+        var density = Services.PixelDensity.PixelsPerDip;
         if (density <= 0) density = 1;
         canvas.Scale(density);
         return new SKSize(info.Width / density, info.Height / density);
     }
 
-    private static float Density => Math.Max(1f, (float)DeviceDisplay.MainDisplayInfo.Density);
+    private static float Density => Math.Max(1f, Services.PixelDensity.PixelsPerDip);
 
     /// <summary>CJK-capable face for original card titles (the pixel face has no kana).</summary>
     private static SKTypeface CjkFace => _cjk ??= SKFontManager.Default.MatchCharacter('あ') ?? SKTypeface.Default;

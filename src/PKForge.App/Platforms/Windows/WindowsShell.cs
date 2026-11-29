@@ -3,18 +3,23 @@ using Microsoft.UI.Windowing;
 namespace PKForge.App.Platforms.Windows;
 
 /// <summary>
-/// PKForge's windows on Windows: the main one opens landscape, at a DS-like 16:10 that fits the
-/// screen, and never smaller than the painted screens can be laid out in; every window reads the
-/// keyboard and the pads (<see cref="WindowsInput"/>). F11 toggles full screen.
+/// PKForge's windows on Windows: the main one opens full screen, as on the handheld (F11 goes to a
+/// window and back, and PKForge remembers which); as a window it is a DS-like 16:10 that fits the
+/// screen, never smaller than the painted screens can be laid out in. Every window reads the
+/// keyboard and the pads (<see cref="WindowsInput"/>) and is scaled to the handheld's proportions
+/// (<see cref="WindowsScaler"/>).
 /// </summary>
 internal static class WindowsShell
 {
     private const int MinWidth = 960, MinHeight = 600;
     private static bool _mainPlaced;
 
+    private const string FullScreenKey = "windows.fullscreen";
+
     public static void OnWindowCreated(Microsoft.UI.Xaml.Window window)
     {
         WindowsInput.Attach(window);
+        WindowsScaler.Attach(window);
         if (_mainPlaced) return; // the second screen places its own window
         _mainPlaced = true;
         window.Title = "PKForge";
@@ -34,6 +39,7 @@ internal static class WindowsShell
             appWindow.MoveAndResize(new global::Windows.Graphics.RectInt32(
                 work.X + (work.Width - width) / 2, work.Y + (work.Height - height) / 2, width, height));
         }
+        if (Preferences.Default.Get(FullScreenKey, true)) appWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
         if (window.Content is Microsoft.UI.Xaml.UIElement root) HookFullScreen(appWindow, root);
         else window.Activated += (_, _) => { if (window.Content is Microsoft.UI.Xaml.UIElement later) HookFullScreen(appWindow, later); };
     }
@@ -48,9 +54,9 @@ internal static class WindowsShell
         {
             if (e.Key != global::Windows.System.VirtualKey.F11 || e.KeyStatus.WasKeyDown) return;
             e.Handled = true;
-            appWindow.SetPresenter(appWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen
-                ? AppWindowPresenterKind.Overlapped
-                : AppWindowPresenterKind.FullScreen);
+            var full = appWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen;
+            appWindow.SetPresenter(full ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);
+            Preferences.Default.Set(FullScreenKey, full);
         };
     }
 }

@@ -128,6 +128,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<IFolderPicker, Platforms.Windows.WindowsFolderPicker>();
         builder.Services.AddSingleton<IFolderFileAccess, Platforms.Windows.WindowsFolderFileAccess>();
         builder.Services.AddSingleton<IEmulatorDetectionService, Platforms.Windows.WindowsEmulatorScanner>();
+        Platforms.Windows.WindowsScaler.Register();
         builder.ConfigureLifecycleEvents(events => events.AddWindows(windows => windows
             .OnWindowCreated(Platforms.Windows.WindowsShell.OnWindowCreated)));
 #endif

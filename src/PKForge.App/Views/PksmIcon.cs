@@ -83,10 +83,37 @@ public static class PksmIcons
                 result = data.ToArray();
             }
 
+#if WINDOWS
+            result = Enlarge(result);
+#endif
             Png[key] = result;
             return result;
         }
     }
+
+#if WINDOWS
+    /// <summary>
+    /// A small icon (the 28 to 32 pixel ones: Bank, Events, Settings…) enlarged to at least 96
+    /// pixels with hard edges. Windows shows a tiny bitmap in a larger image box cropped instead
+    /// of scaled up, and soft when it is; at the size of the others it fits like them, pixels intact.
+    /// </summary>
+    private static byte[] Enlarge(byte[] png)
+    {
+        using var bitmap = SKBitmap.Decode(png);
+        if (bitmap is null || bitmap.Width >= 96 || bitmap.Width <= 0) return png;
+        var times = (int)Math.Ceiling(96.0 / bitmap.Width);
+        using var large = new SKBitmap(bitmap.Width * times, bitmap.Height * times, bitmap.ColorType, bitmap.AlphaType);
+        using (var canvas = new SKCanvas(large))
+        {
+            canvas.Clear(SKColors.Transparent);
+            canvas.Scale(times);
+            using var image = SKImage.FromBitmap(bitmap);
+            canvas.DrawImage(image, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest));
+        }
+        using var encoded = SKImage.FromBitmap(large).Encode(SKEncodedImageFormat.Png, 100);
+        return encoded.ToArray();
+    }
+#endif
 
     /// <summary>A tinted icon as a MAUI image source.</summary>
     public static ImageSource Source(string name, string tint = Indigo)

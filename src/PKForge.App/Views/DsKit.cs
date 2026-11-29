@@ -208,7 +208,7 @@ public sealed class DsFolderButton : Grid
     internal static void DrawListRow(SKCanvas canvas, SKImageInfo info, bool selected)
     {
         canvas.Clear(SKColors.Transparent);
-        var d = (float)DeviceDisplay.MainDisplayInfo.Density;
+        var d = Services.PixelDensity.PixelsPerDip;
         canvas.Save();
         canvas.Scale(d);
         PksmPaint.StripeRow(canvas, new SKRect(0.5f, 1, info.Width / d - 0.5f, info.Height / d - 1), selected);
@@ -220,7 +220,7 @@ public sealed class DsFolderButton : Grid
     {
         // Radius and edges scale with density so the row matches the MAUI-drawn buttons.
         canvas.Clear(SKColors.Transparent);
-        var d = (float)DeviceDisplay.MainDisplayInfo.Density;
+        var d = Services.PixelDensity.PixelsPerDip;
         canvas.Save();
         canvas.Scale(d);
         var r = new SKRect(0.5f, 0.5f, info.Width / d - 0.5f, info.Height / d - 0.5f);
@@ -395,7 +395,7 @@ public sealed class DsCard : Grid
     internal static void DrawTile(SKCanvas canvas, SKImageInfo info, bool selected)
     {
         canvas.Clear(SKColors.Transparent);
-        var d = (float)DeviceDisplay.MainDisplayInfo.Density;
+        var d = Services.PixelDensity.PixelsPerDip;
         canvas.Save();
         canvas.Scale(d);
         var r = new SKRect(0.5f, 0.5f, info.Width / d - 0.5f, info.Height / d - 0.5f);
