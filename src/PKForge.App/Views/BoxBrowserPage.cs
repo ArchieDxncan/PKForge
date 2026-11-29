@@ -4051,6 +4051,12 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         if (_sessionsFor() is { } session) await DaycareEditor.ShowAsync(_hostGrid, session, _viewModel);
     }
 
+    // Set by the HOME-style storage screen's "More options…": this slot's menu opens once the page shows.
+    private int? _menuOnAppear;
+
+    /// <summary>Opens with the Pokémon menu of <paramref name="slot"/> (of the shown box) up.</summary>
+    internal void OpenMenuOnAppear(int slot) => _menuOnAppear = slot;
+
     /// <summary>What you can do with the mon under the cursor. Editing is live in the side panel already.</summary>
     private async Task ShowMonActionsAsync(int slot)
     {
@@ -4721,6 +4727,11 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         // The mode gates this whole screen, so the strip says so the moment it opens.
         if (HardcoreMode.IsOn) _viewModel.Status = HardcoreMode.StatusLine;
         _ = CheckLayoutRiskAsync();
+        if (_menuOnAppear is { } menuSlot)
+        {
+            _menuOnAppear = null;
+            Dispatcher.Dispatch(() => ShowMonActionsAsync(menuSlot).Observe("box", ReportScreenError));
+        }
 #if ANDROID
         // The egg widget and "Open last save" follow the save opened last (read only).
         _ = HomeWidgets.CaptureOpenSaveAsync();

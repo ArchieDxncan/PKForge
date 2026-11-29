@@ -7,6 +7,7 @@ using PKForge.Engine;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
 using SkiaSharp.Views.Maui.Controls;
+using static PKForge.App.Views.EditorRows;
 
 namespace PKForge.App.Views;
 
@@ -14,29 +15,35 @@ namespace PKForge.App.Views;
 /// The storage screen in Pokémon HOME's layout: the Bank on the left, the open game (or HOME, read
 /// only) on the right, one cursor that crosses between them, and HOME's controls:
 /// <list type="bullet">
-/// <item>ZL/ZR (the triggers) pick the cursor mode on the top tabs: Swap (A picks up at once),
-/// Normal (A opens the Pokémon's menu), Range (A starts a rectangle, A again lifts it).</item>
+/// <item>ZL/ZR (the triggers) pick the cursor mode on the tabs above the boxes: Swap (A picks up at
+/// once), Normal (A opens the Pokémon's menu), Range (A starts a rectangle, A again lifts it). The
+/// pointer and the line under the name label wear the mode's colour.</item>
 /// <item>L/R (the bumpers) page the box on the cursor's side; Left/Right past a panel's edge cross over.</item>
 /// <item>Y swaps: an empty hand picks up, a full one trades places with the slot under the cursor.</item>
 /// <item>B puts back what is in hand, then leaves; − shows the controls; + is the quit menu.</item>
 /// </list>
-/// Every move goes through the paths the classic screens use: a Bank index write, a save write
-/// with a restore point first, a deposit that the Bank holds before the save lets go. The classic
-/// screens stay whole: + opens the game's tools (its box screen) and the Bank's organizer.
+/// Each side is the app's own box view (the banner, the box painter, the box's wallpaper, as the
+/// Bank and the game's box screen draw them), and the LCD readout under them names the Pokémon under
+/// the cursor. Every move goes through the paths the classic screens use. The classic screens stay
+/// whole: the menus open them for the game's tools, the Bank's organizer and their full menus.
 /// </summary>
 public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
 {
-    private const float DesignWidth = 1872f;
-    private static readonly string[] StatNames = ["HP", "Atk", "Def", "SpA", "SpD", "Spe"];
+    private const float HeaderDesignHeight = 72f;
 
     private readonly IServiceProvider _services;
     private readonly ISpriteService _sprites;
     private readonly BankSide _bank;
     private PairedSide _right;
-    private readonly SKCanvasView _canvas;
-    private readonly FrameInvalidator _frame;
     private readonly Grid _hostGrid;
-    private readonly StatusToast _toast = new();
+    private readonly SKCanvasView _tabs;
+    private readonly SKCanvasView[] _bars = new SKCanvasView[2];
+    private readonly SKCanvasView[] _boxes = new SKCanvasView[2];
+    private readonly FrameInvalidator[] _frames = new FrameInvalidator[2];
+    private readonly SKCanvasView[] _titles = new SKCanvasView[2];
+    private readonly SKRect[] _spacesChips = new SKRect[2];
+    private readonly float[] _headroom = new float[2];
+    private readonly Label _readout;
     private readonly CarryHand[] _hands = [new(), new()];
     private readonly WellLayer[] _wells = [new(), new()];
 
@@ -49,14 +56,10 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
     private bool _busy;
     private MonSummary? _info;
     private int _infoVersion;
+    private string? _said;
+    private int _saidVersion;
     private readonly Dictionary<Guid, bool> _cannotGo = [];
-
-    // Painted regions, in canvas pixels, for touch.
-    private readonly SKRect[] _wellRects = new SKRect[2];
-    private readonly SKRect[] _headerRects = new SKRect[2];
-    private readonly SKRect[] _spacesButtons = new SKRect[2];
-    private readonly SKRect[] _modeTabs = new SKRect[3];
-    private float _unit = 1;
+    private IReadOnlyList<SKRect> _tabHits = [];
 
     /// <summary>What is in the hand: the slots it was lifted from, on one side and box.</summary>
     private sealed record Held(int Side, int Box, IReadOnlyList<int> Slots, IReadOnlyList<SlotSummary> Pokemon);
@@ -98,43 +101,96 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         if (right is GameSide game) right.Box = Math.Clamp(game.ViewModel.BoxIndex, 0, right.BoxCount - 1);
         Title = "Pokémon";
         NavigationPage.SetHasNavigationBar(this, false);
-        BackgroundColor = UiTokens.Housing;
 
-        _canvas = new SKCanvasView { EnableTouchEvents = true };
-        _frame = new FrameInvalidator(_canvas);
-        _canvas.PaintSurface += PaintGuard.Wrap("PairedBoxPage.Paint", Paint);
-        _canvas.Touch += Touch;
+        // The cursor modes as the Bank's section tabs, LT/RT (ZL/ZR) either side.
+        _tabs = new SKCanvasView { HeightRequest = Design(70), EnableTouchEvents = true, Margin = new Thickness(0, Design(10), 0, 0) };
+        _tabs.PaintSurface += PaintGuard.Wrap("PairedBoxPage.Tabs", PaintTabs);
+        _tabs.Touch += TouchTabs;
 
+        var columns = new Grid
+        {
+            Padding = new Thickness(Design(48), Design(4), Design(48), Design(8)),
+            ColumnSpacing = Design(40),
+            ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star)],
+        };
+        for (var i = 0; i < 2; i++) columns.Add(BuildSide(i), i, 0);
+
+        _readout = Kit.LcdLabel(UiTokens.TextBody);
+        _readout.FontFamily = DsChrome.PixelFont;
+        var readoutHost = Kit.LcdPanel(_readout, padding: 6);
+        readoutHost.Margin = new Thickness(12, 0, 12, 6);
+
+        var desktop = PlatformFeatures.IsDesktop;
         var footer = DsChrome.Footer(
-            (Trigger("ZL"), "Mode", () => OnPadButton(PadButton.ZL)),
+            (desktop ? "LT/RT" : "ZL/ZR", "Mode", () => OnPadButton(PadButton.ZR)),
             ("A", "Select", () => OnPadButton(PadButton.A)),
             ("Y", "Swap", () => OnPadButton(PadButton.Y)),
             ("B", "Back", () => OnPadButton(PadButton.B)),
-            (Bumpers, "Box", () => OnPadButton(PadButton.R)),
-            (PlatformFeatures.IsDesktop ? "View" : "-", "Help", () => OnPadButton(PadButton.Select)),
-            (PlatformFeatures.IsDesktop ? "Menu" : "+", "Quit", () => OnPadButton(PadButton.Start)));
+            (desktop ? "LB/RB" : "LR", "Box", () => OnPadButton(PadButton.R)),
+            (desktop ? "View" : "-", "Help", () => OnPadButton(PadButton.Select)),
+            (desktop ? "Menu" : "+", "Quit", () => OnPadButton(PadButton.Start)));
 
+        var body = new Grid
+        {
+            RowDefinitions = [new(GridLength.Auto), new(GridLength.Star)],
+            Children = { _tabs, columns },
+        };
+        Grid.SetRow(columns, 1);
         var root = new Grid
         {
-            RowDefinitions = [new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)],
-            Children = { DsChrome.TitleBar("Pokémon"), new Grid { Children = { DsChrome.GridBackground(), _canvas } }, footer },
+            RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto)],
+            Children = { DsChrome.TitleBar(), DsChrome.StatusStrip("Pokémon"), new Grid { Children = { DsChrome.GridBackground(), body } }, readoutHost, footer },
         };
         Grid.SetRow((View)root.Children[1], 1);
-        Grid.SetRow(footer, 2);
+        Grid.SetRow((View)root.Children[2], 2);
+        Grid.SetRow(readoutHost, 3);
+        Grid.SetRow(footer, 4);
         _hostGrid = new Grid { Children = { root } };
-        _hostGrid.Add(_toast);
         Content = _hostGrid;
         LoadInfo();
     }
 
-    // The buttons by the names printed on the pad in use: an Xbox-style pad (the ROG Ally's, any
-    // Windows handheld's) says LT/RT, LB/RB; a Nintendo-style handheld says ZL/ZR, L/R.
-    private static string Trigger(string nintendo) => PlatformFeatures.IsDesktop ? (nintendo == "ZL" ? "LT/RT" : "RT") : "ZL/ZR";
-    private static string Bumpers => PlatformFeatures.IsDesktop ? "LB/RB" : "LR";
+    /// <summary>One side as the app's box view: its source in the outer top corner with Box
+    /// Spaces in the inner one, the box banner, then the box.</summary>
+    private View BuildSide(int index)
+    {
+        var title = new SKCanvasView { HeightRequest = Design(52), Margin = new Thickness(0, 0, 0, Design(8)), EnableTouchEvents = true };
+        title.PaintSurface += PaintGuard.Wrap("PairedBoxPage.Title", (_, a) => PaintTitle(index, a));
+        title.Touch += (_, a) => TouchTitle(index, a);
+        var bar = new SKCanvasView { HeightRequest = Design(HeaderDesignHeight), EnableTouchEvents = true };
+        bar.PaintSurface += PaintGuard.Wrap("PairedBoxPage.Bar", (_, a) => PaintBar(index, a));
+        bar.Touch += (_, a) => TouchBar(index, a);
+        var box = new SKCanvasView { EnableTouchEvents = true };
+        box.PaintSurface += PaintGuard.Wrap("PairedBoxPage.Box", (_, a) => PaintBox(index, a));
+        box.Touch += (_, a) => TouchBox(index, a);
+        _titles[index] = title;
+        _bars[index] = bar;
+        _boxes[index] = box;
+        _frames[index] = new FrameInvalidator(box);
+        var side = new Grid
+        {
+            RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Star)],
+            Children = { title, bar, box },
+        };
+        Grid.SetRow(bar, 1);
+        Grid.SetRow(box, 2);
+        return side;
+    }
+
+    /// <summary>The mode's colour: the pointer's and the line under the name label's. Swap is the
+    /// app's own move hand (cyan), Range the marking hand (green), Normal red as HOME's.</summary>
+    private SKColor ModeColor => _mode switch
+    {
+        PairedCursorMode.Swap => Pksm.LogoCyan,
+        PairedCursorMode.Normal => new SKColor(0xE8, 0x3A, 0x48),
+        _ => Pksm.CursorGreen,
+    };
 
     private PairedSide Side(int index) => index == PairedSpot.Left ? _bank : _right;
 
     private bool HasRight => _right.Kind != PairedSideKind.Empty;
+
+    private BoxBrowserViewModel Game => ((GameSide)_right).ViewModel;
 
     protected override void OnAppearing()
     {
@@ -168,7 +224,17 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         _right.Box = Math.Clamp(_right.Box, 0, _right.BoxCount - 1);
     }
 
-    private void Repaint() => _canvas.InvalidateSurface();
+    private void Repaint()
+    {
+        _tabs.InvalidateSurface();
+        for (var i = 0; i < 2; i++)
+        {
+            _titles[i].InvalidateSurface();
+            _bars[i].InvalidateSurface();
+            _boxes[i].InvalidateSurface();
+        }
+        UpdateReadout();
+    }
 
     // ── The pad ──────────────────────────────────────────────────────────────
 
@@ -212,17 +278,12 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         LoadInfo();
     }
 
+    /// <summary>The tabs, the pointer and the name label's line change colour: nothing covers the screen to say so.</summary>
     private void SetMode(PairedCursorMode mode)
     {
         if (mode == _mode) return;
         _mode = mode;
         _rangeAnchor = null;
-        _toast.Show(mode switch
-        {
-            PairedCursorMode.Swap => "Swap mode: A picks up and puts down.",
-            PairedCursorMode.Normal => "Normal mode: A opens the Pokémon's menu.",
-            _ => "Range mode: A starts a rectangle, A again picks it up.",
-        });
         Repaint();
     }
 
@@ -237,10 +298,33 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         LoadInfo();
     }
 
+    /// <summary>A word for the player, in the readout under the boxes (never over them); the
+    /// Pokémon under the cursor comes back after a few seconds.</summary>
+    private void Say(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        _said = text;
+        var version = ++_saidVersion;
+        UpdateReadout();
+        Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(4), () =>
+        {
+            if (version != _saidVersion) return;
+            _said = null;
+            UpdateReadout();
+        });
+    }
+
     // ── Picking up, putting down ─────────────────────────────────────────────
 
     private async Task ConfirmAsync()
     {
+        // A on the banner renames the box where the side can; elsewhere (and on the Box Spaces
+        // icon) it opens Box Spaces.
+        if (_cursor.Slot == PairedSpot.Banner && CanRename(_cursor.Side))
+        {
+            await RenameAsync(_cursor.Side);
+            return;
+        }
         if (_cursor.Slot == PairedSpot.Banner || _cursor.Slot == PairedSpot.SpacesButton)
         {
             OpenSpaces(_cursor.Side);
@@ -264,7 +348,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
                 if (_rangeAnchor is not { } anchor || anchor.Side != _cursor.Side || anchor.Box != side.Box)
                 {
                     _rangeAnchor = (_cursor.Side, side.Box, _cursor.Slot);
-                    _toast.Show("Move to the far corner, then A.");
+                    Say("Move to the far corner, then A.");
                     Repaint();
                     return;
                 }
@@ -310,7 +394,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         var to = Side(_cursor.Side);
         if (PairedStorage.Refusal(from.Kind, to.Kind) is { } refusal)
         {
-            _toast.Show(refusal);
+            Say(refusal);
             return;
         }
         if (held.Side == _cursor.Side && held.Box == to.Box && held.Slots.Count == 1 && held.Slots[0] == _cursor.Slot)
@@ -324,12 +408,12 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             var message = held.Slots.Count == 1
                 ? await MoveOneAsync(held, from, to, to.Box, _cursor.Slot, swap)
                 : await MoveGroupAsync(held, from, to, to.Box, _cursor.Slot);
-            if (message is not null) _toast.Show(message);
+            if (message is not null) Say(message);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             AppLog.Error("paired", "A move failed", error);
-            _toast.Show(ErrorText.Plain(error));
+            Say(ErrorText.Plain(error));
         }
         finally
         {
@@ -344,8 +428,6 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             LoadInfo();
         }
     }
-
-    private BoxBrowserViewModel Game => ((GameSide)_right).ViewModel;
 
     /// <summary>One Pokémon to one slot (an occupied slot trades places). Returns what to tell the player.</summary>
     private async Task<string?> MoveOneAsync(Held held, PairedSide from, PairedSide to, int toBox, int toSlot, bool swap)
@@ -538,6 +620,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         var side = Side(_cursor.Side);
         var (box, slot) = (side.Box, _cursor.Slot);
         var summary = side.Slots(box)[slot];
+        var name = summary.Nickname is { Length: > 0 } nick ? nick : "Pokémon";
         var options = new List<PadOption>
         {
             new("Move", IconPath: "move"),
@@ -547,7 +630,27 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         if (side.Kind == PairedSideKind.Game) options.Add(new("Edit…", IconPath: "editor", Detail: "In the game's full editor."));
         if (side.Kind == PairedSideKind.Home) options.Add(new("HOME actions…", IconPath: "storage", Detail: "Copy to a game, compare, links."));
         if (!side.ReadOnly) options.Add(new("Release", IconPath: "release"));
-        var choice = await PadMenu.ShowAsync(_hostGrid, $"{summary.Nickname ?? "Pokémon"}", null, [.. options]);
+
+        // Below HOME's own: the everyday actions of the classic screens' menus, and the way to
+        // the rest of them.
+        var bankEntry = side.Kind == PairedSideKind.Bank ? _bank.Entry(box, slot) : null;
+        var session = side is GameSide game ? game.Session : null;
+        var canCopy = !HardcoreMode.Blocks(SaveAction.Duplicate, out _);
+        if (bankEntry is not null || session is not null)
+        {
+            options.Add(CompareFlow.Option(ComparePlace(bankEntry, box, slot)));
+            options.Add(new("Send to Poképark", IconPath: "park",
+                Detail: session is not null ? "A visit only: the save is not changed." : "It joins the Poképark visitors. The Bank is not changed."));
+            if (canCopy)
+                options.Add(new("Duplicate", IconPath: "copy",
+                    Detail: session is not null ? "Into the next empty slot of this box." : "An exact copy goes into the first free Bank slot."));
+            if (canCopy && session is not null) options.Add(new("Copy to Bank", IconPath: "copy", Detail: "The original stays here."));
+            options.Add(new("Export .pk file", IconPath: "export", Detail: "Share it as a file."));
+            options.Add(new("More options…", IconPath: session is not null ? "game" : "bank",
+                Detail: session is not null ? "The game's box screen, on this Pokémon's full menu." : "The Bank's own screen, on this Pokémon's full menu."));
+        }
+
+        var choice = await PadMenu.ShowAsync(_hostGrid, name, null, [.. options]);
         switch (choice)
         {
             case "Move": PickUp([slot]); break;
@@ -565,16 +668,133 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
                 await Navigation.PushAsync(_services.GetRequiredService<BoxBrowserPage>());
                 break;
             case "HOME actions…" when side is HomeSide home && home.View.TrackerOf(home.Entry(box, slot)!.Id) is { } tracker:
-                await HomeTrackerMenu.OpenTrackerAsync(_hostGrid, tracker, text => _toast.Show(text));
+                await HomeTrackerMenu.OpenTrackerAsync(_hostGrid, tracker, Say);
                 break;
             case "Release":
-                await ReleaseAsync(side, box, slot, summary.Nickname ?? "this Pokémon");
+                await ReleaseAsync(side, box, slot, name);
                 break;
+            case var compare when CompareFlow.Is(compare):
+                Say(await CompareFlow.ChooseAsync(_hostGrid, _sprites, () => FullSummary(bankEntry, session, box, slot),
+                    $"{side.Title} · {side.BoxName(box)}", ComparePlace(bankEntry, box, slot)));
+                break;
+            case "Send to Poképark":
+            {
+                var park = _services.GetRequiredService<PokeparkService>();
+                Say(bankEntry is not null ? park.AddBankVisitor(bankEntry.Id) : park.AddSaveVisitor(box, slot));
+                break;
+            }
+            case "Duplicate" when bankEntry is not null:
+            {
+                var clone = _bank.Bank.Add(_bank.Bank.GetData(bankEntry.Id), bankEntry.Info);
+                Say($"{name} cloned in the Bank (box {clone.Box + 1:00}).");
+                break;
+            }
+            case "Duplicate" when session is not null:
+                await DuplicateInGameAsync(session, box, slot, name);
+                break;
+            case "Copy to Bank" when session is not null:
+                CopyToBank(session, box, slot, name);
+                break;
+            case "Export .pk file":
+                await ExportAsync(bankEntry, session, box, slot);
+                break;
+            case "More options…":
+                await MoreOptionsAsync(bankEntry, box, slot);
+                return;
         }
         _right.Refresh();
         _cannotGo.Clear();
         Repaint();
         LoadInfo();
+    }
+
+    /// <summary>Where the Pokémon lives, as <see cref="CompareFlow"/> names places (the classic screens' own keys).</summary>
+    private string ComparePlace(BankEntry? entry, int box, int slot) => entry is not null
+        ? $"bank:{entry.Id}"
+        : $"save:{_services.GetService<ISaveSessionService>()?.Current?.Document.DocumentId}|{box}|{slot}";
+
+    /// <summary>The summary with its legality read, for comparing.</summary>
+    private Task<MonSummary?> FullSummary(BankEntry? entry, ISaveEngineSession? session, int box, int slot)
+    {
+        var summaries = _services.GetRequiredService<IMonSummaryService>();
+        if (entry is not null)
+            return SummaryLoaders.FromBank(_bank.Bank, _services.GetRequiredService<ISaveEngine>(), summaries, entry, true);
+        return session is not null ? SummaryLoaders.FromSlot(session, summaries, box, slot, true) : Task.FromResult<MonSummary?>(null);
+    }
+
+    /// <summary>A copy into the box's next empty slot, as the game's own Duplicate does.</summary>
+    private async Task DuplicateInGameAsync(ISaveEngineSession session, int box, int slot, string name)
+    {
+        var destination = Game.AllSlots.Where(s => s.Box == box).Select(s => s.Slot)
+            .FirstOrDefault(i => i != slot && session.ReadEntity(box, i).IsEmpty, -1);
+        if (destination < 0)
+        {
+            Say("This box is full: there is no room to duplicate.");
+            return;
+        }
+        var ok = await Game.RunMutationAsync(s =>
+            s.DuplicateSlot(box, slot, box, destination)
+                ? new GenerationOutcome(true, $"{name} duplicated.")
+                : new GenerationOutcome(false, "Could not duplicate into that slot."), destination, action: SaveAction.Duplicate);
+        Say(ok ? $"{name} duplicated into slot {destination + 1}." : Game.Status);
+    }
+
+    /// <summary>"Copy to Bank": the Bank gets a copy; the game keeps its own.</summary>
+    private void CopyToBank(ISaveEngineSession session, int box, int slot, string name)
+    {
+        var export = session.ExportSlot(box, slot);
+        var info = _services.GetRequiredService<ISaveEngine>().TryDescribeEntity(export.Data, Game.ConnectedName, export.Format);
+        if (info is null)
+        {
+            Say($"{name} could not be read for the Bank. Nothing was copied.");
+            return;
+        }
+        var copy = _bank.Bank.Add(export.Data, info);
+        Say($"{name} copied to the Bank (box {copy.Box + 1:00}).");
+    }
+
+    private async Task ExportAsync(BankEntry? entry, ISaveEngineSession? session, int box, int slot)
+    {
+        try
+        {
+            string fileName;
+            byte[] data;
+            if (entry is not null)
+            {
+                data = _bank.Bank.GetData(entry.Id);
+                fileName = $"{entry.Info.Species:000} - {entry.Info.Nickname}{BankEntryFiles.ExtensionFor(entry.Info)}";
+            }
+            else if (session is not null)
+            {
+                var export = session.ExportSlot(box, slot);
+                (data, fileName) = (export.Data, export.FileName);
+            }
+            else return;
+            var path = System.IO.Path.Combine(FileSystem.CacheDirectory, fileName);
+            await File.WriteAllBytesAsync(path, data);
+            await Sharing.RequestAsync(new ShareFileRequest { Title = fileName, File = new ShareFile(path) });
+            Say($"Exported {fileName}.");
+        }
+        catch (Exception error)
+        {
+            Say($"Export failed. {ErrorText.Plain(error)}");
+        }
+    }
+
+    /// <summary>The classic screen of the Pokémon's side, opened on it with its full menu up.</summary>
+    private Task MoreOptionsAsync(BankEntry? entry, int box, int slot)
+    {
+        if (entry is not null)
+        {
+            var bank = _services.GetRequiredService<BankPage>();
+            bank.OpenMenuOnAppear(box, slot);
+            return Navigation.PushAsync(bank);
+        }
+        Game.BoxIndex = box;
+        Game.SelectSlot(slot);
+        var page = _services.GetRequiredService<BoxBrowserPage>();
+        page.OpenMenuOnAppear(slot);
+        return Navigation.PushAsync(page);
     }
 
     private async Task SummaryAsync(PairedSide side, int box, int slot)
@@ -590,17 +810,65 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         if (!await PadMenu.ConfirmAsync(_hostGrid, "Release?", $"{name} will be released. " +
                 (side.Kind == PairedSideKind.Game ? "A restore point of the save is kept first." : "The Bank has no undo."), "Release"))
             return;
-        if (side is BankSide { Kind: PairedSideKind.Bank } && _bank.Entry(box, slot) is { } entry)
+        if (side.Kind == PairedSideKind.Bank && _bank.Entry(box, slot) is { } entry)
         {
             _bank.Bank.Remove(entry.Id);
-            _toast.Show($"{name} was released.");
+            Say($"{name} was released.");
         }
         else if (side.Kind == PairedSideKind.Game)
+        {
             await Game.RunMutationAsync(session =>
             {
                 session.ReleaseSlot(box, slot);
                 return new GenerationOutcome(true, $"{name} was released.");
             }, slot, changeDescription: $"Release {name}", action: SaveAction.Release);
+            Say(Game.Status);
+        }
+    }
+
+    // ── Renaming a box (tap its name, or A on the banner) ────────────────────
+
+    private bool CanRename(int index)
+    {
+        switch (Side(index))
+        {
+            case HomeSide: return false;
+            case BankSide: return true;
+            case GameSide { Session: { } session }:
+                try { return BoxLayoutService.SupportsNames(session); }
+                catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return false; }
+            default: return false;
+        }
+    }
+
+    private async Task RenameAsync(int index)
+    {
+        var side = Side(index);
+        var box = side.Box;
+        _busy = true;
+        try
+        {
+            if (side is GameSide { Session: { } session } game)
+            {
+                await BoxLayoutEditor.RenameAsync(_hostGrid, session, game.ViewModel, box);
+                Say(game.ViewModel.Status);
+                return;
+            }
+            if (side.Kind != PairedSideKind.Bank) return;
+            // As the Bank's own rename: up to 24 characters, empty for the box's number again.
+            var name = await TextPopup.ShowLineAsync(_hostGrid, $"Rename box {box + 1:00}", "Up to 24 characters · empty for its number",
+                BankBoxDecor.Names.Get(box) ?? "");
+            if (name is null) return;
+            name = name.Trim();
+            if (name.Length > 24) name = name[..24];
+            BankBoxDecor.Names.SetMany([(box, name)]);
+            Say(name.Length == 0 ? $"Box {box + 1:00} shows its number again." : $"Box {box + 1:00} is now \"{name}\".");
+        }
+        finally
+        {
+            _busy = false;
+            Repaint();
+        }
     }
 
     // ── Box Spaces ───────────────────────────────────────────────────────────
@@ -654,6 +922,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             $"{(desktop ? "LT / RT" : "ZL / ZR")}: cursor mode (Swap, Normal, Range)",
             $"{(desktop ? "LB / RB" : "L / R")}: previous / next box on the cursor's side",
             "A: Swap mode picks up and puts down; Normal opens the menu; Range: corner, then A again",
+            "A on the box name: rename the box (Bank and most games); tap the name too",
             "Y: pick up, or swap what you hold with the slot under the cursor",
             "B: put back what you hold, then leave",
             "Left / Right past the edge: the other side",
@@ -702,7 +971,23 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         await open(saves[index]);
     }
 
-    // ── The info bar ─────────────────────────────────────────────────────────
+    private void ToggleSpaces(int side)
+    {
+        if (Side(side).Kind == PairedSideKind.Empty) return;
+        if (_spaces[side])
+        {
+            _spaces[side] = false;
+            _cursor = new PairedSpot(side, 0);
+            Repaint();
+            LoadInfo();
+        }
+        else OpenSpaces(side);
+    }
+
+    // ── The readout under the boxes ──────────────────────────────────────────
+
+    // The slot the loaded summary belongs to: the name label never shows another one's name.
+    private (int Side, int Box, int Slot)? _infoAt;
 
     private void LoadInfo()
     {
@@ -711,166 +996,235 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         if (!_cursor.InGrid || _spaces[_cursor.Side] || side.Slots(side.Box)[_cursor.Slot].Species is null)
         {
             _info = null;
+            _infoAt = null;
             Repaint();
             return;
         }
+        var at = (_cursor.Side, side.Box, _cursor.Slot);
         var load = side.SummaryAsync(side.Box, _cursor.Slot);
         _ = load.ContinueWith(task =>
         {
-            if (version != _infoVersion) return;
-            _info = task.IsCompletedSuccessfully ? task.Result : null;
-            MainThread.BeginInvokeOnMainThread(Repaint);
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (version != _infoVersion) return;
+                _info = task.IsCompletedSuccessfully ? task.Result : null;
+                _infoAt = at;
+                Repaint();
+            });
         }, TaskScheduler.Default);
     }
 
-    // ── Painting ─────────────────────────────────────────────────────────────
+    /// <summary>
+    /// The LCD line, as the Bank's readout: a word just said, else what is in hand, else the
+    /// Pokémon under the cursor (its name, level, trainer and the game it came from).
+    /// </summary>
+    private void UpdateReadout()
+    {
+        string text;
+        if (_said is { } said) text = said;
+        else if (_held is { } held)
+            text = $"Holding {held.Pokemon.Count} Pokémon · A or Y to put down · B to put back";
+        else if (_rangeAnchor is not null) text = "Range: move to the far corner, then A";
+        else if (_spaces[_cursor.Side]) text = $"{Side(_cursor.Side).Title} · Box Spaces · A to open a box, B to go back";
+        else if (_cursor.Slot == PairedSpot.Banner)
+            text = CanRename(_cursor.Side) ? "A: rename this box · Left/Right: another box" : "A: Box Spaces · Left/Right: another box";
+        else if (_cursor.Slot == PairedSpot.SpacesButton) text = "A: Box Spaces, every box at a glance";
+        else if (_info is { } s && _infoAt == (_cursor.Side, Side(_cursor.Side).Box, _cursor.Slot))
+        {
+            var parts = new List<string> { s.IsShiny ? $"{s.DisplayName} ★" : s.DisplayName, $"Lv. {s.Level}" };
+            if (!string.IsNullOrWhiteSpace(s.OriginalTrainer)) parts.Add($"OT {s.OriginalTrainer}");
+            if (s.Met?.VersionName is { Length: > 0 } game) parts.Add(game);
+            text = string.Join("  ·  ", parts);
+        }
+        else text = Side(_cursor.Side).Kind == PairedSideKind.Empty ? "" : $"{Side(_cursor.Side).Title} · {Side(_cursor.Side).BoxName(Side(_cursor.Side).Box)}";
+        if (_readout.Text != text) _readout.Text = text;
+    }
 
-    private void Paint(object? sender, SKPaintSurfaceEventArgs args)
+    // ── Painting: the mode tabs ──────────────────────────────────────────────
+
+    private static readonly BankSection[] ModeSections =
+        [new("Swap", null), new("Normal", null), new("Range", null)];
+
+    /// <summary>The cursor modes on the Bank's section tabs, with the triggers that turn them either side.</summary>
+    private void PaintTabs(object? sender, SKPaintSurfaceEventArgs args)
     {
         var canvas = args.Surface.Canvas;
+        canvas.Clear(SKColors.Transparent);
         var w = args.Info.Width;
         var h = args.Info.Height;
-        var u = _unit = w / DesignWidth;
+        var unit = h / BankSectionPaint.DesignHeight;
+        var stripWidth = Math.Min(w * 0.46f, 900 * unit);
+        var strip = new SKRect((w - stripWidth) / 2, 0, (w + stripWidth) / 2, h);
+        _tabHits = BankSectionPaint.Paint(canvas, strip, ModeSections, (int)_mode, null, BoxBrowserPage.PixelTypeface());
+        using var font = new SKFont(BoxBrowserPage.PixelTypeface(), 34 * unit);
+        var baseline = h / 2 + font.Size * 0.4f;
+        var desktop = PlatformFeatures.IsDesktop;
+        PksmPaint.ShadowText(canvas, desktop ? "LT" : "ZL", strip.Left - 24 * unit, baseline, font, Pksm.Ink, Pksm.LogoVoid, SKTextAlign.Right);
+        PksmPaint.ShadowText(canvas, desktop ? "RT" : "ZR", strip.Right + 24 * unit, baseline, font, Pksm.Ink, Pksm.LogoVoid, SKTextAlign.Left);
+    }
+
+    private void TouchTabs(object? sender, SKTouchEventArgs args)
+    {
+        args.Handled = true;
+        if (_busy || args.ActionType != SKTouchAction.Released) return;
+        for (var i = 0; i < _tabHits.Count; i++)
+            if (_tabHits[i].Contains(args.Location)) { SetMode((PairedCursorMode)i); return; }
+    }
+
+    // ── Painting: each side's source row and banner ──────────────────────────
+
+    /// <summary>The side's source in its outer top corner (BANK, HOME, the game) with its count,
+    /// and the Box Spaces icon in the inner one.</summary>
+    private void PaintTitle(int index, SKPaintSurfaceEventArgs args)
+    {
+        var canvas = args.Surface.Canvas;
         canvas.Clear(SKColors.Transparent);
-        using var typeface = BoxBrowserPage.PixelTypeface();
-        using var font = new SKFont(typeface, 30 * u);
-        using var small = new SKFont(typeface, 24 * u);
-        using var ink = new SKPaint { Color = Pksm.Ink, IsAntialias = true };
-        using var dim = new SKPaint { Color = Pksm.Ink.WithAlpha(170), IsAntialias = true };
-
-        // The top bar: the three mode tabs between ZL and ZR.
-        var top = new SKRect(0, 0, w, 74 * u);
-        PaintTabs(canvas, top, font, u);
-
-        var infoHeight = 168 * u;
-        var panelsTop = top.Bottom + 8 * u;
-        var panelsBottom = h - infoHeight - 10 * u;
-        var gap = 24 * u;
-        var left = new SKRect(gap, panelsTop, w / 2f - gap / 2, panelsBottom);
-        var right = new SKRect(w / 2f + gap / 2, panelsTop, w - gap, panelsBottom);
-        PaintPanel(canvas, args.Info, PairedSpot.Left, left, font, small, u);
-        PaintPanel(canvas, args.Info, PairedSpot.Right, right, font, small, u);
-
-        PaintInfoBar(canvas, new SKRect(0, h - infoHeight, w, h), font, small, ink, dim, u);
-    }
-
-    private void PaintTabs(SKCanvas canvas, SKRect bar, SKFont font, float u)
-    {
-        using var fill = new SKPaint { Color = PksmPaint.Mix(Pksm.LogoDeck, SKColors.Black, 0.2f), IsAntialias = true };
-        canvas.DrawRect(bar, fill);
-        using var text = new SKPaint { Color = Pksm.Ink, IsAntialias = true };
-        canvas.DrawText("Pokémon", bar.Left + 32 * u, bar.MidY + font.Size * 0.35f, SKTextAlign.Left, font, text);
-        var tab = 92 * u;
-        var x0 = bar.MidX - tab * 1.5f;
-        using var trigger = new SKFont(font.Typeface, 22 * u);
-        canvas.DrawText(PlatformFeatures.IsDesktop ? "LT" : "ZL", x0 - 44 * u, bar.MidY + trigger.Size * 0.35f, SKTextAlign.Center, trigger, text);
-        canvas.DrawText(PlatformFeatures.IsDesktop ? "RT" : "ZR", x0 + tab * 3 + 44 * u, bar.MidY + trigger.Size * 0.35f, SKTextAlign.Center, trigger, text);
-        for (var i = 0; i < 3; i++)
-        {
-            var r = new SKRect(x0 + i * tab + 6 * u, bar.Top + 10 * u, x0 + (i + 1) * tab - 6 * u, bar.Bottom - 10 * u);
-            _modeTabs[i] = r;
-            var on = (int)_mode == i;
-            using var back = new SKPaint { Color = on ? Pksm.LogoCyan : Pksm.LogoDeck, IsAntialias = true };
-            canvas.DrawRoundRect(r, 10 * u, 10 * u, back);
-            if (on)
-            {
-                using var frame = new SKPaint { Color = SKColors.Red, IsStroke = true, StrokeWidth = 4 * u, IsAntialias = true };
-                canvas.DrawRoundRect(r, 10 * u, 10 * u, frame);
-            }
-            PaintModeIcon(canvas, (PairedCursorMode)i, r, on ? Pksm.LogoVoid : Pksm.Ink, u);
-        }
-    }
-
-    /// <summary>The three tab icons: two balls with arrows (Swap), a Poké Ball (Normal), corner brackets (Range).</summary>
-    private static void PaintModeIcon(SKCanvas canvas, PairedCursorMode mode, SKRect r, SKColor color, float u)
-    {
-        using var pen = new SKPaint { Color = color, IsStroke = true, StrokeWidth = 4 * u, IsAntialias = true, StrokeCap = SKStrokeCap.Round };
-        var c = new SKPoint(r.MidX, r.MidY);
-        var s = Math.Min(r.Width, r.Height) * 0.32f;
-        switch (mode)
-        {
-            case PairedCursorMode.Swap:
-                canvas.DrawCircle(c.X - s * 0.55f, c.Y + s * 0.45f, s * 0.42f, pen);
-                canvas.DrawCircle(c.X + s * 0.55f, c.Y - s * 0.45f, s * 0.42f, pen);
-                canvas.DrawLine(c.X - s * 0.9f, c.Y - s * 0.6f, c.X - s * 0.1f, c.Y - s * 0.6f, pen);
-                canvas.DrawLine(c.X + s * 0.9f, c.Y + s * 0.6f, c.X + s * 0.1f, c.Y + s * 0.6f, pen);
-                break;
-            case PairedCursorMode.Normal:
-                canvas.DrawCircle(c, s, pen);
-                canvas.DrawLine(c.X - s, c.Y, c.X + s, c.Y, pen);
-                canvas.DrawCircle(c, s * 0.28f, pen);
-                break;
-            default:
-                var k = s * 0.45f;
-                foreach (var (sx, sy) in new[] { (-1, -1), (1, -1), (-1, 1), (1, 1) })
-                {
-                    var corner = new SKPoint(c.X + sx * s, c.Y + sy * s);
-                    canvas.DrawLine(corner.X, corner.Y, corner.X - sx * k, corner.Y, pen);
-                    canvas.DrawLine(corner.X, corner.Y, corner.X, corner.Y - sy * k, pen);
-                }
-                break;
-        }
-    }
-
-    private void PaintPanel(SKCanvas canvas, SKImageInfo page, int index, SKRect panel, SKFont font, SKFont small, float u)
-    {
         var side = Side(index);
-        var focused = _cursor.Side == index;
-        using var frame = new SKPaint { Color = focused ? Pksm.LogoCyan : PksmPaint.Mix(Pksm.LogoDeck, Pksm.LogoCyan, 0.35f), IsAntialias = true };
-        canvas.DrawRoundRect(panel, 22 * u, 22 * u, frame);
+        var w = args.Info.Width;
+        var h = args.Info.Height;
+        var u = h / 52f;
+        if (side.Kind == PairedSideKind.Empty) { _spacesChips[index] = SKRect.Empty; return; }
+        var outerIsLeft = index == PairedSpot.Left;
+        var chipWidth = 76 * u;
+        var chip = outerIsLeft ? new SKRect(w - chipWidth, 2 * u, w - 3 * u, h - 3 * u) : new SKRect(0, 2 * u, chipWidth - 3 * u, h - 3 * u);
+        _spacesChips[index] = chip;
+        var lit = _spaces[index] || (_cursor.Side == index && _cursor.Slot == PairedSpot.SpacesButton);
+        if (lit) PksmPaint.SelectedButton(canvas, chip, 8 * u, ModeColor);
+        else PksmPaint.BlackButton(canvas, chip, 8 * u);
+        PaintSpacesIcon(canvas, chip, u);
 
-        // The banner: the box's name between ‹ L and R › (the bumpers, on the side the cursor is on).
-        var header = new SKRect(panel.Left, panel.Top + 8 * u, panel.Right, panel.Top + 84 * u);
-        _headerRects[index] = header;
-        var spaces = _spaces[index];
-        var label = spaces
-            ? $"Box Space {_spacesPage[index] + 1}/{(side.BoxCount + PairedStorage.SlotsPerBox - 1) / PairedStorage.SlotsPerBox}"
-            : side.BoxName(side.Box);
-        StoragePaint.BoxHeader(canvas, header, label, font, side.BoxCount > 1, side.BoxCount > 1, u);
-        if (focused)
+        var face = BoxBrowserPage.PixelTypeface();
+        using var font = new SKFont(face, 36 * u);
+        using var small = new SKFont(face, 28 * u);
+        var baseline = h / 2 + font.Size * 0.38f;
+        var title = side.Title.ToUpperInvariant();
+        var count = side.CountText;
+        var room = w - chipWidth - 24 * u;
+        while (title.Length > 4 && font.MeasureText(title) > room * 0.75f) title = title[..^2] + "…";
+        var titleWidth = font.MeasureText(title);
+        var showCount = titleWidth + 20 * u + small.MeasureText(count) <= room;
+        if (outerIsLeft)
         {
-            using var bumpers = new SKFont(font.Typeface, 22 * u);
-            using var ink = new SKPaint { Color = Pksm.Ink, IsAntialias = true };
-            canvas.DrawText(PlatformFeatures.IsDesktop ? "LB" : "L", header.Left + 70 * u, header.MidY + bumpers.Size * 0.35f, SKTextAlign.Center, bumpers, ink);
-            canvas.DrawText(PlatformFeatures.IsDesktop ? "RB" : "R", header.Right - 70 * u, header.MidY + bumpers.Size * 0.35f, SKTextAlign.Center, bumpers, ink);
+            PksmPaint.ShadowText(canvas, title, 4 * u, baseline, font, Pksm.Ink, Pksm.LogoVoid);
+            if (showCount) PksmPaint.ShadowText(canvas, count, 4 * u + titleWidth + 20 * u, baseline, small, Pksm.Ink.WithAlpha(190), Pksm.LogoVoid);
         }
-        if (focused && _cursor.Slot == PairedSpot.Banner)
+        else
         {
-            using var mark = new SKPaint { Color = SKColors.Red, IsStroke = true, StrokeWidth = 4 * u, IsAntialias = true };
-            canvas.DrawRoundRect(SKRect.Inflate(StoragePaint.BannerRect(header, u), 4 * u, 4 * u), 14 * u, 14 * u, mark);
-        }
-
-        // The well: the box (or Box Spaces), under the banner and above the foot row.
-        var well = new SKRect(panel.Left + 10 * u, header.Bottom + 6 * u, panel.Right - 10 * u, panel.Bottom - 64 * u);
-        _wellRects[index] = well;
-        canvas.Save();
-        canvas.ClipRect(well);
-        canvas.Translate(well.Left, well.Top);
-        var info = new SKImageInfo((int)well.Width, (int)well.Height);
-        if (spaces) PaintSpaces(canvas, info, index, small, u);
-        else if (side.Kind == PairedSideKind.Empty)
-        {
-            StoragePaint.WellPanel(canvas, new SKRect(0, 0, info.Width, info.Height), u);
-            using var ink = new SKPaint { Color = Pksm.Ink, IsAntialias = true };
-            canvas.DrawText($"Choose a game: {(PlatformFeatures.IsDesktop ? "Menu" : "+")} › Change game", info.Width / 2f, info.Height / 2f, SKTextAlign.Center, font, ink);
-        }
-        else PaintBox(canvas, info, index, small, u);
-        canvas.Restore();
-
-        // The foot row: the count, the side's name, and Box Spaces.
-        var foot = new SKRect(panel.Left + 16 * u, well.Bottom + 8 * u, panel.Right - 16 * u, panel.Bottom - 8 * u);
-        using (var ink = new SKPaint { Color = Pksm.Ink, IsAntialias = true })
-        {
-            canvas.DrawText($"{side.Title} · {side.CountText}", foot.Left, foot.MidY + small.Size * 0.35f, SKTextAlign.Left, small, ink);
-            var button = new SKRect(foot.Right - 260 * u, foot.Top, foot.Right, foot.Bottom);
-            _spacesButtons[index] = button;
-            using var pill = new SKPaint { Color = focused && _cursor.Slot == PairedSpot.SpacesButton ? Pksm.LogoCyan : PksmPaint.Mix(Pksm.LogoDeck, SKColors.White, 0.15f), IsAntialias = true };
-            canvas.DrawRoundRect(button, button.Height / 2, button.Height / 2, pill);
-            canvas.DrawText(spaces ? "Back" : "Box Spaces", button.MidX, button.MidY + small.Size * 0.35f, SKTextAlign.Center, small, ink);
+            PksmPaint.ShadowText(canvas, title, w - 4 * u, baseline, font, Pksm.Ink, Pksm.LogoVoid, SKTextAlign.Right);
+            if (showCount) PksmPaint.ShadowText(canvas, count, w - 4 * u - titleWidth - 20 * u, baseline, small, Pksm.Ink.WithAlpha(190), Pksm.LogoVoid, SKTextAlign.Right);
         }
     }
 
-    private void PaintBox(SKCanvas canvas, SKImageInfo info, int index, SKFont small, float u)
+    /// <summary>Box Spaces' icon: a small grid of boxes.</summary>
+    private static void PaintSpacesIcon(SKCanvas canvas, SKRect chip, float u)
+    {
+        using var fill = new SKPaint { Color = Pksm.Ink, IsAntialias = true };
+        var cell = 12 * u;
+        var gap = 5 * u;
+        var width = cell * 3 + gap * 2;
+        var height = cell * 2 + gap;
+        var x0 = chip.MidX - width / 2;
+        var y0 = chip.MidY - height / 2;
+        for (var row = 0; row < 2; row++)
+            for (var col = 0; col < 3; col++)
+                canvas.DrawRoundRect(SKRect.Create(x0 + col * (cell + gap), y0 + row * (cell + gap), cell, cell), 2 * u, 2 * u, fill);
+    }
+
+    private void TouchTitle(int index, SKTouchEventArgs args)
+    {
+        args.Handled = true;
+        if (_busy || args.ActionType != SKTouchAction.Released) return;
+        if (SKRect.Inflate(_spacesChips[index], 8, 8).Contains(args.Location)) ToggleSpaces(index);
+    }
+
+    /// <summary>The box banner as the Bank and the game's boxes draw it; on the pad cursor, ringed in the mode's colour.</summary>
+    private void PaintBar(int index, SKPaintSurfaceEventArgs args)
+    {
+        var canvas = args.Surface.Canvas;
+        canvas.Clear(SKColors.Transparent);
+        var side = Side(index);
+        var r = new SKRect(0, 0, args.Info.Width, args.Info.Height);
+        var unit = args.Info.Height / HeaderDesignHeight;
+        using var font = new SKFont(BoxBrowserPage.PixelTypeface(), 34f * unit);
+        var pages = Math.Max(1, (side.BoxCount + PairedStorage.SlotsPerBox - 1) / PairedStorage.SlotsPerBox);
+        var label = _spaces[index] ? $"Box Spaces {_spacesPage[index] + 1}/{pages}" : side.BoxName(side.Box);
+        var many = _spaces[index] ? pages > 1 : side.BoxCount > 1;
+        StoragePaint.BoxHeader(canvas, r, label, font, many, many, unit);
+        if (_cursor.Side == index && _cursor.Slot == PairedSpot.Banner)
+        {
+            using var ring = new SKPaint { Color = ModeColor, IsStroke = true, StrokeWidth = 5 * unit, IsAntialias = true };
+            canvas.DrawRoundRect(SKRect.Inflate(StoragePaint.BannerRect(r, unit), 3 * unit, 3 * unit), 14 * unit, 14 * unit, ring);
+        }
+    }
+
+    /// <summary>Tap the arrows for another box, the name to rename it (or, where boxes have no names, Box Spaces).</summary>
+    private void TouchBar(int index, SKTouchEventArgs args)
+    {
+        args.Handled = true;
+        if (_busy || args.ActionType != SKTouchAction.Released) return;
+        var view = _bars[index];
+        var size = view.CanvasSize;
+        var unit = size.Height / HeaderDesignHeight;
+        var cap = Math.Max(44 * (size.Width / Math.Max(1f, (float)view.Width)), StoragePaint.BannerRect(new SKRect(0, 0, size.Width, size.Height), unit).Left);
+        var x = args.Location.X;
+        if (_spaces[index])
+        {
+            if (x < cap) OnSpacesPage(index, -1);
+            else if (x > size.Width - cap) OnSpacesPage(index, 1);
+            return;
+        }
+        if (x < cap) ChangeBox(index, -1);
+        else if (x > size.Width - cap) ChangeBox(index, 1);
+        else if (CanRename(index)) _ = RenameAsync(index);
+        else ToggleSpaces(index);
+    }
+
+    private void OnSpacesPage(int index, int delta)
+    {
+        var count = Side(index).BoxCount;
+        var pages = Math.Max(1, (count + PairedStorage.SlotsPerBox - 1) / PairedStorage.SlotsPerBox);
+        _spacesPage[index] = (_spacesPage[index] + delta + pages) % pages;
+        Repaint();
+    }
+
+    // ── Painting: the box ────────────────────────────────────────────────────
+
+    // How far above a cell's top the name label reaches (the pointer, a gap, the label), in box units.
+    private const float LabelRise = 64f;
+
+    /// <summary>The room kept above the box for the name label on the top row, so it covers
+    /// nothing but the gap under the banner.</summary>
+    private static float Headroom(SKImageInfo info)
+    {
+        var layout = BoxGridRenderer.StorageMetrics(new SKSize(info.Width, info.Height));
+        return Math.Max(0, LabelRise * layout.Unit - layout.Area.Top);
+    }
+
+    private void PaintBox(int index, SKPaintSurfaceEventArgs args)
+    {
+        var canvas = args.Surface.Canvas;
+        canvas.Clear(SKColors.Transparent);
+        var headroom = _headroom[index] = Headroom(args.Info);
+        var info = new SKImageInfo(args.Info.Width, Math.Max(1, (int)(args.Info.Height - headroom)));
+        canvas.Save();
+        canvas.Translate(0, headroom);
+        var side = Side(index);
+        if (_spaces[index]) PaintSpaces(canvas, info, index);
+        else if (side.Kind == PairedSideKind.Empty) PaintEmpty(canvas, info);
+        else PaintGrid(canvas, info, index);
+        canvas.Restore();
+    }
+
+    private void PaintEmpty(SKCanvas canvas, SKImageInfo info)
+    {
+        var layout = BoxGridRenderer.StorageMetrics(new SKSize(info.Width, info.Height));
+        StoragePaint.WellPanel(canvas, new SKRect(0, 0, info.Width, info.Height), layout.Unit);
+        using var font = new SKFont(BoxBrowserPage.PixelTypeface(), 34 * layout.Unit);
+        PksmPaint.ShadowText(canvas, "No game open on this side", info.Width / 2f, info.Height / 2f - 20 * layout.Unit, font, Pksm.Ink, Pksm.LogoVoid, SKTextAlign.Center);
+        PksmPaint.ShadowText(canvas, $"{(PlatformFeatures.IsDesktop ? "Menu" : "+")}  ›  Change game", info.Width / 2f, info.Height / 2f + 30 * layout.Unit, font, Pksm.Ink.WithAlpha(200), Pksm.LogoVoid, SKTextAlign.Center);
+    }
+
+    private void PaintGrid(SKCanvas canvas, SKImageInfo info, int index)
     {
         var side = Side(index);
         var slots = side.Slots(side.Box);
@@ -891,42 +1245,82 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             i => range?.Contains(i) == true ? true : null,
             side.Box,
             CarriedGroup: carriedHere && held!.Pokemon.Count > 1 ? held.Pokemon.Count : 0,
-            CarriedGroupFront: carriedHere && held!.Pokemon.Count > 1 ? held.Pokemon.Take(4).ToList() : null);
-        var tone = side.Kind == PairedSideKind.Bank ? BankBoxArt.Tone(side.Box) : Pksm.BoxWallpapers[side.Box % Pksm.BoxWallpapers.Length];
-        BoxGridRenderer.PaintScene(canvas, info, scene, _sprites, _frame.Request, _hands[index], (c, well, unit) =>
+            CarriedGroupFront: carriedHere && held!.Pokemon.Count > 1 ? held.Pokemon.Take(4).ToList() : null,
+            PointerTint: ModeColor);
+
+        // Each side wears its own screen's wallpaper: the Bank's chosen art, the game's own box
+        // wallpaper, HOME's flat palette.
+        (SKImage Art, SKColor Average)? art = side switch
         {
+            HomeSide => null,
+            BankSide => BankBoxArt.Art(side.Box, _frames[index].Request) is { } bankArt ? (Services.SpriteImages.Of(bankArt.Art), bankArt.Average) : null,
+            GameSide game => GameWallpaper(game, side.Box),
+            _ => null,
+        };
+        var tone = side.Kind == PairedSideKind.Bank ? BankBoxArt.Tone(side.Box) : Pksm.BoxWallpapers[side.Box % Pksm.BoxWallpapers.Length];
+        BoxGridRenderer.PaintScene(canvas, info, scene, _sprites, _frames[index].Request, _hands[index], (c, well, unit) =>
+        {
+            if (art is { } picture)
+            {
+                StoragePaint.Wallpaper(c, well, picture.Art, picture.Average, BoxBackground.Style, unit);
+                return;
+            }
             var inner = SKRect.Inflate(well, -3 * unit, -3 * unit);
             using var tint = new SKPaint { Color = PksmPaint.Mix(tone, StoragePaint.Well, 0.7f), IsAntialias = true };
             c.DrawRoundRect(inner, 25 * unit, 25 * unit, tint);
-        }, _wells[index], tone);
+        }, _wells[index], art is { } key ? (object)key : tone);
 
-        // ⛔ on the Bank's Pokémon the game on the right cannot take.
         var layout = BoxGridRenderer.StorageMetrics(new SKSize(info.Width, info.Height));
         // HOME's own boxes: whether each Pokémon's game copy is in sync with it.
-        if (side is HomeSide homeSide)
-            PaintSyncBadges(canvas, layout, homeSide.View, side.Box, slots, held, index);
+        if (side is HomeSide homeSide) PaintSyncBadges(canvas, layout, homeSide.View, side.Box, slots, held, index);
+        // ⛔ on the Bank's Pokémon the game on the right cannot take.
         if (side.Kind == PairedSideKind.Bank && _right.Kind == PairedSideKind.Game)
             for (var i = 0; i < slots.Length; i++)
                 if (slots[i].Species is not null && CannotGoRight(side.Box, i))
-                    PaintNoEntry(canvas, layout.Cell(i), u);
+                    PaintNoEntry(canvas, layout.Cell(i), layout.Unit);
 
-        // The name label over the cursor ("Gligar (Lv. 43)").
-        if (focused && slots[_cursor.Slot].Species is not null && held is null)
+        if (focused && held is null && slots[_cursor.Slot].Species is not null)
         {
-            var cell = layout.Cell(_cursor.Slot);
-            // The summary already loaded for the info bar: nothing is read again for each frame.
-            var name = _info is { } shown ? $"{shown.DisplayName} (Lv. {shown.Level})" : slots[_cursor.Slot].Nickname ?? "";
-            var width = small.MeasureText(name) + 28 * u;
-            var label = new SKRect(cell.MidX - width / 2, cell.Top - 6 * u, cell.MidX + width / 2, cell.Top + 34 * u);
-            if (label.Left < 0) label.Offset(-label.Left, 0);
-            if (label.Right > info.Width) label.Offset(info.Width - label.Right, 0);
-            using var back = new SKPaint { Color = new SKColor(20, 22, 30, 225), IsAntialias = true };
-            using var line = new SKPaint { Color = SKColors.Red, StrokeWidth = 3 * u };
-            using var ink = new SKPaint { Color = Pksm.Ink, IsAntialias = true };
-            canvas.DrawRect(label, back);
-            canvas.DrawLine(label.Left, label.Bottom, label.Right, label.Bottom, line);
-            canvas.DrawText(name, label.MidX, label.MidY + small.Size * 0.35f, SKTextAlign.Center, small, ink);
+            var name = _info is { } shown && _infoAt == (index, side.Box, _cursor.Slot) ? shown.DisplayName : slots[_cursor.Slot].Nickname ?? "";
+            if (name.Length > 0) PaintNameLabel(canvas, info, layout, index, _cursor.Slot, name);
         }
+    }
+
+    /// <summary>
+    /// The name over the cursor, on the app's panel with a line in the mode's colour along its
+    /// foot. It hangs above the pointer, which sits under its left end on the outer half of the
+    /// Bank, under its right end on the outer half of the right side, and under its middle on the
+    /// two inner halves, so the label always opens towards the middle of the screen.
+    /// </summary>
+    private void PaintNameLabel(SKCanvas canvas, SKImageInfo info, BoxGridRenderer.StorageLayout layout, int index, int slot, string name)
+    {
+        var u = layout.Unit;
+        var cell = layout.Cell(slot);
+        using var font = new SKFont(BoxBrowserPage.PixelTypeface(), 30 * u);
+        var width = font.MeasureText(name) + 36 * u;
+        var height = 46 * u;
+        var bottom = cell.Top - 14 * u;
+        var column = slot % PairedStorage.Columns;
+        var half = PairedStorage.Columns / 2;
+        var pointerHalf = 30 * u;
+        float left;
+        if (index == PairedSpot.Left && column < half) left = cell.MidX - pointerHalf;
+        else if (index == PairedSpot.Right && column >= half) left = cell.MidX + pointerHalf - width;
+        else left = cell.MidX - width / 2;
+        left = Math.Clamp(left, 2 * u, Math.Max(2 * u, info.Width - width - 5 * u));
+        var plate = new SKRect(left, bottom - height, left + width, bottom);
+        PaintPlate(canvas, plate, name, font, u);
+    }
+
+    /// <summary>A label plate in the app's style: the device panel, ink text, the mode's line under it.</summary>
+    private void PaintPlate(SKCanvas canvas, SKRect plate, string text, SKFont font, float u)
+    {
+        PksmPaint.Panel(canvas, plate, Pksm.Paper, 8 * u);
+        var line = new SKRect(plate.Left + 6 * u, plate.Bottom - 10 * u, plate.Right - 6 * u, plate.Bottom - 4 * u);
+        using (var accent = new SKPaint { Color = ModeColor, IsAntialias = true })
+            canvas.DrawRoundRect(line, 2 * u, 2 * u, accent);
+        var textMid = (plate.Top + line.Top) / 2;
+        PksmPaint.ShadowText(canvas, text, plate.MidX, textMid + font.Size * 0.36f, font, Pksm.Ink, Pksm.LogoVoid, SKTextAlign.Center);
     }
 
     /// <summary>The HOME sync badge on every linked HOME Pokémon (green: in sync; amber: one side behind).</summary>
@@ -934,11 +1328,12 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         SlotSummary[] slots, Held? held, int index)
     {
         var sync = HomeSyncStates(_services);
+        var entries = view.GetAll().Where(e => e.Box == box).ToDictionary(e => e.Slot);
         for (var i = 0; i < slots.Length; i++)
         {
             if (slots[i].Species is null) continue;
             if (held is { } h && h.Side == index && h.Box == box && h.Slots.Contains(i)) continue;
-            if (view.GetAll().FirstOrDefault(e => e.Box == box && e.Slot == i) is not { } entry) continue;
+            if (!entries.TryGetValue(i, out var entry)) continue;
             if (view.TrackerOf(entry.Id) is { } tracker && sync.TryGetValue(tracker, out var inSync))
                 StoragePaint.HomeSyncBadge(canvas, layout.Cell(i), inSync, layout.Unit);
         }
@@ -985,81 +1380,95 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         canvas.DrawLine(c.X - r * 0.7f, c.Y - r * 0.7f, c.X + r * 0.7f, c.Y + r * 0.7f, ring);
     }
 
-    /// <summary>Box Spaces: every box of the side as a tile (filled ones marked), the chosen one framed.</summary>
-    private void PaintSpaces(SKCanvas canvas, SKImageInfo info, int index, SKFont small, float u)
+    /// <summary>Box Spaces: every box of the side as a tile (filled ones marked), the cursor's framed and named.</summary>
+    private void PaintSpaces(SKCanvas canvas, SKImageInfo info, int index)
     {
         var side = Side(index);
-        StoragePaint.WellPanel(canvas, new SKRect(0, 0, info.Width, info.Height), u);
         var layout = BoxGridRenderer.StorageMetrics(new SKSize(info.Width, info.Height));
+        var u = layout.Unit;
+        StoragePaint.WellPanel(canvas, new SKRect(0, 0, info.Width, info.Height), u);
         var first = _spacesPage[index] * PairedStorage.SlotsPerBox;
-        using var ink = new SKPaint { Color = Pksm.Ink, IsAntialias = true };
+        using var font = new SKFont(BoxBrowserPage.PixelTypeface(), 30 * u);
+        SKRect? chosen = null;
         for (var i = 0; i < PairedStorage.SlotsPerBox && first + i < side.BoxCount; i++)
         {
             var box = first + i;
             var filled = side.Slots(box).Count(s => s.Species is not null);
-            var cell = SKRect.Inflate(layout.Cell(i), -8 * u, -8 * u);
-            using var tile = new SKPaint { Color = filled == 0 ? PksmPaint.Mix(Pksm.LogoDeck, SKColors.White, 0.12f) : PksmPaint.Mix(Pksm.LogoCyan, Pksm.LogoDeck, 0.35f), IsAntialias = true };
-            canvas.DrawRoundRect(cell, 14 * u, 14 * u, tile);
-            if (filled == PairedStorage.SlotsPerBox)
+            var cell = SKRect.Inflate(layout.Cell(i), -10 * u, -10 * u);
+            var tone = side.Kind == PairedSideKind.Bank ? BankBoxArt.Tone(box) : Pksm.BoxWallpapers[box % Pksm.BoxWallpapers.Length];
+            using var tile = new SKPaint { Color = PksmPaint.Mix(tone, StoragePaint.Well, filled == 0 ? 0.8f : 0.45f), IsAntialias = true };
+            canvas.DrawRoundRect(cell, 12 * u, 12 * u, tile);
+            // The fill as a bar along the tile's foot; a full box's bar is gold.
+            var bar = new SKRect(cell.Left + 10 * u, cell.Bottom - 14 * u, cell.Right - 10 * u, cell.Bottom - 8 * u);
+            using (var track = new SKPaint { Color = Pksm.LogoVoid.WithAlpha(150), IsAntialias = true })
+                canvas.DrawRoundRect(bar, 3 * u, 3 * u, track);
+            if (filled > 0)
             {
-                using var full = new SKPaint { Color = new SKColor(230, 50, 60), IsAntialias = true };
-                canvas.DrawCircle(cell.MidX, cell.Top + 4 * u, 12 * u, full);
+                using var amount = new SKPaint { Color = filled == PairedStorage.SlotsPerBox ? Pksm.ShinyGold : Pksm.Ink, IsAntialias = true };
+                canvas.DrawRoundRect(new SKRect(bar.Left, bar.Top, bar.Left + bar.Width * filled / PairedStorage.SlotsPerBox, bar.Bottom), 3 * u, 3 * u, amount);
             }
-            canvas.DrawText($"{box + 1}", cell.MidX, cell.MidY + small.Size * 0.35f, SKTextAlign.Center, small, ink);
-            if (_cursor.Side == index && _cursor.Slot == i)
-            {
-                using var mark = new SKPaint { Color = SKColors.Red, IsStroke = true, StrokeWidth = 4 * u, IsAntialias = true };
-                canvas.DrawRoundRect(cell, 14 * u, 14 * u, mark);
-                var name = $"{side.BoxName(box)} · {filled}/{PairedStorage.SlotsPerBox}";
-                var width = small.MeasureText(name) + 28 * u;
-                var label = new SKRect(cell.MidX - width / 2, cell.Bottom + 4 * u, cell.MidX + width / 2, cell.Bottom + 42 * u);
-                if (label.Left < 0) label.Offset(-label.Left, 0);
-                if (label.Right > info.Width) label.Offset(info.Width - label.Right, 0);
-                if (label.Bottom > info.Height) label.Offset(0, cell.Top - label.Bottom - 4 * u);
-                using var back = new SKPaint { Color = new SKColor(20, 22, 30, 225), IsAntialias = true };
-                canvas.DrawRect(label, back);
-                canvas.DrawText(name, label.MidX, label.MidY + small.Size * 0.35f, SKTextAlign.Center, small, ink);
-            }
+            PksmPaint.ShadowText(canvas, $"{box + 1}", cell.MidX, cell.MidY + font.Size * 0.2f, font, Pksm.Ink, Pksm.LogoVoid, SKTextAlign.Center);
+            if (_cursor.Side == index && _cursor.Slot == i) chosen = cell;
         }
+        if (chosen is not { } on) return;
+        using (var ring = new SKPaint { Color = ModeColor, IsStroke = true, StrokeWidth = 5 * u, IsAntialias = true })
+            canvas.DrawRoundRect(on, 12 * u, 12 * u, ring);
+        var shownBox = first + _cursor.Slot;
+        var name = $"{side.BoxName(shownBox)} · {side.Slots(shownBox).Count(s => s.Species is not null)}/{PairedStorage.SlotsPerBox}";
+        var width = font.MeasureText(name) + 36 * u;
+        var plate = new SKRect(on.MidX - width / 2, on.Top - 52 * u, on.MidX + width / 2, on.Top - 6 * u);
+        if (plate.Top < -_headroom[index]) plate.Offset(0, on.Bottom + 52 * u - plate.Bottom);
+        if (plate.Left < 2 * u) plate.Offset(2 * u - plate.Left, 0);
+        if (plate.Right > info.Width - 5 * u) plate.Offset(info.Width - 5 * u - plate.Right, 0);
+        PaintPlate(canvas, plate, name, font, u);
     }
 
-    /// <summary>The bar along the foot, as HOME's: who the Pokémon under the cursor is, its trainer, nature, ability, stats and moves.</summary>
-    private void PaintInfoBar(SKCanvas canvas, SKRect bar, SKFont font, SKFont small, SKPaint ink, SKPaint dim, float u)
-    {
-        using var back = new SKPaint { Color = PksmPaint.Mix(Pksm.LogoDeck, SKColors.Black, 0.25f), IsAntialias = true };
-        canvas.DrawRect(bar, back);
-        using var band = new SKPaint { Color = Pksm.LogoCyan.WithAlpha(90) };
-        canvas.DrawRect(new SKRect(bar.Left, bar.Top, bar.Right, bar.Top + 52 * u), band);
-        if (_info is not { } s)
-        {
-            canvas.DrawText(_held is { } held ? $"Holding {held.Pokemon.Count} Pokémon: A or Y to put down, B to put back" : "",
-                bar.Left + 32 * u, bar.Top + 36 * u, SKTextAlign.Left, small, dim);
-            return;
-        }
-        var x = bar.Left + 32 * u;
-        var row1 = bar.Top + 36 * u;
-        var gender = s.Gender switch { 0 => " (M)", 1 => " (F)", _ => "" };
-        canvas.DrawText($"{s.DisplayName}{gender}{(s.IsShiny ? " ★" : "")}", x, row1, SKTextAlign.Left, font, ink);
-        canvas.DrawText($"Lv. {s.Level}", bar.Left + 520 * u, row1, SKTextAlign.Left, font, ink);
-        canvas.DrawText($"OT {s.OriginalTrainer}", bar.Left + 760 * u, row1, SKTextAlign.Left, small, ink);
-        if (s.Met is { } met) canvas.DrawText($"{met.LanguageName} · {met.VersionName}", bar.Left + 1080 * u, row1, SKTextAlign.Left, small, dim);
-        var marks = s.Markings.Count(m => m.Value > 0);
-        if (marks > 0) canvas.DrawText($"{marks} marking{(marks == 1 ? "" : "s")}", bar.Right - 32 * u, row1, SKTextAlign.Right, small, dim);
+    // ── The game's box wallpapers (as its box screen loads them) ─────────────
 
-        var row2 = bar.Top + 92 * u;
-        var row3 = bar.Top + 138 * u;
-        canvas.DrawText($"Nature  {s.NatureName ?? "-"}", x, row2, SKTextAlign.Left, small, ink);
-        canvas.DrawText($"Ability  {s.AbilityName ?? "-"}", x, row3, SKTextAlign.Left, small, ink);
-        for (var i = 0; i < Math.Min(6, s.Stats.Count); i++)
+    private static readonly Dictionary<string, (SKImage Art, SKColor Average)?> GameWallpapers = new(StringComparer.Ordinal);
+    private static readonly HashSet<string> GameWallpapersLoading = new(StringComparer.Ordinal);
+    private (ISaveEngineSession Session, int Box, long Generation, string Asset)? _wallpaperKey;
+
+    /// <summary>The wallpaper the game stores for the box, or for games that store none the Emerald set in turn.</summary>
+    private (SKImage Art, SKColor Average)? GameWallpaper(GameSide game, int box)
+    {
+        if (game.Session is not { } session) return null;
+        string asset;
+        if (_wallpaperKey is { } key && key.Session == session && key.Box == box && key.Generation == game.ViewModel.MutationGeneration)
+            asset = key.Asset;
+        else
         {
-            var col = bar.Left + 460 * u + (i % 3) * 190 * u;
-            var y = i < 3 ? row2 : row3;
-            canvas.DrawText(StatNames[i], col, y, SKTextAlign.Left, small, dim);
-            canvas.DrawText($"{s.Stats[i]}", col + 150 * u, y, SKTextAlign.Right, small, ink);
+            string? stored = null;
+            try
+            {
+                if (BoxLayoutService.SupportsWallpapers(session) && box < game.ViewModel.BoxCount)
+                    stored = BoxLayoutService.GetBox(session, box).WallpaperAsset;
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException) { }
+            asset = stored ?? $"box_wp{box % 16 + 1:00}e";
+            _wallpaperKey = (session, box, game.ViewModel.MutationGeneration, asset);
         }
-        var moves = s.Moves.Where(m => m.Id != 0).Select(m => m.Name).ToArray();
-        for (var i = 0; i < moves.Length; i++)
-            canvas.DrawText(moves[i], bar.Left + 1080 * u + (i / 2) * 330 * u, i % 2 == 0 ? row2 : row3, SKTextAlign.Left, small, ink);
+        if (GameWallpapers.TryGetValue(asset, out var art)) return art;
+        if (GameWallpapersLoading.Add(asset)) _ = LoadWallpaperAsync(asset);
+        return null;
+    }
+
+    private async Task LoadWallpaperAsync(string asset)
+    {
+        (SKImage, SKColor)? art = null;
+        try
+        {
+            art = await Task.Run(async () =>
+            {
+                await using var stream = await FileSystem.OpenAppPackageFileAsync($"wallpapers/{asset}.png");
+                using var bitmap = SKBitmap.Decode(stream);
+                return bitmap is null ? ((SKImage, SKColor)?)null : (SKImage.FromBitmap(bitmap), StoragePaint.AverageColor(bitmap));
+            });
+        }
+        catch (Exception error) when (error is IOException or FileNotFoundException) { }
+        GameWallpapers[asset] = art;
+        GameWallpapersLoading.Remove(asset);
+        _boxes[PairedSpot.Right].InvalidateSurface();
     }
 
     // ── Touch: tap to select, tap again to act, drag to move ─────────────────
@@ -1068,69 +1477,51 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
     private PairedSpot? _pressSpot;
     private bool _dragging;
 
-    private void Touch(object? sender, SKTouchEventArgs args)
+    private void TouchBox(int index, SKTouchEventArgs args)
     {
         args.Handled = true;
         if (_busy) return;
         var p = args.Location;
+        var view = _boxes[index];
+        var pixels = view.Width > 0 ? view.CanvasSize.Width / (float)view.Width : 1f;
         switch (args.ActionType)
         {
             case SKTouchAction.Pressed:
                 _pressAt = p;
-                _pressSpot = SpotAt(p);
+                _pressSpot = SpotAt(index, p);
                 _dragging = false;
                 return;
             case SKTouchAction.Moved:
-                // A drag starts only past a few pixels: a tap on a 7" screen never becomes one.
-                if (_pressAt is { } start && !_dragging && SKPoint.Distance(start, p) > 18 * _unit
+                // A drag starts only past a few points: a tap on a 7" screen never becomes one.
+                if (_pressAt is { } start && !_dragging && SKPoint.Distance(start, p) > 10 * pixels
                     && _pressSpot is { InGrid: true } from && _held is null && !_spaces[from.Side])
                 {
                     _cursor = from;
                     PickUp([from.Slot]);
                     _dragging = _held is not null;
                 }
-                if (_dragging && SpotAt(p) is { InGrid: true } over && over != _cursor)
+                if (_dragging && SpotAt(index, p) is { InGrid: true } over && over != _cursor && !_spaces[over.Side])
                 {
                     _cursor = over;
                     Repaint();
                 }
                 return;
             case SKTouchAction.Released:
-                var spot = SpotAt(p);
+                var spot = SpotAt(index, p);
                 if (_dragging)
                 {
                     _dragging = false;
-                    if (spot is { InGrid: true } drop) { _cursor = drop; _ = DropAsync(swap: true); }
+                    if (spot is { InGrid: true } drop && !_spaces[drop.Side]) { _cursor = drop; _ = DropAsync(swap: true); }
                     else PutBack();
                     return;
                 }
-                TapAt(p, spot);
+                if (_pressSpot is { } pressed && spot == pressed) TapAt(pressed);
                 return;
         }
     }
 
-    private void TapAt(SKPoint p, PairedSpot? spot)
+    private void TapAt(PairedSpot at)
     {
-        for (var i = 0; i < 3; i++)
-            if (_modeTabs[i].Contains(p)) { SetMode((PairedCursorMode)i); return; }
-        for (var side = 0; side < 2; side++)
-        {
-            if (_spacesButtons[side].Contains(p))
-            {
-                if (_spaces[side]) { _spaces[side] = false; Repaint(); }
-                else OpenSpaces(side);
-                return;
-            }
-            if (_headerRects[side].Contains(p))
-            {
-                var third = _headerRects[side].Width / 3;
-                if (p.X < _headerRects[side].Left + third) ChangeBox(side, -1);
-                else if (p.X > _headerRects[side].Right - third) ChangeBox(side, 1);
-                else OpenSpaces(side);
-                return;
-            }
-        }
-        if (spot is not { } at) return;
         if (_spaces[at.Side])
         {
             var box = _spacesPage[at.Side] * PairedStorage.SlotsPerBox + at.Slot;
@@ -1151,16 +1542,40 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         if (again || _held is not null) _ = ConfirmAsync();
     }
 
-    private PairedSpot? SpotAt(SKPoint p)
+    /// <summary>
+    /// The slot under a touch on side <paramref name="index"/>'s box, on whichever side it is
+    /// now over: a finger that started on one box and crossed to the other lands there.
+    /// </summary>
+    private PairedSpot? SpotAt(int index, SKPoint touch)
     {
+        var origin = Placement(_boxes[index]);
         for (var side = 0; side < 2; side++)
         {
-            var well = _wellRects[side];
-            if (!well.Contains(p)) continue;
+            var view = _boxes[side];
+            if (view.Width <= 0) continue;
+            var pixels = view.CanvasSize.Width / (float)view.Width;
+            var at = Placement(view);
+            var p = new SKPoint(touch.X + (float)(origin.X - at.X) * pixels, touch.Y + (float)(origin.Y - at.Y) * pixels - _headroom[side]);
+            var size = new SKSize(view.CanvasSize.Width, view.CanvasSize.Height - _headroom[side]);
+            if (p.X < 0 || p.Y < 0 || p.X > size.Width || p.Y > size.Height) continue;
             if (side == PairedSpot.Right && !HasRight) return null;
-            var slot = BoxGridRenderer.StorageSlotFromTouch(new SKSize(well.Width, well.Height), new SKPoint(p.X - well.Left, p.Y - well.Top));
-            return slot < 0 ? null : new PairedSpot(side, slot);
+            var slot = BoxGridRenderer.StorageSlotFromTouch(size, p);
+            if (slot < 0) return null;
+            if (_spaces[side] && _spacesPage[side] * PairedStorage.SlotsPerBox + slot >= Side(side).BoxCount) return null;
+            return new PairedSpot(side, slot);
         }
         return null;
+    }
+
+    /// <summary>A view's place on the page, in device-independent units.</summary>
+    private static Point Placement(VisualElement view)
+    {
+        double x = 0, y = 0;
+        for (Element? e = view; e is VisualElement v && e is not Page; e = e.Parent)
+        {
+            x += v.X;
+            y += v.Y;
+        }
+        return new Point(x, y);
     }
 }

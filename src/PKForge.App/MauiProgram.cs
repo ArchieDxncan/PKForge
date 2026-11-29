@@ -58,7 +58,7 @@ public static class MauiProgram
             new FileBackupService(Path.Combine(FileSystem.AppDataDirectory, "backups")));
         builder.Services.AddSingleton<IBankService>(sp =>
         {
-            var bank = new FileBankService(Path.Combine(FileSystem.AppDataDirectory, "bank"));
+            var bank = new FileBankService(Path.Combine(FileSystem.AppDataDirectory, "bank"), FileBankService.DefaultBoxes);
             // One-time index migration, off the UI thread: legacy entries get their exact format
             // (only when provable) and sprite traits recorded, then the index is marked so no
             // entry is read again on later launches. Concurrent bank edits are never undone.

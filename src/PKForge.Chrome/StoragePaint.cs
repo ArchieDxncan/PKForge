@@ -327,15 +327,16 @@ public static class StoragePaint
 
     /// <summary>
     /// The pixel pointer, centered over a cell and hanging just above it. Cyan for the move
-    /// hand; green while marking many (the games' two hands).
+    /// hand; green while marking many (the games' two hands). A screen with its own cursor
+    /// modes (the HOME-style storage screen) passes the mode's <paramref name="tint"/> instead.
     /// </summary>
-    public static void Pointer(SKCanvas c, SKRect cell, float unit, bool marking = false)
+    public static void Pointer(SKCanvas c, SKRect cell, float unit, bool marking = false, SKColor? tint = null)
     {
         var px = 5f * unit;
         var left = cell.MidX - 27f * unit;
         var top = cell.Top - 10f * unit;
-        var accent = marking ? Pksm.CursorGreen : Pksm.LogoCyan;
-        var pale = marking ? PointerPaleGreen : PointerPale;
+        var accent = tint ?? (marking ? Pksm.CursorGreen : Pksm.LogoCyan);
+        var pale = tint is { } t ? PksmPaint.Mix(t, SKColors.White, 0.65f) : marking ? PointerPaleGreen : PointerPale;
         using var shadow = new SKPaint { Color = SKColors.Black.WithAlpha(90) };
         using var paint = new SKPaint();
         for (var pass = 0; pass < 2; pass++)

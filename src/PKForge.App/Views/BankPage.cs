@@ -229,6 +229,11 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         ReadItemKinds(); // the Items count may have changed in the Item Bank
         _sections.InvalidateSurface();
         StartFactRotation();
+        if (_menuOnAppear)
+        {
+            _menuOnAppear = false;
+            Dispatcher.Dispatch(() => _ = OpenCursorMenuAsync());
+        }
     }
 
     protected override void OnDisappearing()
@@ -363,6 +368,16 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         {
             _boxViewModel.Status = $"Search closed. {Domain.ErrorText.Plain(error)}";
         }
+    }
+
+    // Set by the HOME-style storage screen's "More options…": the cursor menu opens once the page shows.
+    private bool _menuOnAppear;
+
+    /// <summary>Opens on this box and slot with the Pokémon's menu up (the HOME-style screen's "More options…").</summary>
+    internal void OpenMenuOnAppear(int box, int slot)
+    {
+        Reveal(box, slot);
+        _menuOnAppear = true;
     }
 
     /// <summary>Opens on this box with the cursor on this slot (the Poképark's "Find in its box").</summary>

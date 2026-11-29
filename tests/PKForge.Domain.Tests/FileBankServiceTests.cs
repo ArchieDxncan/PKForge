@@ -416,6 +416,26 @@ public sealed class FileBankServiceTests : IDisposable
         public int Ball(BankEntry entry) => 0;
     }
 
+    [Fact]
+    public void TheAppsBankStartsWithAHundredBoxesAndGrowsPastThemWhenFull()
+    {
+        var bank = new FileBankService(_root, FileBankService.DefaultBoxes);
+        Assert.Equal(100, bank.BoxCount);
+        // A smaller bank already on disk opens with the hundred too.
+        Assert.Equal(100, new FileBankService(_root, FileBankService.DefaultBoxes).BoxCount);
+
+        // Deleting a box never takes it under the floor.
+        bank.RemapBoxes(BankBoxRemap.Remove(bank.BoxCount, 5));
+        Assert.Equal(100, bank.BoxCount);
+
+        // Every slot full: the next deposit opens box 101.
+        var info = new BankEntryInfo(25, 0, false, "Pika", 5, 8, "t", "PK8");
+        bank.AddMany([.. Enumerable.Range(0, 100 * IBankService.SlotsPerBox).Select(i => new BankDeposit([1], info, i / IBankService.SlotsPerBox, i % IBankService.SlotsPerBox))]);
+        var next = bank.Add([2], info);
+        Assert.Equal((100, 0), (next.Box, next.Slot));
+        Assert.Equal(101, bank.BoxCount);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);

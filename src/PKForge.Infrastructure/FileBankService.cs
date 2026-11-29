@@ -25,12 +25,20 @@ public sealed class FileBankService : IBankService
     // Set when an index exists on disk but neither it nor its backup could be read: the bank
     // then stays read-only rather than overwrite the real index with an empty fallback.
     private readonly bool _indexUnreadable;
+    // The fewest boxes the Bank shows (the app's: 100, with room to grow past them once full);
+    // box edits never take it under this, and a smaller bank on disk opens with this many.
+    private readonly int _minimumBoxes;
 
-    public FileBankService(string rootDirectory)
+    /// <summary>The app's Bank: 100 boxes from the start, more added as they fill.</summary>
+    public const int DefaultBoxes = 100;
+
+    public FileBankService(string rootDirectory, int minimumBoxes = 1)
     {
         _root = rootDirectory;
+        _minimumBoxes = Math.Max(1, minimumBoxes);
         Directory.CreateDirectory(_root);
         (_entries, _boxCount, _migrationVersion, _locked, _groups, _indexUnreadable) = LoadIndex();
+        _boxCount = Math.Max(_boxCount, _minimumBoxes);
     }
 
     public IReadOnlyList<BankEntry> GetAll()
@@ -384,7 +392,7 @@ public sealed class FileBankService : IBankService
             {
                 for (var i = 0; i < _entries.Count; i++)
                     _entries[i] = _entries[i] with { Box = remap.Map(_entries[i].Box)!.Value };
-                _boxCount = remap.NewCount;
+                _boxCount = Math.Max(remap.NewCount, _minimumBoxes);
                 _locked = BankBoxLocks.Remap(_locked, remap);
                 _groups = BankBoxGroups.Remap(_groups, remap);
                 SaveIndex();

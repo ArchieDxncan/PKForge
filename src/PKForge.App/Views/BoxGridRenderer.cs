@@ -124,7 +124,9 @@ public static class BoxGridRenderer
         // How many marked Pokémon the hand is carrying as one group (0: none), and the first
         // few of them, drawn under the pointer.
         int CarriedGroup = 0,
-        IReadOnlyList<Domain.SlotSummary>? CarriedGroupFront = null);
+        IReadOnlyList<Domain.SlotSummary>? CarriedGroupFront = null,
+        // The pointer's colour on a screen with cursor modes (HOME-style storage); null: the usual hands.
+        SKColor? PointerTint = null);
 
     /// <summary>
     /// Paints the save box: the well, each Pokémon standing on its row's ground line (the
@@ -288,7 +290,7 @@ public static class BoxGridRenderer
             var held = scene.Carried;
             if (hand.Draw(canvas, layout.CellHeight,
                     (c, r) => { if (held is not null) DrawStanding(c, r, unit, 0f, held, sprites, invalidate, ink, bdspStyle); },
-                    (c, r) => StoragePaint.Pointer(c, r, unit, marking)))
+                    (c, r) => StoragePaint.Pointer(c, r, unit, marking, scene.PointerTint)))
                 animate();
             if (hand.Holding) return;
         }
@@ -303,7 +305,7 @@ public static class BoxGridRenderer
                 DrawStanding(canvas, seat, unit, layout.CellHeight * 0.18f, group[i], sprites, invalidate, ink, bdspStyle);
             }
         }
-        StoragePaint.Pointer(canvas, cursor, unit, marking);
+        StoragePaint.Pointer(canvas, cursor, unit, marking, scene.PointerTint);
         if (carrying) StoragePaint.CarryCount(canvas, cursor, unit, scene.CarriedGroup, BoxBrowserPage.PixelTypeface());
     }
 

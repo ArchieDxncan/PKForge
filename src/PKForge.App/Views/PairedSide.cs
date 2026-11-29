@@ -96,6 +96,8 @@ internal sealed class HomeSide(HomeBankView home, IGameDataService data, ISaveEn
 internal sealed class GameSide(BoxBrowserViewModel game, ISaveSessionService sessions, IMonSummaryService summaries, string title) : PairedSide
 {
     public BoxBrowserViewModel ViewModel => game;
+    /// <summary>The open game's live session (null once it is closed).</summary>
+    public ISaveEngineSession? Session => sessions.CurrentSession;
     public override PairedSideKind Kind => PairedSideKind.Game;
     public override string Title => title;
     public override int BoxCount => Math.Max(1, game.BoxCount);
