@@ -433,7 +433,10 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
                 }
                 var slots = PairedStorage.Rectangle(anchor.Slot, _cursor.Slot);
                 _rangeAnchor = null;
+                // The cursor goes to the rectangle's first slot (its top-left): the group is held from there.
+                _cursor = _cursor with { Slot = slots[0] };
                 PickUp(slots);
+                LoadInfo();
                 return;
         }
     }
@@ -607,11 +610,12 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
                 if (_right is not HomeSide home || home.View.TrackerOf(home.Entry(held.Box, fromSlot)!.Id) is not { } tracker) return null;
                 var tracking = _services.GetRequiredService<HomeTrackerService>();
                 if (tracking.Store.Entries().FirstOrDefault(e => e.Tracker == tracker) is not { } info) return null;
-                // Already in the Bank: its Bank copy is overwritten with HOME's, where it is; no second copy.
+                // Already in the Bank: HOME's newer data is merged into its Bank copy, where it is
+                // (its met data stays); no second copy.
                 if (tracking.Store.Links().FirstOrDefault(l => l.Tracker == tracker && l.DocumentId == HomeLink.BankDocument) is { } bankLink
                     && await tracking.FindCopyAsync(bankLink) is not null)
                 {
-                    var (_, said) = await tracking.OverwriteBankFromHomeAsync(bankLink);
+                    var (_, said) = await tracking.MergeFromHomeAsync(bankLink);
                     return said;
                 }
                 if (tracking.CopyToBank(info) is not { } added) return "This HOME Pokémon could not be copied.";
@@ -680,15 +684,22 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
                     toParty ? PartyAppend(held.Slots.Count) : targets);
             case PairedRoute.HomeToBank:
             {
-                var copied = 0;
+                // Each one in turn: a new one is copied, one already in the Bank is brought up to
+                // date there. One that cannot come does not stop the rest.
+                var (copied, updated, left) = (0, 0, 0);
                 for (var i = 0; i < held.Slots.Count; i++)
                 {
                     _held = held with { Slots = [held.Slots[i]], Pokemon = [held.Pokemon[i]] };
-                    if (await MoveOneAsync(_held, from, to, toBox, landing[i], swap: false) is { } said
-                        && !said.Contains("copied from HOME", StringComparison.Ordinal) && !said.Contains("is now HOME's copy", StringComparison.Ordinal)) return said;
-                    copied++;
+                    var said = await MoveOneAsync(_held, from, to, toBox, landing[i], swap: false) ?? "";
+                    if (said.Contains("copied from HOME", StringComparison.Ordinal)) copied++;
+                    else if (said.Contains("up to date with HOME", StringComparison.Ordinal)) updated++;
+                    else left++;
                 }
-                return $"{copied} Pokémon brought from HOME (HOME keeps its own).";
+                var parts = new List<string>();
+                if (copied > 0) parts.Add($"{copied} copied from HOME");
+                if (updated > 0) parts.Add($"{updated} brought up to date in the Bank");
+                if (left > 0) parts.Add($"{left} left as they were");
+                return string.Join(", ", parts) + " (HOME keeps its own).";
             }
             default:
                 return PairedStorage.Refusal(from.Kind, to.Kind);
@@ -818,6 +829,11 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         var bankEntry = side.Kind == PairedSideKind.Bank ? _bank.Entry(box, slot) : null;
         var session = side is GameSide game ? game.Session : null;
         var canCopy = !HardcoreMode.Blocks(SaveAction.Duplicate, out _);
+        // A copy whose HOME Pokémon moved on (played on the Switch) can take HOME's newer data.
+        var homeUpdate = HomeUpdateFor(side, box, slot);
+        if (homeUpdate is not null)
+            options.Add(new("Update from HOME…", IconPath: "download",
+                Detail: "HOME's copy is newer: its level, moves and more come here; met date and place stay."));
         if (bankEntry is not null || session is not null)
         {
             options.Add(CompareFlow.Option(ComparePlace(bankEntry, gameBox, gameSlot)));
@@ -855,6 +871,10 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             case "Release":
                 await ReleaseAsync(side, box, slot, name);
                 break;
+            case "Update from HOME…" when homeUpdate is not null:
+                if (await HomeTrackerMenu.UpdateGameAsync(_hostGrid, homeUpdate.Link, Say))
+                    await HomeTrackerMenu.CheckAsync(_hostGrid, _ => { }); // the sync badges follow
+                break;
             case var compare when CompareFlow.Is(compare):
                 Say(await CompareFlow.ChooseAsync(_hostGrid, _sprites, () => FullSummary(bankEntry, session, gameBox, gameSlot),
                     $"{side.Title} · {side.BoxName(box)}", ComparePlace(bankEntry, gameBox, gameSlot)));
@@ -888,6 +908,23 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         _cannotGo.Clear();
         Repaint();
         LoadInfo();
+    }
+
+    /// <summary>
+    /// The HOME link of the game or Bank Pokémon at <paramref name="slot"/> when HOME's copy is
+    /// the newer one (or both moved on); null otherwise. Found by the Pokémon's identity, not its
+    /// slot, so a Pokémon moved since the last check still finds it.
+    /// </summary>
+    private HomeLinkStatus? HomeUpdateFor(PairedSide side, int box, int slot)
+    {
+        if (side is not GameSide && side.Kind != PairedSideKind.Bank) return null;
+        if (_services.GetService<HomeTrackerService>() is not { } tracking) return null;
+        var document = side is GameSide ? _services.GetService<ISaveSessionService>()?.Current?.Document.DocumentId : HomeLink.BankDocument;
+        var behind = tracking.Statuses
+            .Where(s => s.Link.DocumentId == document && s.State is HomeLinkState.HomeAhead or HomeLinkState.Diverged).ToList();
+        if (behind.Count == 0 || side.Read(box, slot) is not { } mon) return null;
+        var soul = PKForge.Engine.Home.HomeTracking.SoulOf(mon.Data, mon.Format);
+        return soul is null ? null : behind.FirstOrDefault(s => s.Link.Soul == soul);
     }
 
     /// <summary>Where the Pokémon lives, as <see cref="CompareFlow"/> names places (the classic screens' own keys).</summary>

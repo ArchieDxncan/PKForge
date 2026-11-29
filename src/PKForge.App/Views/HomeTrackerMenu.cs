@@ -266,34 +266,36 @@ public static class HomeTrackerMenu
                 new("Copy to a game…", IconPath: "send", Detail: "A copy: HOME keeps its own. PKForge remembers they belong together."),
                 new("Copy to the Bank", IconPath: "bank"),
             };
+            // Each option that acts on a link remembers it: labels name the game in different places.
+            var linkOf = new Dictionary<string, HomeLinkStatus>(StringComparer.Ordinal);
+            void ForLink(HomeLinkStatus link, PadOption option)
+            {
+                options.Add(option);
+                linkOf[option.Label] = link;
+            }
             foreach (var link in links)
             {
                 var game = link.Link.GameLabel;
                 if (link.State == HomeLinkState.Unconfirmed)
-                    options.Add(new($"Confirm it is the one in {game}", IconPath: "check"));
+                    ForLink(link, new($"Confirm it is the one in {game}", IconPath: "check"));
                 if (link.State is not (HomeLinkState.CopyNotFound or HomeLinkState.NotInHome))
-                    options.Add(new($"Compare with {game}", IconPath: "info"));
-                var inBank = link.Link.DocumentId == HomeLink.BankDocument;
-                // The Bank's copy is simply overwritten by HOME's: the Bank holds any format, so
-                // nothing has to be fitted to a game.
-                if (inBank && link.State is HomeLinkState.HomeAhead or HomeLinkState.Diverged)
-                    options.Add(new($"Overwrite with HOME's copy: {game}", IconPath: "download",
-                        Detail: "The Bank's copy becomes HOME's, whole. It keeps its place in the Bank."));
-                else if (link.State is HomeLinkState.HomeAhead or HomeLinkState.Diverged)
-                    options.Add(new($"Update the copy in {game} from HOME…", IconPath: "download",
-                        Detail: link.State == HomeLinkState.Diverged ? "HOME wins: its newer data goes into the game copy." : "HOME's newer data goes into the game copy."));
+                    ForLink(link, new($"Compare with {game}", IconPath: "info"));
+                // HOME's newer data is merged into the copy: it keeps what only it has (met date
+                // and place, PID, held item, ball), as the Pokémon's history carries it on.
+                if (link.State is HomeLinkState.HomeAhead or HomeLinkState.Diverged)
+                    ForLink(link, new($"Update the copy in {game} from HOME…", IconPath: "download",
+                        Detail: link.State == HomeLinkState.Diverged ? "HOME wins: its newer data goes into the copy; its met data stays." : "HOME's newer data goes into the copy; its met data stays."));
                 if (link.State is HomeLinkState.ChangedInGame or HomeLinkState.Diverged)
-                    options.Add(new($"Build an updated copy from {game}…", IconPath: "update",
+                    ForLink(link, new($"Build an updated copy from {game}…", IconPath: "update",
                         Detail: link.State == HomeLinkState.Diverged ? "The game wins: for a Switch game, to deposit into HOME." : "For a Switch game, to deposit into HOME again."));
-                options.Add(new($"Unlink {game}", IconPath: "unlink"));
+                ForLink(link, new($"Unlink {game}", IconPath: "unlink"));
             }
             options.Add(new("Link to a game Pokémon…", IconPath: "link", Detail: "When PKForge cannot tell it is the same one."));
             options.Add(new("Forget this HOME Pokémon", IconPath: "delete", Detail: "Only PKForge's copy: HOME is not touched."));
 
             var choice = await PadMenu.ShowAsync(host, $"{entry.Nickname}{(entry.Shiny ? " ★" : "")}", string.Join("\n", lines), [.. options]);
             if (choice is null) return;
-            var target = links.FirstOrDefault(l => choice.EndsWith(l.Link.GameLabel, StringComparison.Ordinal)
-                || choice.EndsWith(l.Link.GameLabel + "…", StringComparison.Ordinal));
+            var target = linkOf.GetValueOrDefault(choice);
             try
             {
                 if (choice == "Copy to a game…") await CopyToGameAsync(host, entry, status);
@@ -309,15 +311,6 @@ public static class HomeTrackerMenu
                 }
                 else if (choice.StartsWith("Compare with", StringComparison.Ordinal) && target is not null) await CompareAsync(host, entry, target.Link);
                 else if (choice.StartsWith("Build an updated copy", StringComparison.Ordinal) && target is not null) await BuildUpdateAsync(host, target.Link, status);
-                else if (choice.StartsWith("Overwrite with HOME's copy", StringComparison.Ordinal) && target is not null)
-                {
-                    if (!await PadMenu.ConfirmAsync(host, "Overwrite the Bank's copy?",
-                            $"The Bank's {entry.Nickname} is replaced by HOME's copy. The Bank has no undo.", "Overwrite"))
-                        continue;
-                    var (done, said) = await service.OverwriteBankFromHomeAsync(target.Link);
-                    status(said);
-                    if (done) await CheckAsync(host, status);
-                }
                 else if (choice.StartsWith("Update the copy in", StringComparison.Ordinal) && target is not null)
                 {
                     if (await UpdateGameAsync(host, target.Link, status)) await CheckAsync(host, status);
@@ -436,7 +429,7 @@ public static class HomeTrackerMenu
 
     /// <summary>Shows what HOME's newer data brings to the game copy and what the game cannot take,
     /// then writes it into the copy's own slot (a restore point first). True when it was written.</summary>
-    private static async Task<bool> UpdateGameAsync(Grid host, HomeLink link, Action<string> status)
+    internal static async Task<bool> UpdateGameAsync(Grid host, HomeLink link, Action<string> status)
     {
         var service = Service;
         var (copy, game, applied, leftOut, refusal) = await service.PreviewGameUpdateAsync(link);

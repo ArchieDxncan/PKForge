@@ -540,33 +540,17 @@ public sealed class HomeTrackerService(
     }
 
     /// <summary>
-    /// The Bank entry a link points at becomes HOME's copy, whole: nothing of the Bank's version
-    /// is kept, and it keeps its place in the Bank. The link then starts afresh from both copies
-    /// as they are now. Returns what to tell the player.
+    /// Merges HOME's newer data into the copy a link points at (a game's or the Bank's), as
+    /// <see cref="PreviewGameUpdateAsync"/> shows it and <see cref="UpdateGameFromHomeAsync"/>
+    /// writes it: the copy keeps what only it has (met date and place, PID, held item, ball).
+    /// For a move that asks nothing (the storage screen's HOME → Bank drag). Returns what to tell the player.
     /// </summary>
-    public async Task<(bool Success, string Message)> OverwriteBankFromHomeAsync(HomeLink link, CancellationToken cancellationToken = default)
+    public async Task<(bool Success, string Message)> MergeFromHomeAsync(HomeLink link, CancellationToken cancellationToken = default)
     {
-        var name = Name(link.Tracker);
-        if (link.DocumentId != HomeLink.BankDocument) return (false, "Only the Bank's copy is overwritten from HOME.");
-        if (Entity(link.Tracker) is not { } home || HomeTracking.GameCopy(home) is not { } copy)
-            return (false, "PKForge's copy of this HOME Pokémon could not be read.");
-        if (await FindCopyAsync(link, cancellationToken).ConfigureAwait(false) is not { } found)
-            return (false, $"{name} is not in the Bank any more.");
-        var entry = bank.GetAll().FirstOrDefault(e => e.Box == found.Box && e.Slot == found.Slot);
-        if (entry is null) return (false, $"{name} moved in the Bank: check again first.");
-        if (engine.TryDescribeEntity(copy.Data, entry.Info.SourceName, copy.Format) is not { } info)
-            return (false, "HOME's copy could not be read back.");
-        bank.Replace(entry.Id, copy.Data, info);
-        store.SaveLink(link with
-        {
-            Soul = HomeTracking.SoulOf(copy.Data, copy.Format) ?? link.Soul,
-            Box = entry.Box,
-            Slot = entry.Slot,
-            Baseline = HomeTracking.BaselineOf(copy.Data, copy.Format),
-            HomeAtLink = HomeTracking.HomeBaselineOf(home),
-        });
-        AppLog.Info("home", $"Overwrote the Bank's {name} with HOME's copy");
-        return (true, $"{name} in the Bank is now HOME's copy.");
+        var (copy, game, applied, _, refusal) = await PreviewGameUpdateAsync(link, cancellationToken).ConfigureAwait(false);
+        if (copy is null || game is null) return (false, refusal ?? $"{Name(link.Tracker)} could not be updated from HOME.");
+        var (success, message) = await UpdateGameFromHomeAsync(link, copy, game, cancellationToken).ConfigureAwait(false);
+        return success && applied.Count > 0 ? (true, $"{message} It took HOME's {string.Join(", ", applied)}.") : (success, message);
     }
 
     public void Forget(ulong tracker)
