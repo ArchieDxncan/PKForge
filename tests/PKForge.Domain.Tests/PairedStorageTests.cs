@@ -43,6 +43,40 @@ public sealed class PairedStorageTests
     }
 
     [Fact]
+    public void APartySideHasOnlyThePartysRow()
+    {
+        static PairedSpot P(PairedSpot at, int dx, int dy) => PairedStorage.Step(at, dx, dy, hasRight: true, rightParty: true);
+        // Crossing over from any row of the Bank lands on the party's row.
+        Assert.Equal(new PairedSpot(PairedSpot.Right, PairedStorage.PartyCell(0)), P(new(PairedSpot.Left, 5), 1, 0));
+        Assert.Equal(new PairedSpot(PairedSpot.Right, PairedStorage.PartyCell(0)), P(new(PairedSpot.Left, 29), 1, 0));
+        // Up and Down leave the row; coming back lands on it.
+        var second = new PairedSpot(PairedSpot.Right, PairedStorage.PartyCell(1));
+        Assert.Equal(PairedSpot.Banner, P(second, 0, -1).Slot);
+        Assert.Equal(PairedSpot.SpacesButton, P(second, 0, 1).Slot);
+        Assert.Equal(PairedStorage.PartyRow, P(new(PairedSpot.Right, PairedSpot.Banner), 0, 1).Slot / PairedStorage.Columns);
+        Assert.Equal(PairedStorage.PartyRow, P(new(PairedSpot.Right, PairedSpot.SpacesButton), 0, -1).Slot / PairedStorage.Columns);
+        // Left off the party's first member goes back to the Bank's same row; Right stops at the sixth.
+        Assert.Equal(new PairedSpot(PairedSpot.Left, PairedStorage.PartyCell(5)), P(new(PairedSpot.Right, PairedStorage.PartyCell(0)), -1, 0));
+        Assert.Equal(PairedStorage.PartyCell(5), P(new(PairedSpot.Right, PairedStorage.PartyCell(5)), 1, 0).Slot);
+        Assert.Equal(1, PairedStorage.PartyIndex(PairedStorage.PartyCell(1)));
+        Assert.Equal(-1, PairedStorage.PartyIndex(3));
+    }
+
+    [Fact]
+    public void ALiftedGroupKeepsItsShapeAndRefusesToHangOffTheBox()
+    {
+        // An L of three lifted with the cursor on its corner (slot 7), put down two to the right.
+        Assert.Equal([2, 8, 9], PairedStorage.Shifted([0, 6, 7], anchor: 7, cursor: 9));
+        // Its left column would fall off the left edge.
+        Assert.Null(PairedStorage.Shifted([0, 6, 7], anchor: 7, cursor: 6));
+        // A row sliding right by one moves its far end first.
+        var from = new[] { 0, 1, 2 };
+        var to = PairedStorage.Shifted(from, 2, 3)!;
+        Assert.Equal([2, 1, 0], PairedStorage.MoveOrder(from, to));
+        Assert.Equal([0, 1, 2], PairedStorage.MoveOrder(to, from));
+    }
+
+    [Fact]
     public void ZlAndZrWalkTheTabsRoundInALoop()
     {
         Assert.Equal(PairedCursorMode.Range, PairedStorage.Next(PairedCursorMode.Normal, 1));

@@ -92,7 +92,11 @@ internal sealed class HomeSide(HomeBankView home, IGameDataService data, ISaveEn
     public override void Refresh() => home.Reload();
 }
 
-/// <summary>The game open in the app, through its live session (the boxes, not the party).</summary>
+/// <summary>
+/// The game open in the app, through its live session: its boxes, and its party as box -1
+/// (<see cref="PairedStorage.PartyBox"/>), laid along the grid's middle row. Every method here
+/// takes grid slots; <see cref="Engine"/> turns one into the save's own box and slot.
+/// </summary>
 internal sealed class GameSide(BoxBrowserViewModel game, ISaveSessionService sessions, IMonSummaryService summaries, string title) : PairedSide
 {
     public BoxBrowserViewModel ViewModel => game;
@@ -102,8 +106,19 @@ internal sealed class GameSide(BoxBrowserViewModel game, ISaveSessionService ses
     public override string Title => title;
     public override int BoxCount => Math.Max(1, game.BoxCount);
 
+    /// <summary>The save's box and slot for a grid slot (the party's row maps to party 1-6).</summary>
+    public static (int Box, int Slot) Engine(int box, int cell) =>
+        box == PairedStorage.PartyBox ? (box, PairedStorage.PartyIndex(cell)) : (box, cell);
+
+    /// <summary>True when the save has a party (box-only saves do not).</summary>
+    public bool HasParty => game.AllSlots.Any(s => s.Box == PairedStorage.PartyBox);
+
+    /// <summary>How many Pokémon the party holds.</summary>
+    public int PartyCount => game.AllSlots.Count(s => s.Box == PairedStorage.PartyBox && s.Species is not null);
+
     public override string BoxName(int box)
     {
+        if (box == PairedStorage.PartyBox) return "Party";
         try { return sessions.CurrentSession?.GetBoxName(box) is { Length: > 0 } name ? name : $"Box {box + 1}"; }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or IndexOutOfRangeException) { return $"Box {box + 1}"; }
     }
@@ -120,6 +135,12 @@ internal sealed class GameSide(BoxBrowserViewModel game, ISaveSessionService ses
     public override SlotSummary[] Slots(int box)
     {
         var slots = Empty(box);
+        if (box == PairedStorage.PartyBox)
+        {
+            foreach (var slot in game.AllSlots.Where(s => s.Box == box && s.Slot is >= 0 and < PairedStorage.PartySize))
+                slots[PairedStorage.PartyCell(slot.Slot)] = slot;
+            return slots;
+        }
         foreach (var slot in game.AllSlots.Where(s => s.Box == box && s.Slot is >= 0 and < PairedStorage.SlotsPerBox))
             slots[slot.Slot] = slot;
         return slots;
@@ -128,16 +149,21 @@ internal sealed class GameSide(BoxBrowserViewModel game, ISaveSessionService ses
     public override PairedMon? Read(int box, int slot)
     {
         if (sessions.CurrentSession is not { } session) return null;
+        (box, slot) = Engine(box, slot);
+        if (slot < 0) return null;
         var detail = session.ReadEntity(box, slot);
         if (detail.IsEmpty) return null;
         var export = session.ExportSlot(box, slot);
         return new PairedMon(export.Data, export.Format, detail.Nickname, detail.Species, detail.Level);
     }
 
-    public override Task<MonSummary?> SummaryAsync(int box, int slot) =>
-        sessions.CurrentSession is { } session
+    public override Task<MonSummary?> SummaryAsync(int box, int slot)
+    {
+        (box, slot) = Engine(box, slot);
+        return sessions.CurrentSession is { } session && slot >= 0
             ? SummaryLoaders.FromSlot(session, summaries, box, slot, false)
             : Task.FromResult<MonSummary?>(null);
+    }
 
     public override void Refresh() => game.RefreshAllSlots();
 }

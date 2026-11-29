@@ -56,13 +56,42 @@ public static class PairedStorage
 {
     public const int Columns = 6, Rows = 5, SlotsPerBox = Columns * Rows;
 
+    /// <summary>The game's party is shown as a "box" of its own (box -1, as the game's box screen
+    /// pages to it): its six Pokémon along the box's middle row, the other rows unused.</summary>
+    public const int PartyBox = -1, PartyRow = 2, PartySize = 6;
+
+    /// <summary>The grid slot showing party member <paramref name="index"/>.</summary>
+    public static int PartyCell(int index) => PartyRow * Columns + index;
+
+    /// <summary>The party member a grid slot shows, or -1 off the party's row.</summary>
+    public static int PartyIndex(int cell) => cell / Columns == PartyRow ? cell % Columns : -1;
+
     /// <summary>
     /// One cursor step. In the grid, Left/Right past a panel's edge cross to the other panel on the
     /// same row (when it has one); Up from the top row goes to the banner, Down from the bottom row
-    /// to the Box Spaces button; Down from the banner and Up from the button come back.
+    /// to the Box Spaces button; Down from the banner and Up from the button come back. A side
+    /// showing the party (<paramref name="rightParty"/>: the right one) has the party's row only.
     /// </summary>
-    public static PairedSpot Step(PairedSpot at, int dx, int dy, bool hasRight)
+    public static PairedSpot Step(PairedSpot at, int dx, int dy, bool hasRight, bool rightParty = false)
     {
+        var landed = StepGrid(at, dx, dy, hasRight, rightParty);
+        // Onto the party's side, the cursor always lands on its row.
+        if (rightParty && landed is { Side: PairedSpot.Right, InGrid: true } && landed.Slot / Columns != PartyRow)
+            landed = landed with { Slot = PartyCell(landed.Slot % Columns) };
+        return landed;
+    }
+
+    private static PairedSpot StepGrid(PairedSpot at, int dx, int dy, bool hasRight, bool rightParty)
+    {
+        if (rightParty && at is { Side: PairedSpot.Right, InGrid: true })
+        {
+            // The party's one row: Up to the banner, Down to the button under the box.
+            if (dy < 0) return at with { Slot = PairedSpot.Banner };
+            if (dy > 0) return at with { Slot = PairedSpot.SpacesButton };
+            var c = at.Slot % Columns + dx;
+            if (c < 0) return new PairedSpot(PairedSpot.Left, PartyRow * Columns + Columns - 1);
+            return at with { Slot = PartyCell(Math.Min(c, Columns - 1)) };
+        }
         // The banner row: ‹ arrow, the box name, › arrow. Left/Right walk along it (and on to the
         // other side's arrows); Down drops into the box under where the cursor is.
         if (at.Slot == PairedSpot.Banner)
@@ -102,6 +131,35 @@ public static class PairedStorage
     {
         const int count = (int)PairedCursorMode.Range + 1;
         return (PairedCursorMode)((((int)mode + Math.Sign(delta)) % count + count) % count);
+    }
+
+    /// <summary>
+    /// Where a lifted group lands when it keeps its arrangement: each slot moved by the step from
+    /// <paramref name="anchor"/> (the slot the cursor was on when it was lifted) to
+    /// <paramref name="cursor"/>. Null when any of them would fall off the box.
+    /// </summary>
+    public static IReadOnlyList<int>? Shifted(IReadOnlyList<int> slots, int anchor, int cursor)
+    {
+        var (dc, dr) = (cursor % Columns - anchor % Columns, cursor / Columns - anchor / Columns);
+        var landed = new List<int>(slots.Count);
+        foreach (var slot in slots)
+        {
+            var (col, row) = (slot % Columns + dc, slot / Columns + dr);
+            if (col is < 0 or >= Columns || row is < 0 or >= Rows) return null;
+            landed.Add(row * Columns + col);
+        }
+        return landed;
+    }
+
+    /// <summary>
+    /// The order to move a group one Pokémon at a time within its own box so that none lands on
+    /// one still to move: the group shifts as one, so the far end goes first.
+    /// </summary>
+    public static IReadOnlyList<int> MoveOrder(IReadOnlyList<int> from, IReadOnlyList<int> to)
+    {
+        var order = Enumerable.Range(0, from.Count);
+        var step = from.Count == 0 ? 0 : to[0] - from[0];
+        return [.. step > 0 ? order.OrderByDescending(i => from[i]) : order.OrderBy(i => from[i])];
     }
 
     /// <summary>Every slot in the rectangle between two slots of one box, in slot order.</summary>

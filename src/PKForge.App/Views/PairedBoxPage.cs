@@ -62,8 +62,10 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
     private int _saidVersion;
     private readonly Dictionary<Guid, bool> _cannotGo = [];
 
-    /// <summary>What is in the hand: the slots it was lifted from, on one side and box.</summary>
-    private sealed record Held(int Side, int Box, IReadOnlyList<int> Slots, IReadOnlyList<SlotSummary> Pokemon);
+    /// <summary>What is in the hand: the slots it was lifted from, on one side and box, and the
+    /// slot the cursor was on then (<paramref name="Anchor"/>): a group keeps its arrangement
+    /// around the cursor, and lands in it.</summary>
+    private sealed record Held(int Side, int Box, IReadOnlyList<int> Slots, IReadOnlyList<SlotSummary> Pokemon, int Anchor);
 
     public static PairedBoxPage ForGame(IServiceProvider services)
     {
@@ -282,8 +284,11 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
     private void ClampBoxes()
     {
         _bank.Box = Math.Clamp(_bank.Box, 0, _bank.BoxCount - 1);
-        _right.Box = Math.Clamp(_right.Box, 0, _right.BoxCount - 1);
+        _right.Box = Math.Clamp(_right.Box, _right is GameSide { HasParty: true } ? PairedStorage.PartyBox : 0, _right.BoxCount - 1);
     }
+
+    /// <summary>True when side <paramref name="index"/> shows the game's party.</summary>
+    private bool ShowsParty(int index) => Side(index) is GameSide { HasParty: true, Box: PairedStorage.PartyBox };
 
     private void Repaint()
     {
@@ -336,7 +341,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
 
     private void MoveCursor(int dx, int dy)
     {
-        _cursor = PairedStorage.Step(_cursor, dx, dy, HasRight);
+        _cursor = PairedStorage.Step(_cursor, dx, dy, HasRight, ShowsParty(PairedSpot.Right));
         Repaint();
         LoadInfo();
     }
@@ -353,8 +358,14 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
     private void ChangeBox(int side, int delta)
     {
         var s = Side(side);
-        if (s.BoxCount <= 1) return;
-        s.Box = (s.Box + delta + s.BoxCount) % s.BoxCount;
+        // A game with a party pages through it as its box screen does: after the last box comes
+        // the party, then the first box again.
+        var first = s is GameSide { HasParty: true } ? PairedStorage.PartyBox : 0;
+        var count = s.BoxCount - first;
+        if (count <= 1) return;
+        s.Box = ((s.Box - first + delta) % count + count) % count + first;
+        if (_cursor.Side == side && _cursor.InGrid && ShowsParty(side))
+            _cursor = _cursor with { Slot = PairedStorage.PartyCell(_cursor.Slot % PairedStorage.Columns) };
         if (_rangeAnchor is { } anchor && anchor.Side == side) _rangeAnchor = null;
         _hands[side].Reset();
         Repaint();
@@ -434,7 +445,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         var box = side.Slots(side.Box);
         var full = slots.Where(s => box[s].Species is not null).ToArray();
         if (full.Length == 0) { Repaint(); return; }
-        _held = new Held(_cursor.Side, side.Box, full, [.. full.Select(s => box[s])]);
+        _held = new Held(_cursor.Side, side.Box, full, [.. full.Select(s => box[s])], _cursor.Slot);
         Repaint();
     }
 
@@ -465,9 +476,16 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             Say(refusal);
             return;
         }
-        if (held.Side == _cursor.Side && held.Box == to.Box && held.Slots.Count == 1 && held.Slots[0] == _cursor.Slot)
+        // Put down where it was lifted: nothing moves.
+        if (held.Side == _cursor.Side && held.Box == to.Box && _cursor.Slot == held.Anchor
+            && (held.Slots.Count > 1 || held.Slots[0] == _cursor.Slot))
         {
-            PutBack(); // put down where it was lifted
+            PutBack();
+            return;
+        }
+        if (PartyRefusal(held, to) is { } partyRule)
+        {
+            Say(partyRule);
             return;
         }
         _busy = true;
@@ -497,6 +515,49 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         }
     }
 
+    // ── The party's rules, as the games keep them ───────────────────────────
+
+    private int PartyCount => _right is GameSide game ? game.PartyCount : 0;
+
+    /// <summary>
+    /// Why the held Pokémon cannot go to <paramref name="to"/>'s shown box for the party's sake,
+    /// or null. The party never empties, never takes a seventh, and Pokémon join it at the end;
+    /// a group is put in or taken out of it, not shuffled inside it.
+    /// </summary>
+    private string? PartyRefusal(Held held, PairedSide to)
+    {
+        var fromParty = held.Side == PairedSpot.Right && held.Box == PairedStorage.PartyBox && _right is GameSide;
+        var toParty = to is GameSide && to.Box == PairedStorage.PartyBox;
+        if (fromParty && toParty)
+            return held.Slots.Count > 1 ? "Reorder the party one Pokémon at a time." : null;
+        if (toParty)
+        {
+            // Onto a party Pokémon from the game's own boxes the two trade places; else they join the end.
+            var trades = held.Slots.Count == 1 && Side(held.Side) is GameSide && to.Slots(to.Box)[_cursor.Slot].Species is not null;
+            if (trades) return PartyCount >= PairedStorage.PartySize ? "The party is full: put one of its Pokémon in a box first to swap." : null;
+            if (Side(held.Side) is not GameSide && to.Slots(to.Box)[_cursor.Slot].Species is not null)
+                return "Put it on an empty place in the party: Pokémon join the party at the end.";
+            var room = PairedStorage.PartySize - PartyCount;
+            return held.Slots.Count > room
+                ? room == 0 ? "The party is full." : $"The party has room for {room} more."
+                : null;
+        }
+        if (fromParty)
+        {
+            // Swapped with a box Pokémon of the same game, one comes back in.
+            var comesBack = held.Slots.Count == 1 && to is GameSide && to.Slots(to.Box)[_cursor.Slot].Species is not null;
+            if (comesBack && PartyCount >= PairedStorage.PartySize) return "The party is full: put one of its Pokémon in a box first to swap.";
+            if (!comesBack && PartyCount - held.Slots.Count < 1) return "The party needs at least one Pokémon.";
+            if (to is not GameSide && to.Slots(to.Box)[_cursor.Slot].Species is not null && held.Slots.Count == 1)
+                return "Put it on an empty slot: the party and the Bank don't swap.";
+        }
+        return null;
+    }
+
+    /// <summary>The party places Pokémon from outside it take: the next free ones, from the end of the party.</summary>
+    private IReadOnlyList<(int Box, int Slot)> PartyAppend(int count) =>
+        [.. Enumerable.Range(PartyCount, count).Select(i => (PairedStorage.PartyBox, i))];
+
     /// <summary>One Pokémon to one slot (an occupied slot trades places). Returns what to tell the player.</summary>
     private async Task<string?> MoveOneAsync(Held held, PairedSide from, PairedSide to, int toBox, int toSlot, bool swap)
     {
@@ -514,11 +575,17 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             }
             case PairedRoute.WithinGame:
             {
+                var source = GameSide.Engine(held.Box, fromSlot);
+                var destination = GameSide.Engine(toBox, toSlot);
+                // A box Pokémon onto a party one: the save only swaps them the other way round
+                // (the party's goes to the box slot, the box's joins the party).
+                if (target is not null && destination.Box == PairedStorage.PartyBox && source.Box != PairedStorage.PartyBox)
+                    (source, destination) = (destination, source);
                 var ok = await Game.RunMutationAsync(session =>
                 {
-                    session.MoveSlot(held.Box, fromSlot, toBox, toSlot);
+                    session.MoveSlot(source.Box, source.Slot, destination.Box, destination.Slot);
                     return new GenerationOutcome(true, target is null ? "Moved." : "Swapped.");
-                }, toSlot, changeDescription: $"Move {held.Pokemon[0].Nickname}: {BoxBrowserViewModel.SlotLabel(held.Box, fromSlot)} -> {BoxBrowserViewModel.SlotLabel(toBox, toSlot)}",
+                }, Math.Max(0, destination.Slot), changeDescription: $"Move {held.Pokemon[0].Nickname}: {BoxBrowserViewModel.SlotLabel(source.Box, source.Slot)} -> {BoxBrowserViewModel.SlotLabel(destination.Box, destination.Slot)}",
                     action: SaveAction.Move);
                 return ok ? null : Game.Status;
             }
@@ -529,6 +596,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             case PairedRoute.BankToGame:
             {
                 var entry = _bank.Entry(held.Box, fromSlot)!;
+                if (toBox == PairedStorage.PartyBox) return await SendToGameAsync([entry], PartyAppend(1));
                 return target is null
                     ? await SendToGameAsync([entry], [(toBox, toSlot)])
                     : swap ? await SwapAcrossAsync(entry, toBox, toSlot) : "That slot is taken.";
@@ -548,41 +616,68 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         }
     }
 
-    /// <summary>A group goes into the free slots from the cursor on, in that box; all of it or none.</summary>
+    /// <summary>
+    /// A group lands in the arrangement it was lifted in, around the cursor (into the party: at
+    /// its end); all of it or none.
+    /// </summary>
     private async Task<string?> MoveGroupAsync(Held held, PairedSide from, PairedSide to, int toBox, int toSlot)
     {
-        var slots = to.Slots(toBox);
-        var lifted = held.Side == _cursor.Side && held.Box == toBox ? held.Slots.ToHashSet() : [];
-        var free = Enumerable.Range(toSlot, PairedStorage.SlotsPerBox - toSlot)
-            .Where(s => slots[s].Species is null || lifted.Contains(s)).Where(s => !lifted.Contains(s)).Take(held.Slots.Count).ToList();
-        if (free.Count < held.Slots.Count)
-            return $"Not enough empty slots from here in this box ({free.Count} of {held.Slots.Count}).";
-        var targets = free.Select(s => (toBox, s)).ToList();
+        var toParty = to is GameSide && toBox == PairedStorage.PartyBox;
+        List<int> landing;
+        if (toParty) landing = [.. Enumerable.Range(PartyCount, held.Slots.Count).Select(PairedStorage.PartyCell)];
+        else
+        {
+            if (PairedStorage.Shifted(held.Slots, held.Anchor, toSlot) is not { } shifted)
+                return "The group doesn't fit there: it keeps its shape, so move the cursor further in.";
+            var slots = to.Slots(toBox);
+            var lifted = held.Side == _cursor.Side && held.Box == toBox ? held.Slots.ToHashSet() : [];
+            if (shifted.Any(s => slots[s].Species is not null && !lifted.Contains(s)))
+                return "Every place under the group must be empty.";
+            if (ShowsParty(_cursor.Side) && shifted.Any(s => PairedStorage.PartyIndex(s) < 0))
+                return "The group doesn't fit there.";
+            landing = [.. shifted];
+        }
+        var targets = landing.Select(s => (toBox, s)).ToList();
         switch (PairedStorage.Route(from.Kind, to.Kind))
         {
             case PairedRoute.WithinBank:
-                _bank.Bank.Place([.. held.Slots.Select((s, i) => (_bank.Entry(held.Box, s)!.Id, toBox, free[i]))]);
+                _bank.Bank.Place([.. held.Slots.Select((s, i) => (_bank.Entry(held.Box, s)!.Id, toBox, landing[i]))]);
                 return $"Moved {held.Slots.Count} Pokémon.";
             case PairedRoute.WithinGame:
             {
+                var sameBox = held.Box == toBox;
+                var fromParty = held.Box == PairedStorage.PartyBox;
+                // The order the one-by-one moves go in: the far end first when the group slides in
+                // its own box; out of the party from the first one, each time one less, as it closes up.
+                var order = sameBox ? PairedStorage.MoveOrder(held.Slots, landing)
+                    : fromParty ? [.. Enumerable.Range(0, held.Slots.Count).OrderBy(i => held.Slots[i])]
+                    : (IReadOnlyList<int>)[.. Enumerable.Range(0, held.Slots.Count)];
                 var ok = await Game.RunMutationAsync(session =>
                 {
-                    for (var i = 0; i < held.Slots.Count; i++) session.MoveSlot(held.Box, held.Slots[i], toBox, free[i]);
+                    var left = 0;
+                    foreach (var i in order)
+                    {
+                        var (box, slot) = GameSide.Engine(held.Box, held.Slots[i]);
+                        if (fromParty) slot -= left++;
+                        var destination = toParty ? (PairedStorage.PartyBox, 0) : GameSide.Engine(toBox, landing[i]);
+                        session.MoveSlot(box, slot, destination.Item1, destination.Item2);
+                    }
                     return new GenerationOutcome(true, $"Moved {held.Slots.Count} Pokémon.");
-                }, free[0], changeDescription: $"Move {held.Slots.Count} Pokémon to {BoxBrowserViewModel.SlotLabel(toBox, free[0])}", action: SaveAction.Move);
+                }, Math.Max(0, landing[0]), changeDescription: $"Move {held.Slots.Count} Pokémon", action: SaveAction.Move);
                 return ok ? null : Game.Status;
             }
             case PairedRoute.GameToBank:
                 return await DepositAsync([.. held.Slots.Select(s => (held.Box, s))], targets);
             case PairedRoute.BankToGame:
-                return await SendToGameAsync([.. held.Slots.Select(s => _bank.Entry(held.Box, s)!)], targets);
+                return await SendToGameAsync([.. held.Slots.Select(s => _bank.Entry(held.Box, s)!)],
+                    toParty ? PartyAppend(held.Slots.Count) : targets);
             case PairedRoute.HomeToBank:
             {
                 var copied = 0;
                 for (var i = 0; i < held.Slots.Count; i++)
                 {
                     _held = held with { Slots = [held.Slots[i]], Pokemon = [held.Pokemon[i]] };
-                    if (await MoveOneAsync(_held, from, to, toBox, free[i], swap: false) is { } said && !said.Contains("copied", StringComparison.Ordinal)) return said;
+                    if (await MoveOneAsync(_held, from, to, toBox, landing[i], swap: false) is { } said && !said.Contains("copied", StringComparison.Ordinal)) return said;
                     copied++;
                 }
                 return $"{copied} Pokémon copied from HOME (HOME keeps its own).";
@@ -592,7 +687,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         }
     }
 
-    /// <summary>Game → Bank: the Bank holds the copies first, then the save lets them go in one write.</summary>
+    /// <summary>Game → Bank (<paramref name="source"/> in grid slots): the Bank holds the copies
+    /// first, then the save lets them go in one write.</summary>
     private async Task<string?> DepositAsync(IReadOnlyList<(int Box, int Slot)> source, IReadOnlyList<(int Box, int Slot)> targets)
     {
         var engine = _services.GetRequiredService<ISaveEngine>();
@@ -604,25 +700,30 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
                 return $"{mon.Nickname} could not be read for the Bank. Nothing was moved.";
             deposits.Add(new BankDeposit(mon.Data, info, targets[i].Box, targets[i].Slot));
         }
+        // The save's own slots: the party closes up, which ReleaseAll allows for.
+        var leaving = source.Select(s => GameSide.Engine(s.Box, s.Slot)).ToList();
         // The save lets go in one write, as a move (Hardcore mode allows moves, not releases).
         var outcome = await BankTransfers.DepositAsync(_bank.Bank, deposits,
             async () => await Game.RunMutationAsync(session =>
             {
-                SlotReleases.ReleaseAll(session, source);
+                SlotReleases.ReleaseAll(session, leaving);
                 return new GenerationOutcome(true, source.Count == 1 ? "Deposited in the Bank." : $"{source.Count} Pokémon deposited in the Bank.");
-            }, source[0].Slot, changeDescription: $"{_right.Title} → Bank: {source.Count} Pokémon", action: SaveAction.Move) ? null : Game.Status);
+            }, Math.Max(0, leaving[0].Slot), changeDescription: $"{_right.Title} → Bank: {source.Count} Pokémon", action: SaveAction.Move) ? null : Game.Status);
         return outcome.Success ? (source.Count == 1 ? null : outcome.Message) : outcome.Message;
     }
 
-    /// <summary>Bank → game: converted into the game's format (a downgrade asks first), one save write, then the Bank lets them go.</summary>
+    /// <summary>Bank → game (<paramref name="targets"/> in grid slots, or the party's own places
+    /// from <see cref="PartyAppend"/>): converted into the game's format (a downgrade asks first),
+    /// one save write, then the Bank lets them go.</summary>
     private async Task<string?> SendToGameAsync(IReadOnlyList<BankEntry> entries, IReadOnlyList<(int Box, int Slot)> targets)
     {
+        var places = targets.Select(t => t.Box == PairedStorage.PartyBox ? t : GameSide.Engine(t.Box, t.Slot)).ToList();
         var transfer = _services.GetRequiredService<TransferService>();
         // HOME's moves need no confirmation; a conversion that loses something does.
         for (var i = 0; i < entries.Count; i++)
         {
             var data = _bank.Bank.GetData(entries[i].Id);
-            var preview = transfer.PreviewIntoConnected(data, entries[i].Info.Nickname, targets[i].Box, targets[i].Slot, entries[i].Info.Format);
+            var preview = transfer.PreviewIntoConnected(data, entries[i].Info.Nickname, places[i].Box, places[i].Slot, entries[i].Info.Format);
             if (!preview.Success) return preview.Message;
             if (preview.Preview is { } p && (p.Backwards || p.Warnings.Count > 0)
                 && !await TransferPreviewPrompt.ConfirmAsync(_hostGrid, preview, entries[i].Info.Nickname, _right.Title))
@@ -632,25 +733,27 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         {
             for (var i = 0; i < entries.Count; i++)
             {
-                if (!session.ReadEntity(targets[i].Box, targets[i].Slot).IsEmpty)
-                    return new GenerationOutcome(false, $"{BoxBrowserViewModel.SlotLabel(targets[i].Box, targets[i].Slot)} is no longer empty.");
-                if (!TransferService.TryImport(session, targets[i].Box, targets[i].Slot, _bank.Bank.GetData(entries[i].Id), out var refusal, entries[i].Info.Format))
+                if (!session.ReadEntity(places[i].Box, places[i].Slot).IsEmpty)
+                    return new GenerationOutcome(false, $"{BoxBrowserViewModel.SlotLabel(places[i].Box, places[i].Slot)} is no longer empty.");
+                if (!TransferService.TryImport(session, places[i].Box, places[i].Slot, _bank.Bank.GetData(entries[i].Id), out var refusal, entries[i].Info.Format))
                     return new GenerationOutcome(false, refusal ?? $"{entries[i].Info.Nickname} cannot go to {_right.Title}.");
             }
             return new GenerationOutcome(true, entries.Count == 1 ? $"{entries[0].Info.Nickname} joined {_right.Title}." : $"{entries.Count} Pokémon joined {_right.Title}.");
-        }, targets[0].Slot, changeDescription: $"Bank → {_right.Title}: {entries.Count} Pokémon", action: SaveAction.Move);
+        }, Math.Max(0, places[0].Slot), changeDescription: $"Bank → {_right.Title}: {entries.Count} Pokémon", action: SaveAction.Move);
         if (!ok) return Game.Status;
         _bank.Bank.RemoveMany([.. entries.Select(e => e.Id)]);
         return null;
     }
 
     /// <summary>
-    /// A Bank Pokémon and a game Pokémon trade places. The game's one goes into the Bank first (a
-    /// new entry), the save is written with the Bank's one in its slot, and only then do the Bank
-    /// entries settle; a failed save write takes the new entry back out, so nothing is lost.
+    /// A Bank Pokémon and a game Pokémon (in a box, never the party) trade places. The game's one
+    /// goes into the Bank first (a new entry), the save is written with the Bank's one in its slot,
+    /// and only then do the Bank entries settle; a failed save write takes the new entry back out,
+    /// so nothing is lost.
     /// </summary>
     private async Task<string?> SwapAcrossAsync(BankEntry bankEntry, int gameBox, int gameSlot)
     {
+        if (gameBox == PairedStorage.PartyBox) return "Put it on an empty slot: the party and the Bank don't swap.";
         var engine = _services.GetRequiredService<ISaveEngine>();
         if (_right.Read(gameBox, gameSlot) is not { } gameMon || engine.TryDescribeEntity(gameMon.Data, _right.Title, gameMon.Format) is not { } info)
             return "The game's Pokémon could not be read. Nothing was moved.";
@@ -689,6 +792,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         var (box, slot) = (side.Box, _cursor.Slot);
         var summary = side.Slots(box)[slot];
         var name = summary.Nickname is { Length: > 0 } nick ? nick : "Pokémon";
+        // The save's own box and slot (the party's row is party 1-6) for what goes to the save.
+        var (gameBox, gameSlot) = side is GameSide ? GameSide.Engine(box, slot) : (box, slot);
+        var inParty = side is GameSide && box == PairedStorage.PartyBox;
         var options = new List<PadOption>
         {
             new("Move", IconPath: "move"),
@@ -706,10 +812,10 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         var canCopy = !HardcoreMode.Blocks(SaveAction.Duplicate, out _);
         if (bankEntry is not null || session is not null)
         {
-            options.Add(CompareFlow.Option(ComparePlace(bankEntry, box, slot)));
+            options.Add(CompareFlow.Option(ComparePlace(bankEntry, gameBox, gameSlot)));
             options.Add(new("Send to Poképark", IconPath: "park",
                 Detail: session is not null ? "A visit only: the save is not changed." : "It joins the Poképark visitors. The Bank is not changed."));
-            if (canCopy)
+            if (canCopy && !inParty)
                 options.Add(new("Duplicate", IconPath: "copy",
                     Detail: session is not null ? "Into the next empty slot of this box." : "An exact copy goes into the first free Bank slot."));
             if (canCopy && session is not null) options.Add(new("Copy to Bank", IconPath: "copy", Detail: "The original stays here."));
@@ -731,8 +837,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
                 break;
             }
             case "Edit…":
-                Game.BoxIndex = box;
-                Game.SelectSlot(slot);
+                Game.BoxIndex = gameBox;
+                Game.SelectSlot(gameSlot);
                 await Navigation.PushAsync(_services.GetRequiredService<BoxBrowserPage>());
                 break;
             case "HOME actions…" when side is HomeSide home && home.View.TrackerOf(home.Entry(box, slot)!.Id) is { } tracker:
@@ -742,13 +848,13 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
                 await ReleaseAsync(side, box, slot, name);
                 break;
             case var compare when CompareFlow.Is(compare):
-                Say(await CompareFlow.ChooseAsync(_hostGrid, _sprites, () => FullSummary(bankEntry, session, box, slot),
-                    $"{side.Title} · {side.BoxName(box)}", ComparePlace(bankEntry, box, slot)));
+                Say(await CompareFlow.ChooseAsync(_hostGrid, _sprites, () => FullSummary(bankEntry, session, gameBox, gameSlot),
+                    $"{side.Title} · {side.BoxName(box)}", ComparePlace(bankEntry, gameBox, gameSlot)));
                 break;
             case "Send to Poképark":
             {
                 var park = _services.GetRequiredService<PokeparkService>();
-                Say(bankEntry is not null ? park.AddBankVisitor(bankEntry.Id) : park.AddSaveVisitor(box, slot));
+                Say(bankEntry is not null ? park.AddBankVisitor(bankEntry.Id) : park.AddSaveVisitor(gameBox, gameSlot));
                 break;
             }
             case "Duplicate" when bankEntry is not null:
@@ -761,13 +867,13 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
                 await DuplicateInGameAsync(session, box, slot, name);
                 break;
             case "Copy to Bank" when session is not null:
-                CopyToBank(session, box, slot, name);
+                CopyToBank(session, gameBox, gameSlot, name);
                 break;
             case "Export .pk file":
-                await ExportAsync(bankEntry, session, box, slot);
+                await ExportAsync(bankEntry, session, gameBox, gameSlot);
                 break;
             case "More options…":
-                await MoreOptionsAsync(bankEntry, box, slot);
+                await MoreOptionsAsync(bankEntry, gameBox, gameSlot);
                 return;
         }
         _right.Refresh();
@@ -875,6 +981,11 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
 
     private async Task ReleaseAsync(PairedSide side, int box, int slot, string name)
     {
+        if (side is GameSide && box == PairedStorage.PartyBox && PartyCount <= 1)
+        {
+            Say("The party needs at least one Pokémon.");
+            return;
+        }
         if (!await PadMenu.ConfirmAsync(_hostGrid, "Release?", $"{name} will be released. " +
                 (side.Kind == PairedSideKind.Game ? "A restore point of the save is kept first." : "The Bank has no undo."), "Release"))
             return;
@@ -885,9 +996,10 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         }
         else if (side.Kind == PairedSideKind.Game)
         {
+            var (gameBox, gameSlot) = GameSide.Engine(box, slot);
             await Game.RunMutationAsync(session =>
             {
-                session.ReleaseSlot(box, slot);
+                session.ReleaseSlot(gameBox, gameSlot);
                 return new GenerationOutcome(true, $"{name} was released.");
             }, slot, changeDescription: $"Release {name}", action: SaveAction.Release);
             Say(Game.Status);
@@ -902,7 +1014,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         {
             case HomeSide: return false;
             case BankSide: return true;
-            case GameSide { Session: { } session }:
+            case GameSide { Session: { } session } game:
+                if (game.Box < 0) return false; // the party has no name to change
                 try { return BoxLayoutService.SupportsNames(session); }
                 catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return false; }
             default: return false;
@@ -944,8 +1057,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
     private void OpenSpaces(int side)
     {
         _spaces[side] = true;
-        _spacesPage[side] = Side(side).Box / PairedStorage.SlotsPerBox;
-        _cursor = new PairedSpot(side, Side(side).Box % PairedStorage.SlotsPerBox);
+        var box = Math.Max(0, Side(side).Box); // from the party: the first box
+        _spacesPage[side] = box / PairedStorage.SlotsPerBox;
+        _cursor = new PairedSpot(side, box % PairedStorage.SlotsPerBox);
         Repaint();
     }
 
@@ -1105,7 +1219,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             var parts = new List<string> { s.IsShiny ? $"{s.DisplayName} ★" : s.DisplayName, $"Lv. {s.Level}" };
             if (!string.IsNullOrWhiteSpace(s.OriginalTrainer)) parts.Add(s.OriginalTrainer);
             if (s.Met?.VersionName is { Length: > 0 } game) parts.Add(game);
-            text = string.Join("   ", parts);
+            text = string.Join("  ·  ", parts);
         }
         else text = Side(_cursor.Side).Kind == PairedSideKind.Empty ? "" : $"{Side(_cursor.Side).Title} · {Side(_cursor.Side).BoxName(Side(_cursor.Side).Box)}";
         if (_readout.Text != text) _readout.Text = text;
@@ -1365,7 +1479,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             i => range?.Contains(i) == true ? true : null,
             side.Box,
             CarriedGroup: carriedHere && group ? held!.Pokemon.Count : 0,
-            CarriedGroupFront: carriedHere && group ? held!.Pokemon.Take(4).ToList() : null,
+            // The group is drawn here in its own arrangement, not fanned by the painter.
+            CarriedGroupFront: null,
             PointerTint: ModeColor);
 
         // Each side wears its own screen's wallpaper: the Bank's chosen art, the game's own box
@@ -1377,7 +1492,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             GameSide game => GameWallpaper(game, side.Box),
             _ => null,
         };
-        var tone = side.Kind == PairedSideKind.Bank ? BankBoxArt.Tone(side.Box) : Pksm.BoxWallpapers[side.Box % Pksm.BoxWallpapers.Length];
+        var tone = side.Kind == PairedSideKind.Bank ? BankBoxArt.Tone(side.Box) : Pksm.BoxWallpapers[Math.Max(0, side.Box) % Pksm.BoxWallpapers.Length];
         BoxGridRenderer.PaintScene(canvas, info, scene, _sprites, _frames[index].Request, _hands[index], (c, well, unit) =>
         {
             if (art is { } picture)
@@ -1391,6 +1506,14 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         }, _wells[index], art is { } key ? (object)key : tone);
 
         var layout = BoxGridRenderer.StorageMetrics(new SKSize(info.Width, info.Height));
+        // The party uses the middle row only: the rest of the box is veiled.
+        if (ShowsParty(index))
+        {
+            using var veil = new SKPaint { Color = StoragePaint.Well.WithAlpha(215), IsAntialias = true };
+            var top = layout.Cell(PairedStorage.PartyCell(0));
+            canvas.DrawRect(new SKRect(layout.Area.Left, layout.Area.Top, layout.Area.Right, top.Top), veil);
+            canvas.DrawRect(new SKRect(layout.Area.Left, top.Bottom, layout.Area.Right, layout.Area.Bottom), veil);
+        }
         // HOME's own boxes: whether each Pokémon's game copy is in sync with it.
         if (side is HomeSide homeSide) PaintSyncBadges(canvas, layout, homeSide.View, side.Box, slots, held, index);
         // ⛔ on the Bank's Pokémon the game on the right cannot take.
@@ -1398,6 +1521,21 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             for (var i = 0; i < slots.Length; i++)
                 if (slots[i].Species is not null && CannotGoRight(side.Box, i))
                     PaintNoEntry(canvas, layout.Cell(i), layout.Unit);
+
+        // A lifted group rides under the pointer in the arrangement it was lifted in.
+        if (carriedHere && group)
+        {
+            var at = layout.Cell(_cursor.Slot);
+            for (var i = held!.Slots.Count - 1; i >= 0; i--)
+            {
+                var dc = held.Slots[i] % PairedStorage.Columns - held.Anchor % PairedStorage.Columns;
+                var dr = held.Slots[i] / PairedStorage.Columns - held.Anchor / PairedStorage.Columns;
+                var seat = SKRect.Create(at.Left + dc * layout.CellWidth, at.Top + dr * layout.CellHeight, layout.CellWidth, layout.CellHeight);
+                BoxGridRenderer.DrawCarried(canvas, seat, layout.Unit, held.Pokemon[i], _sprites, _frames[index].Request);
+            }
+            StoragePaint.Pointer(canvas, at, layout.Unit, _mode == PairedCursorMode.Range, ModeColor);
+            StoragePaint.CarryCount(canvas, at, layout.Unit, held.Pokemon.Count, BoxBrowserPage.PixelTypeface());
+        }
 
         if (focused && held is null && slots[_cursor.Slot].Species is not null)
         {
@@ -1552,7 +1690,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
     /// <summary>The wallpaper the game stores for the box, or for games that store none the Emerald set in turn.</summary>
     private (SKImage Art, SKColor Average)? GameWallpaper(GameSide game, int box)
     {
-        if (game.Session is not { } session) return null;
+        if (game.Session is not { } session || box < 0) return null;
         string asset;
         if (_wallpaperKey is { } key && key.Session == session && key.Box == box && key.Generation == game.ViewModel.MutationGeneration)
             asset = key.Asset;
@@ -1681,6 +1819,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             if (side == PairedSpot.Right && !HasRight) return null;
             var slot = BoxGridRenderer.StorageSlotFromTouch(size, p);
             if (slot < 0) return null;
+            if (!_spaces[side] && ShowsParty(side) && PairedStorage.PartyIndex(slot) < 0) return null; // the party's row only
             if (_spaces[side] && _spacesPage[side] * PairedStorage.SlotsPerBox + slot >= Side(side).BoxCount) return null;
             return new PairedSpot(side, slot);
         }

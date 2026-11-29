@@ -388,6 +388,16 @@ public static class BoxGridRenderer
         return null;
     }
 
+    /// <summary>
+    /// One Pokémon of a carried group, lifted as the hand lifts one: for a screen that draws the
+    /// group in its own arrangement rather than fanned under the pointer.
+    /// </summary>
+    internal static void DrawCarried(SKCanvas canvas, SKRect cell, float unit, Domain.SlotSummary slot, ISpriteService sprites, Action invalidate)
+    {
+        using var font = new SKFont { Size = cell.Height * 0.15f, Edging = SKFontEdging.Antialias };
+        DrawStanding(canvas, cell, unit, cell.Height * 0.18f, slot, sprites, invalidate, new Ink(font, StoragePaint.Well), false);
+    }
+
     /// <summary>What the no-sprite fallback writes with: the nickname or "#species".</summary>
     private readonly record struct Ink(SKFont Font, SKColor Shadow);
 
