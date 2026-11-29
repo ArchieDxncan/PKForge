@@ -74,15 +74,11 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             services.GetRequiredService<IMonSummaryService>(), title));
     }
 
-    /// <summary>The Bank card: the right side on the game open in the app, else HOME once read, else a game to choose.</summary>
-    public static PairedBoxPage ForBank(IServiceProvider services)
-    {
-        var sessions = services.GetRequiredService<ISaveSessionService>();
-        if (sessions.Current is not null && sessions.CurrentSession is not null) return ForGame(services);
-        var home = services.GetRequiredService<HomeTrackerService>();
-        if (home.Store.Entries().Count > 0) return ForHome(services);
-        return new PairedBoxPage(services, new EmptySide());
-    }
+    /// <summary>
+    /// The Bank card: the Bank's one box with the classic Bank screen's side panel beside it, and
+    /// the same cursor, modes and controls. + › Change game puts a game (or HOME) on the right.
+    /// </summary>
+    public static PairedBoxPage ForBank(IServiceProvider services) => new(services, new EmptySide(), bankView: true);
 
     public static PairedBoxPage ForHome(IServiceProvider services) =>
         new(services, new HomeSide(new HomeBankView(services.GetRequiredService<HomeTrackerService>(), services.GetRequiredService<ISaveEngine>()),
@@ -91,8 +87,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
     /// <summary>The document of the game last opened here.</summary>
     internal static string? LastGame { get; private set; }
 
-    private PairedBoxPage(IServiceProvider services, PairedSide right)
+    private PairedBoxPage(IServiceProvider services, PairedSide right, bool bankView = false)
     {
+        _bankView = bankView;
         _services = services;
         _sprites = services.GetRequiredService<ISpriteService>();
         _bank = new BankSide(services.GetRequiredService<IBankService>(), services.GetRequiredService<IGameDataService>(),
@@ -100,6 +97,12 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         _right = right;
         if (right.Kind == PairedSideKind.Empty) _cursor = new PairedSpot(PairedSpot.Left, 0);
         if (right is GameSide game) right.Box = Math.Clamp(game.ViewModel.BoxIndex, 0, right.BoxCount - 1);
+        if (bankView)
+        {
+            _panel = new SKCanvasView { InputTransparent = true };
+            _panel.PaintSurface += PaintGuard.Wrap("PairedBoxPage.Panel", PaintPanel);
+            _monPanel = new BankMonPanel(_bank.Bank, _sprites, services.GetRequiredService<IGameDataService>(), () => _panel.InvalidateSurface());
+        }
         Title = "Pokémon";
         NavigationPage.SetHasNavigationBar(this, false);
         BackgroundColor = UiTokens.Housing;
@@ -113,7 +116,10 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         {
             Padding = new Thickness(Design(40), Design(6), Design(40), Design(4)),
             ColumnSpacing = Design(36),
-            ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star)],
+            // The Bank view keeps the classic Bank's proportions: the box, then the narrower panel.
+            ColumnDefinitions = bankView
+                ? [new(new GridLength(1072, GridUnitType.Star)), new(new GridLength(740, GridUnitType.Star))]
+                : [new(GridLength.Star), new(GridLength.Star)],
         };
         for (var i = 0; i < 2; i++) columns.Add(BuildSide(i), i, 0);
 
@@ -179,7 +185,45 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         Grid.SetRow(bar, 1);
         Grid.SetRow(box, 2);
         Grid.SetRow(spaces, 3);
+        if (index == PairedSpot.Right && _panel is not null)
+        {
+            // The Bank view: the classic side panel where the second box would be, level with the box.
+            var panelSide = new Grid
+            {
+                RowDefinitions = [new(GridLength.Auto), new(GridLength.Star)],
+                Children = { new BoxView { HeightRequest = Design(42), Margin = new Thickness(0, 0, 0, Design(4)), Color = Colors.Transparent }, _panel },
+            };
+            _panel.Margin = new Thickness(0, 0, 0, Design(60));
+            Grid.SetRow(_panel, 1);
+            return panelSide;
+        }
         return side;
+    }
+
+    // ── The Bank view's side panel ───────────────────────────────────────────
+
+    private readonly bool _bankView;
+    private readonly SKCanvasView? _panel;
+    private readonly BankMonPanel? _monPanel;
+    private IDispatcherTimer? _factTimer;
+
+    /// <summary>The Bank entry the panel shows: the one under the cursor (none on the banner, Box Spaces, or an empty slot).</summary>
+    private BankEntry? PanelEntry =>
+        _cursor is { Side: PairedSpot.Left, InGrid: true } && !_spaces[PairedSpot.Left] ? _bank.Entry(_bank.Box, _cursor.Slot) : null;
+
+    private void PaintPanel(object? sender, SKPaintSurfaceEventArgs args)
+    {
+        if (_monPanel is null) return;
+        var box = _bank.Box;
+        _monPanel.Paint(args.Surface.Canvas, args.Info, PanelEntry, _bank.BoxName(box), _bank.Slots(box).Count(s => s.Species is not null));
+    }
+
+    /// <summary>A new Pokédex entry every little while, as on the Bank screen.</summary>
+    private void RotateFact(object? sender, EventArgs e)
+    {
+        if (PanelEntry is null) return;
+        _monPanel?.NextFact();
+        _panel?.InvalidateSurface();
     }
 
     /// <summary>The mode's colour: the pointer's and the line under the name label's. Swap is the
@@ -207,9 +251,18 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         if (_right is GameSide game) game.ViewModel.PropertyChanged += OnGameChanged;
         _right.Refresh();
         _cannotGo.Clear();
+        _monPanel?.Forget(); // an edit made on another screen shows here
         ClampBoxes();
         Repaint();
         LoadInfo();
+        if (_bankView)
+        {
+            _factTimer ??= Dispatcher.CreateTimer();
+            _factTimer.Interval = TimeSpan.FromSeconds(14);
+            _factTimer.Tick -= RotateFact;
+            _factTimer.Tick += RotateFact;
+            _factTimer.Start();
+        }
     }
 
     protected override void OnDisappearing()
@@ -217,6 +270,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         base.OnDisappearing();
         MusicMenu.Leave(MusicPlace.Bank);
         _services.GetService<GamepadRouter>()?.Remove(this);
+        _factTimer?.Stop();
         if (_right is GameSide game) game.ViewModel.PropertyChanged -= OnGameChanged;
     }
 
@@ -241,6 +295,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             _bars[i].InvalidateSurface();
             _boxes[i].InvalidateSurface();
         }
+        _panel?.InvalidateSurface();
         UpdateReadout();
     }
 
@@ -1004,6 +1059,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
 
     private void LoadInfo()
     {
+        _monPanel?.Request(PanelEntry, Repaint);
         var version = ++_infoVersion;
         var side = Side(_cursor.Side);
         if (!_cursor.InGrid || _spaces[_cursor.Side] || side.Slots(side.Box)[_cursor.Slot].Species is null)
