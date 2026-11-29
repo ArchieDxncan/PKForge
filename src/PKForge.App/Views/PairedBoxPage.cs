@@ -902,6 +902,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
 
         // ⛔ on the Bank's Pokémon the game on the right cannot take.
         var layout = BoxGridRenderer.StorageMetrics(new SKSize(info.Width, info.Height));
+        // HOME's own boxes: whether each Pokémon's game copy is in sync with it.
+        if (side is HomeSide homeSide)
+            PaintSyncBadges(canvas, layout, homeSide.View, side.Box, slots, held, index);
         if (side.Kind == PairedSideKind.Bank && _right.Kind == PairedSideKind.Game)
             for (var i = 0; i < slots.Length; i++)
                 if (slots[i].Species is not null && CannotGoRight(side.Box, i))
@@ -924,6 +927,40 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             canvas.DrawLine(label.Left, label.Bottom, label.Right, label.Bottom, line);
             canvas.DrawText(name, label.MidX, label.MidY + small.Size * 0.35f, SKTextAlign.Center, small, ink);
         }
+    }
+
+    /// <summary>The HOME sync badge on every linked HOME Pokémon (green: in sync; amber: one side behind).</summary>
+    private void PaintSyncBadges(SKCanvas canvas, BoxGridRenderer.StorageLayout layout, HomeBankView view, int box,
+        SlotSummary[] slots, Held? held, int index)
+    {
+        var sync = HomeSyncStates(_services);
+        for (var i = 0; i < slots.Length; i++)
+        {
+            if (slots[i].Species is null) continue;
+            if (held is { } h && h.Side == index && h.Box == box && h.Slots.Contains(i)) continue;
+            if (view.GetAll().FirstOrDefault(e => e.Box == box && e.Slot == i) is not { } entry) continue;
+            if (view.TrackerOf(entry.Id) is { } tracker && sync.TryGetValue(tracker, out var inSync))
+                StoragePaint.HomeSyncBadge(canvas, layout.Cell(i), inSync, layout.Unit);
+        }
+    }
+
+    /// <summary>
+    /// Each linked HOME Pokémon's sync, from the last check: true when every game copy agrees with
+    /// HOME, false when any is behind (or ahead of) it. Pokémon with no link, or only links still to
+    /// confirm or whose copy is gone, are left out: they get no badge.
+    /// </summary>
+    internal static IReadOnlyDictionary<ulong, bool> HomeSyncStates(IServiceProvider services)
+    {
+        var statuses = services.GetService<HomeTrackerService>()?.Statuses ?? [];
+        var result = new Dictionary<ulong, bool>();
+        foreach (var group in statuses.GroupBy(s => s.Link.Tracker))
+        {
+            var behind = group.Any(s => s.State is HomeLinkState.ChangedInGame or HomeLinkState.HomeAhead or HomeLinkState.Diverged);
+            var agrees = group.Any(s => s.State == HomeLinkState.UpToDate);
+            if (behind) result[group.Key] = false;
+            else if (agrees) result[group.Key] = true;
+        }
+        return result;
     }
 
     private bool CannotGoRight(int box, int slot)

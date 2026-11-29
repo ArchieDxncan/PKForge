@@ -365,6 +365,52 @@ public static class StoragePaint
     }
 
     /// <summary>
+    /// The HOME sync badge in a cell's top-left corner (the shiny star keeps the top-right): a
+    /// green disc with two turning arrows when the game copy and HOME's copy agree, an amber one
+    /// with "!" when one of them is behind the other.
+    /// </summary>
+    public static void HomeSyncBadge(SKCanvas c, SKRect cell, bool inSync, float unit)
+    {
+        var r = 13f * unit;
+        var center = new SKPoint(cell.Left + 22f * unit, cell.Top + 20f * unit);
+        using var disc = Fill(inSync ? new SKColor(0x3C, 0xC8, 0x6E) : new SKColor(0xF2, 0xA6, 0x26));
+        using var rim = new SKPaint { Color = SKColors.White, IsStroke = true, StrokeWidth = 2f * unit, IsAntialias = true };
+        c.DrawCircle(center, r, disc);
+        c.DrawCircle(center, r, rim);
+        using var pen = new SKPaint
+        {
+            Color = SKColors.White, IsStroke = true, StrokeWidth = 2.6f * unit, IsAntialias = true, StrokeCap = SKStrokeCap.Round,
+        };
+        if (!inSync)
+        {
+            c.DrawLine(center.X, center.Y - r * 0.5f, center.X, center.Y + r * 0.12f, pen);
+            c.DrawPoint(center.X, center.Y + r * 0.48f, pen);
+            return;
+        }
+        // Two arcs turning round each other, each with its arrowhead: the sync mark.
+        var arc = SKRect.Inflate(new SKRect(center.X, center.Y, center.X, center.Y), r * 0.55f, r * 0.55f);
+        using (var path = new SKPath())
+        {
+            path.AddArc(arc, 200, 130);
+            c.DrawPath(path, pen);
+        }
+        using (var path = new SKPath())
+        {
+            path.AddArc(arc, 20, 130);
+            c.DrawPath(path, pen);
+        }
+        void Head(float degrees)
+        {
+            var a = degrees * MathF.PI / 180f;
+            var tip = new SKPoint(center.X + MathF.Cos(a) * r * 0.55f, center.Y + MathF.Sin(a) * r * 0.55f);
+            c.DrawLine(tip.X, tip.Y, tip.X - r * 0.32f, tip.Y - r * 0.05f, pen);
+            c.DrawLine(tip.X, tip.Y, tip.X - r * 0.05f, tip.Y - r * 0.32f, pen);
+        }
+        Head(330);
+        Head(150);
+    }
+
+    /// <summary>
     /// A Showdown box icon standing on the cell's ground line, 4.5× at unit 1, lifted when
     /// selected. The icon's own padding keeps its feet on the line.
     /// </summary>

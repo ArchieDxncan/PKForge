@@ -2084,6 +2084,15 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             using var tint = new SKPaint { Color = PksmPaint.Mix(tone, StoragePaint.Well, 0.7f), IsAntialias = true };
             c.DrawRoundRect(inner, 25 * unit, 25 * unit, tint);
         }, _wellLayer, wallpaper is { } shown ? (object)(shown.Art, shown.Average) : tone, _motion.Request);
+        // HOME's boxes (classic view): the sync badge on each linked HOME Pokémon.
+        if (_home is not null)
+        {
+            var sync = PairedBoxPage.HomeSyncStates(IPlatformApplication.Current!.Services);
+            var layout = BoxGridRenderer.StorageMetrics(new SKSize(args.Info.Width, args.Info.Height));
+            foreach (var (index, entry) in _boxEntries)
+                if (_home.TrackerOf(entry.Id) is { } tracker && sync.TryGetValue(tracker, out var inSync))
+                    StoragePaint.HomeSyncBadge(args.Surface.Canvas, layout.Cell(index), inSync, layout.Unit);
+        }
         // The side panel follows every repaint but the grid's own motion frames (the hop, the
         // hand's glide): those change nothing it shows, and it is the costlier of the two.
         if (panelDirty) _panel.InvalidateSurface();
