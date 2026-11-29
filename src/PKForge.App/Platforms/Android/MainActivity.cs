@@ -326,6 +326,16 @@ public sealed class MainActivity : MauiAppCompatActivity
             return base.DispatchKeyEvent(e);
         if (e?.Action == KeyEventActions.Down && ResolveButton(e.KeyCode) is { } button)
         {
+            if (button is Services.PadButton.ZL or Services.PadButton.ZR)
+            {
+                // The same press as an analog trigger's just before it: count it once.
+                if (Android.OS.SystemClock.UptimeMillis() - _lastTriggerKeyMs < 150 || (button == Services.PadButton.ZL ? _zlDown : _zrDown))
+                {
+                    _lastTriggerKeyMs = Android.OS.SystemClock.UptimeMillis();
+                    return true;
+                }
+                _lastTriggerKeyMs = Android.OS.SystemClock.UptimeMillis();
+            }
             // Direction and L/R repeats are owned by the app's own timers (the hat timer
             // for stick-style input, the key timer for clean digital pads); framework
             // repeats would stack on top and double the navigation speed.
@@ -407,6 +417,7 @@ public sealed class MainActivity : MauiAppCompatActivity
             var stickRead = e.IsFromSource(InputSourceType.Joystick)
                 && IPlatformApplication.Current?.Services.GetService<Services.GamepadRouter>() is { } sticks
                 && sticks.DispatchStick(StickAxis(e, Axis.X), StickAxis(e, Axis.Y), StickAxis(e, Axis.Z), StickAxis(e, Axis.Rz));
+            if (e.IsFromSource(InputSourceType.Joystick)) DispatchTriggers(e);
             var direction = HatDirection(e);
             if (direction != _hatDirection)
             {
@@ -422,6 +433,35 @@ public sealed class MainActivity : MauiAppCompatActivity
                 return true;
         }
         return base.OnGenericMotionEvent(e);
+    }
+
+    // Analog triggers (ZL/ZR): a press past half-way and a release under it, never a repeat. Some
+    // pads report LTRIGGER/RTRIGGER, others BRAKE/GAS, many also send L2/R2 keys: a key press in
+    // the last moment is the same press, not a second one.
+    private bool _zlDown, _zrDown;
+    private long _lastTriggerKeyMs;
+
+    private void DispatchTriggers(MotionEvent e)
+    {
+        var left = Math.Max(e.GetAxisValue(Axis.Ltrigger), e.GetAxisValue(Axis.Brake));
+        var right = Math.Max(e.GetAxisValue(Axis.Rtrigger), e.GetAxisValue(Axis.Gas));
+        Trigger(ref _zlDown, left, Services.PadButton.ZL);
+        Trigger(ref _zrDown, right, Services.PadButton.ZR);
+    }
+
+    private void Trigger(ref bool down, float value, Services.PadButton button)
+    {
+        var router = IPlatformApplication.Current?.Services.GetService<Services.GamepadRouter>();
+        if (!down && value > 0.5f)
+        {
+            down = true;
+            if (Android.OS.SystemClock.UptimeMillis() - _lastTriggerKeyMs > 150 && router?.Dispatch(button) == true) Haptic();
+        }
+        else if (down && value < 0.3f)
+        {
+            down = false;
+            router?.DispatchRelease(button);
+        }
     }
 
     private void StartHatRepeat(Services.PadButton button, long delayMs)
@@ -483,6 +523,8 @@ public sealed class MainActivity : MauiAppCompatActivity
         Keycode.ButtonSelect => Services.PadButton.Select,
         Keycode.ButtonL1 or Keycode.Button5 => Services.PadButton.L,
         Keycode.ButtonR1 or Keycode.Button6 => Services.PadButton.R,
+        Keycode.ButtonL2 or Keycode.Button7 => Services.PadButton.ZL,
+        Keycode.ButtonR2 or Keycode.Button8 => Services.PadButton.ZR,
         Keycode.DpadUp => Services.PadButton.Up,
         Keycode.DpadDown => Services.PadButton.Down,
         Keycode.DpadLeft => Services.PadButton.Left,

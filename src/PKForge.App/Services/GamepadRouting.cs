@@ -1,6 +1,8 @@
 namespace PKForge.App.Services;
 
-public enum PadButton { A, B, X, Y, Start, L, R, Up, Down, Left, Right, Select }
+/// <summary>The pad's buttons. ZL/ZR are the triggers (LT/RT on an Xbox-style pad such as the
+/// ROG Ally's, L2/R2 on Android handhelds); a screen that does not use them gets L/R instead.</summary>
+public enum PadButton { A, B, X, Y, Start, L, R, Up, Down, Left, Right, Select, ZL, ZR }
 
 /// <summary>A screen that owns the gamepad while visible. Return false to let the system handle the press.</summary>
 public interface IPadHandler
@@ -62,7 +64,19 @@ public sealed class GamepadRouter
         return true;
     }
 
-    public bool Dispatch(PadButton button) => _stack.Count > 0 && _stack[^1].OnPadButton(button);
+    public bool Dispatch(PadButton button)
+    {
+        if (_stack.Count == 0) return false;
+        if (_stack[^1].OnPadButton(button)) return true;
+        // The triggers were the shoulders before ZL/ZR existed: a screen that does not use
+        // them still pages with them.
+        return button switch
+        {
+            PadButton.ZL => _stack[^1].OnPadButton(PadButton.L),
+            PadButton.ZR => _stack[^1].OnPadButton(PadButton.R),
+            _ => false,
+        };
+    }
 
     /// <summary>True when the top-most screen pages with L/R (see <see cref="IPadPagingHandler"/>).</summary>
     public bool TopPagesWithShoulders => _stack.Count > 0 && _stack[^1] is IPadPagingHandler { ShouldersRepeat: true };
@@ -73,4 +87,7 @@ public sealed class GamepadRouter
         if (_stack.Count > 0 && _stack[^1] is IPadReleaseHandler handler)
             handler.OnPadReleased(button);
     }
+
+    /// <summary>The top-most screen, for a screen that needs to know whether it is the one in front.</summary>
+    public IPadHandler? Top => _stack.Count > 0 ? _stack[^1] : null;
 }

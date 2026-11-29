@@ -88,7 +88,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         // their top and bottom. The Thor has the room, so nothing changes there.
         _shelf.SizeChanged += (_, _) => FitShelfTiles(_shelf.Height);
         // The destinations as PKSM tiles with bundled pixel icons.
-        var bank = new DsCard("bank", "Bank") { Tapped = () => _ = PushAsync<BankPage>() };
+        var bank = new DsCard("bank", "Bank") { Tapped = () => _ = PushStorageAsync(StorageScreens.BankPage) };
         var saves = new DsCard("sdcard", "Saves") { Tapped = () => _ = PushSavesAsync() };
         var autopilot = new DsCard("pokedex", "Dex Autopilot") { Tapped = () => _ = OpenAutopilotAsync() };
         var park = new DsCard("park", "Poképark") { Tapped = () => _ = PushParkAsync() };
@@ -874,6 +874,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         (new($"Box background: {BoxBackground.Name(BoxBackground.Style)}", IconPath: "box", Detail: "How the game's wallpapers are shown."), Stay(ShowBoxBackgroundAsync)),
         (new($"Animations: {MotionSetting.Name(MotionSetting.Level)}", IconPath: "gears", Detail: MotionSetting.Describe(MotionSetting.Level)), Stay(CycleMotionAsync)),
         (new($"UI scale: {UiScaleSetting.Name(UiScaleSetting.Percent)}", IconPath: "compact", Detail: UiScaleSetting.Describe(UiScaleSetting.Percent)), Stay(CycleUiScaleAsync)),
+        (new($"Storage screens: {StorageScreens.Name}", IconPath: "box",
+            Detail: StorageScreens.Classic ? "The original Bank and game screens." : "Like Pokémon HOME: Bank left, game right."), Stay(CycleStorageScreensAsync)),
         (new(SecondScreenMode.UserOff ? "Second screen: OFF" : "Second screen: ON", IconPath: "compact", Detail: "OFF leaves the other screen free, for an emulator."), Stay(ToggleSecondScreenAsync)),
         (new($"Sprite packs (full pack {SpritePackDownloader.SizeHint})", IconPath: "download", Detail: "Download, resume or delete each pack."), Leave(() => DownloadSpritePackAsync(start: false))),
         (new("Music", IconPath: "music", Detail: "Play your own audio files in the background."), Stay(ShowMusicAsync)),
@@ -1421,7 +1423,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         await _viewModel.LinkFileCommand.ExecuteAsync(null);
         if (_viewModel.OpenedSave)
         {
-            await PushAsync<BoxBrowserPage>();
+            await PushStorageAsync(StorageScreens.GamePage);
             // The file is now linked: put its cartridge on the shelf for the way back.
             _ = _viewModel.RescanCommand.ExecuteAsync(null);
         }
@@ -1741,13 +1743,32 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         {
             // PreviewGame stays: Home's claim is released while the box is in front, and
             // coming back shows the game just left instead of blank branding.
-            await PushAsync<BoxBrowserPage>();
+            await PushStorageAsync(StorageScreens.GamePage);
             PerfTrace.Since("open.total", "open.pushed");
             return true;
         }
         if (_viewModel.Status.StartsWith("Could not", StringComparison.Ordinal))
             await PadMenu.ShowAsync(_hostGrid, "Save could not open", AfterFirstSentence(_viewModel.Status), "OK");
         return false;
+    }
+
+    /// <summary>A storage screen, HOME-style or classic as the setting says (see <see cref="StorageScreens"/>).</summary>
+    private async Task PushStorageAsync(Func<IServiceProvider, Page> screen)
+    {
+        var services = IPlatformApplication.Current?.Services
+            ?? throw new InvalidOperationException("MAUI services are unavailable.");
+        // The paired screen's Change game opens the next game the way Home does.
+        StorageScreens.OpenGame = OpenSaveAsync;
+        await Navigation.PushAsync(screen(services));
+    }
+
+    private Task CycleStorageScreensAsync()
+    {
+        StorageScreens.Classic = !StorageScreens.Classic;
+        _viewModel.Status = StorageScreens.Classic
+            ? "Storage screens: Classic. The original Bank and game screens open."
+            : "Storage screens: HOME-style. Bank on the left, the game on the right.";
+        return Task.CompletedTask;
     }
 
     private async Task PushAsync<TPage>() where TPage : Page

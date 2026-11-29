@@ -211,6 +211,16 @@ Controls: the mouse, any Xbox / XInput controller, or the keyboard (melonDS's la
 | Start / Select | Tab / Shift |
 | D-pad | Arrow keys |
 
+**Storage screens** follow Pokémon HOME's layout by default: the Bank on the left, the open
+game (or HOME, read only) on the right, one cursor that crosses between them. The triggers
+(LT/RT on the ROG Ally and other Windows handhelds, ZL/ZR on Android handhelds, E/R on a
+keyboard) pick the cursor mode: **Swap** (A picks up and puts down), **Normal** (A opens the
+Pokémon's menu) or **Range** (A starts a rectangle, A again lifts it). The bumpers (LB/RB, L/R)
+change box. Y picks up, or swaps what you hold with the slot under the cursor. Box Spaces shows
+every box at a glance. Menu/+ has Change game, Game tools (the game's full screen) and Bank tools.
+Settings › Look and feel › Storage screens switches back to the Classic screens. Only XInput
+controllers are read on Windows.
+
 Right-click is a long press. PKForge opens full screen; F11 switches to a window and back
 (it remembers which). Alt+F4 or Settings › Quit PKForge closes it. With two monitors, Settings ›
 Look and feel › Second screen puts the lower screen on the other one. Home-screen

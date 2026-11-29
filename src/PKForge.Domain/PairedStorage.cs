@@ -1,0 +1,115 @@
+namespace PKForge.Domain;
+
+/// <summary>What one side of the HOME-style storage screen shows.</summary>
+public enum PairedSideKind
+{
+    /// <summary>PKForge's Bank (always the left side).</summary>
+    Bank,
+    /// <summary>The open game, through its live session.</summary>
+    Game,
+    /// <summary>Pokémon HOME, read only.</summary>
+    Home,
+    /// <summary>Nothing chosen yet: the side asks for a game.</summary>
+    Empty,
+}
+
+/// <summary>HOME's three cursor modes, switched with ZL/ZR (the tabs in the top bar, left to right).</summary>
+public enum PairedCursorMode
+{
+    /// <summary>A picks up and puts down straight away.</summary>
+    Swap,
+    /// <summary>A opens the Pokémon's menu (Move, Check Summary, Markings, Release…).</summary>
+    Normal,
+    /// <summary>A starts a rectangle; A again picks up everything in it.</summary>
+    Range,
+}
+
+/// <summary>How a Pokémon gets from one side to the other (or within one).</summary>
+public enum PairedRoute
+{
+    WithinBank,
+    WithinGame,
+    GameToBank,
+    BankToGame,
+    /// <summary>HOME to the Bank: a copy, HOME untouched.</summary>
+    HomeToBank,
+    /// <summary>Not allowed: into HOME, or to an empty side.</summary>
+    Refused,
+}
+
+/// <summary>Where the cursor is on the paired screen. <see cref="Slot"/> 0–29 is a box slot;
+/// <see cref="Banner"/> is the box name banner; <see cref="SpacesButton"/> is the panel's Box Spaces button.</summary>
+public readonly record struct PairedSpot(int Side, int Slot)
+{
+    public const int Left = 0, Right = 1;
+    public const int Banner = -1, SpacesButton = -2;
+
+    public bool InGrid => Slot >= 0;
+}
+
+/// <summary>
+/// The HOME-style screen's rules without its pixels: one cursor over two 6×5 boxes that crosses
+/// from one to the other at the edges, the mode tabs, the range rectangle, and which route a move takes.
+/// </summary>
+public static class PairedStorage
+{
+    public const int Columns = 6, Rows = 5, SlotsPerBox = Columns * Rows;
+
+    /// <summary>
+    /// One cursor step. In the grid, Left/Right past a panel's edge cross to the other panel on the
+    /// same row (when it has one); Up from the top row goes to the banner, Down from the bottom row
+    /// to the Box Spaces button; Down from the banner and Up from the button come back.
+    /// </summary>
+    public static PairedSpot Step(PairedSpot at, int dx, int dy, bool hasRight)
+    {
+        if (at.Slot == PairedSpot.Banner)
+            return dy > 0 ? at with { Slot = 0 } : at; // Left/Right on the banner page boxes: the page does that
+        if (at.Slot == PairedSpot.SpacesButton)
+            return dy < 0 ? at with { Slot = SlotsPerBox - Columns } : at;
+        var col = at.Slot % Columns;
+        var row = at.Slot / Columns;
+        if (dy < 0 && row == 0) return at with { Slot = PairedSpot.Banner };
+        if (dy > 0 && row == Rows - 1) return at with { Slot = PairedSpot.SpacesButton };
+        row = Math.Clamp(row + dy, 0, Rows - 1);
+        col += dx;
+        if (col < 0)
+            return at.Side == PairedSpot.Right ? new PairedSpot(PairedSpot.Left, row * Columns + Columns - 1) : at with { Slot = row * Columns };
+        if (col >= Columns)
+            return at.Side == PairedSpot.Left && hasRight ? new PairedSpot(PairedSpot.Right, row * Columns) : at with { Slot = row * Columns + Columns - 1 };
+        return at with { Slot = row * Columns + col };
+    }
+
+    /// <summary>The next tab left (ZL, -1) or right (ZR, +1); the ends stay put, as HOME's tabs do.</summary>
+    public static PairedCursorMode Next(PairedCursorMode mode, int delta) =>
+        (PairedCursorMode)Math.Clamp((int)mode + Math.Sign(delta), (int)PairedCursorMode.Swap, (int)PairedCursorMode.Range);
+
+    /// <summary>Every slot in the rectangle between two slots of one box, in slot order.</summary>
+    public static IReadOnlyList<int> Rectangle(int from, int to)
+    {
+        var (c1, r1, c2, r2) = (from % Columns, from / Columns, to % Columns, to / Columns);
+        var slots = new List<int>();
+        for (var row = Math.Min(r1, r2); row <= Math.Max(r1, r2); row++)
+            for (var col = Math.Min(c1, c2); col <= Math.Max(c1, c2); col++)
+                slots.Add(row * Columns + col);
+        return slots;
+    }
+
+    /// <summary>The route a Pokémon takes from one kind of side to another.</summary>
+    public static PairedRoute Route(PairedSideKind from, PairedSideKind to) => (from, to) switch
+    {
+        (PairedSideKind.Bank, PairedSideKind.Bank) => PairedRoute.WithinBank,
+        (PairedSideKind.Game, PairedSideKind.Game) => PairedRoute.WithinGame,
+        (PairedSideKind.Game, PairedSideKind.Bank) => PairedRoute.GameToBank,
+        (PairedSideKind.Bank, PairedSideKind.Game) => PairedRoute.BankToGame,
+        (PairedSideKind.Home, PairedSideKind.Bank) => PairedRoute.HomeToBank,
+        _ => PairedRoute.Refused,
+    };
+
+    /// <summary>Why a route is refused, in the screen's words; null when it is allowed.</summary>
+    public static string? Refusal(PairedSideKind from, PairedSideKind to) => (from, to) switch
+    {
+        (_, PairedSideKind.Home) => "HOME is read only: nothing can be put into it from here.",
+        (_, PairedSideKind.Empty) or (PairedSideKind.Empty, _) => "Choose a game for that side first.",
+        _ => Route(from, to) == PairedRoute.Refused ? "That cannot be moved there." : null,
+    };
+}

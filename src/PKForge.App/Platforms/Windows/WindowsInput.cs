@@ -122,6 +122,8 @@ internal static class WindowsInput
         VirtualKey.A => PadButton.Y,
         VirtualKey.Q or VirtualKey.PageUp => PadButton.L,
         VirtualKey.W or VirtualKey.PageDown => PadButton.R,
+        VirtualKey.E => PadButton.ZL,
+        VirtualKey.R => PadButton.ZR,
         VirtualKey.Shift or VirtualKey.LeftShift or VirtualKey.RightShift => PadButton.Select,
         VirtualKey.GamepadA => PadButton.A, // a pad's buttons can arrive as keys too
         VirtualKey.GamepadB => PadButton.B,
@@ -162,8 +164,9 @@ internal static class WindowsInput
             Map(GamepadButtons.View, PadButton.Select);
             Map(GamepadButtons.LeftShoulder, PadButton.L);
             Map(GamepadButtons.RightShoulder, PadButton.R);
-            if (reading.LeftTrigger > TriggerPress) pressed.Add(PadButton.L);
-            if (reading.RightTrigger > TriggerPress) pressed.Add(PadButton.R);
+            // LT/RT (the ROG Ally's, any XInput pad's) are ZL/ZR; a screen without them pages with them.
+            if (reading.LeftTrigger > TriggerPress) pressed.Add(PadButton.ZL);
+            if (reading.RightTrigger > TriggerPress) pressed.Add(PadButton.ZR);
             direction ??= buttons.HasFlag(GamepadButtons.DPadUp) ? PadButton.Up
                 : buttons.HasFlag(GamepadButtons.DPadDown) ? PadButton.Down
                 : buttons.HasFlag(GamepadButtons.DPadLeft) ? PadButton.Left

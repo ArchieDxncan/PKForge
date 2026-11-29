@@ -70,7 +70,7 @@ public static class HomeTrackerMenu
             else if (choice.StartsWith("Browse HOME", StringComparison.Ordinal))
             {
                 // HOME's boxes open as their own screen, the Bank's: this menu closes behind it.
-                await host.Navigation.PushAsync(BankPage.ForHome(IPlatformApplication.Current!.Services));
+                await host.Navigation.PushAsync(StorageScreens.HomePage(IPlatformApplication.Current!.Services));
                 return;
             }
             else if (choice == "Check games now") await CheckAsync(host, status);
@@ -92,7 +92,7 @@ public static class HomeTrackerMenu
 
     // ── Lists ────────────────────────────────────────────────────────────────
 
-    // ── Entry points for HOME's box screen (BankPage.ForHome) ───────────────
+    // ── Entry points for HOME's box screens (PairedBoxPage, and the classic BankPage.ForHome) ──
 
     /// <summary>The HOME box screen's X: every HOME tool and list in one menu.</summary>
     internal static async Task ToolsAsync(Grid host, Action<string> status)
