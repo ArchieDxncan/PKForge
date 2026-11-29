@@ -14,6 +14,12 @@ public sealed class AppUpdateRulesTests
     [InlineData("3.1.0", "v3.0.3", false)]
     [InlineData("1.4.0", "v1.4.0-beta+build.1", false)]
     [InlineData("garbage", "v1.4.0", false)]
+    // The Windows port's builds: the project's version with the build number after it.
+    [InlineData("3.2.0", "v3.2.0.57", true)]
+    [InlineData("3.2.0.57", "v3.2.0.58", true)]
+    [InlineData("3.2.0.58", "v3.2.0.57", false)]
+    [InlineData("3.2.0.57", "v3.2.0.57", false)]
+    [InlineData("3.2.0.57", "v3.3.0.60", true)]
     public void ComparesStableReleaseTags(string installed, string candidate, bool expected) =>
         Assert.Equal(expected, AppUpdateRules.IsNewerVersion(installed, candidate));
 

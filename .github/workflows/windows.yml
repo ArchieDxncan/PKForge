@@ -2,6 +2,8 @@ name: windows
 
 # The Windows build on its own: on every branch push and by hand from the Actions tab. Main,
 # tags (with their release zips) and pull requests get it from build.yml's windows job.
+# On the Windows port's branch, a build where both zips succeed is published as a release, which
+# the app's update checker (AppUpdateService) offers to every copy.
 on:
   push:
     branches-ignore: [main]
@@ -15,7 +17,24 @@ on:
         default: Release
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      # The project's version with this run's number after it (3.2.0 → 3.2.0.57): every build is
+      # newer than the one before, and than a copy built without a number.
+      - name: Version
+        id: version
+        run: |
+          base=$(grep -oP '(?<=<ApplicationDisplayVersion>)[0-9]+\.[0-9]+\.[0-9]+(?=</ApplicationDisplayVersion>)' src/PKForge.App/PKForge.App.csproj)
+          if [[ -z "$base" ]]; then echo "No ApplicationDisplayVersion in the project."; exit 1; fi
+          echo "version=$base.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "Version $base.$GITHUB_RUN_NUMBER"
+
   build:
+    needs: version
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -34,9 +53,13 @@ jobs:
         shell: pwsh
         run: |
           $configuration = if ('${{ inputs.configuration }}') { '${{ inputs.configuration }}' } else { 'Release' }
+          $version = '${{ needs.version.outputs.version }}'
+          # Every version field the app may report (About, the update check) says the same.
           dotnet publish src/PKForge.App/PKForge.App.csproj `
             -f net10.0-windows10.0.19041.0 -c $configuration `
             -p:PKForgePlatform=windows -r win-${{ matrix.arch }} `
+            -p:ApplicationDisplayVersion=$version -p:Version=$version `
+            -p:AssemblyVersion=$version -p:FileVersion=$version -p:InformationalVersion=$version `
             -o publish/PKForge
       - name: Check the build
         shell: pwsh
@@ -48,7 +71,8 @@ jobs:
         id: zip
         shell: pwsh
         run: |
-          $name = "PKForge-$env:GITHUB_SHA".Substring(0, 16) + "-windows-${{ matrix.arch }}.zip"
+          # The update checker picks the asset whose name ends with -windows-<arch>.zip.
+          $name = "PKForge-v${{ needs.version.outputs.version }}-windows-${{ matrix.arch }}.zip"
           Compress-Archive -Path publish/PKForge -DestinationPath $name
           "name=$name" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
@@ -56,3 +80,29 @@ jobs:
           name: pkforge-windows-${{ matrix.arch }}
           path: ${{ steps.zip.outputs.name }}
           retention-days: 7
+
+  release:
+    # Only when every build above succeeded, and only for pushes to the Windows port's branch.
+    needs: [version, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/windows-port'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pkforge-windows-*
+          merge-multiple: true
+          path: zips
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          ls -l zips
+          gh release create "v$VERSION" zips/*.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "PKForge $VERSION (Windows)" \
+            --generate-notes \
+            --latest
