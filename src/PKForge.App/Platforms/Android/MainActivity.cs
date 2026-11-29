@@ -8,6 +8,8 @@ using PKForge.Domain;
 
 [assembly: UsesPermission(Android.Manifest.Permission.Vibrate)]
 [assembly: UsesPermission(Android.Manifest.Permission.Internet)]
+// MAUI reads the battery for the status strip only once this is declared (it is not a runtime prompt).
+[assembly: UsesPermission(Android.Manifest.Permission.BatteryStats)]
 
 namespace PKForge.App;
 

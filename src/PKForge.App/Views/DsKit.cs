@@ -342,7 +342,9 @@ public sealed class DsCard : Grid
     {
         _drawnIcon = drawn;
         _assetIcon = asset;
-        HeightRequest = height;
+        // At least this tall, taller when a label wraps to two lines ("Dex Autopilot" on a narrow
+        // tile): a fixed height cut its second line. A row of cards grows together.
+        MinimumHeightRequest = height;
 
         _bg = new SKCanvasView { InputTransparent = true };
         _bg.PaintSurface += PaintGuard.Wrap("DsKit _bg", (_, a) => DrawTile(a.Surface.Canvas, a.Info, _selected));
@@ -448,12 +450,7 @@ public static class DsChrome
             row.Children.Add(new Label { Text = f, FontFamily = PixelFont, FontSize = UiTokens.TextBody, TextColor = UiTokens.InkSoft, VerticalTextAlignment = TextAlignment.Center });
         }
 
-        var batt = new Border
-        {
-            WidthRequest = 22, HeightRequest = 12, StrokeThickness = 2, Stroke = UiTokens.InkSoft,
-            StrokeShape = new RoundRectangle { CornerRadius = 2 }, HorizontalOptions = LayoutOptions.End, VerticalOptions = LayoutOptions.Center,
-            Content = new BoxView { Color = UiTokens.Green, Margin = new Thickness(1, 1, 6, 1) },
-        };
+        var batt = BatteryIndicator.Create();
         var grid = new Grid
         {
             BackgroundColor = UiTokens.Paper, Padding = new Thickness(12, 4),
