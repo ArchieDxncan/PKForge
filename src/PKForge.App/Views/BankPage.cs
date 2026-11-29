@@ -26,6 +26,8 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     private const int Rows = 5;
 
     private readonly IBankService _bank;
+    // Set when this screen shows Pokémon HOME (read only) instead of the Bank: see ForHome.
+    private readonly HomeBankView? _home;
     private readonly ISpriteService _sprites;
     private readonly BoxBrowserViewModel _boxViewModel; // for send-to-game and shared status
     private readonly BankFacts _facts;
@@ -54,14 +56,31 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     private Dictionary<int, BankEntry> _boxEntries = new();
 
     public BankPage(IBankService bank, ISpriteService sprites, BoxBrowserViewModel boxViewModel, IGameDataService data)
+        : this(bank, sprites, boxViewModel, data, null) { }
+
+    /// <summary>
+    /// The same screen on Pokémon HOME, read only: HOME's boxes in the Bank's look, the same
+    /// cursor, side panel, summary and box paging, with A and the menu opening the HOME actions
+    /// (copy to a game, compare, links) instead of picking the Pokémon up. Nothing here moves,
+    /// releases or edits: HOME's copy is never changed.
+    /// </summary>
+    public static BankPage ForHome(IServiceProvider services)
+    {
+        var home = new HomeBankView(services.GetRequiredService<HomeTrackerService>(), services.GetRequiredService<ISaveEngine>());
+        return new BankPage(home, services.GetRequiredService<ISpriteService>(), services.GetRequiredService<BoxBrowserViewModel>(),
+            services.GetRequiredService<IGameDataService>(), home);
+    }
+
+    private BankPage(IBankService bank, ISpriteService sprites, BoxBrowserViewModel boxViewModel, IGameDataService data, HomeBankView? home)
     {
         PerfTrace.Track(this);
         _bank = bank;
+        _home = home;
         _sprites = sprites;
         _boxViewModel = boxViewModel;
         _facts = new BankFacts(bank, data);
         _data = data;
-        Title = "Bank";
+        Title = home is null ? "Bank" : "HOME";
         NavigationPage.SetHasNavigationBar(this, false);
 
         _canvas = new SKCanvasView { EnableTouchEvents = true };
@@ -103,11 +122,23 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             Margin = new Thickness(0, Design(18), 0, 0),
             ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star), new(new GridLength(1.4, GridUnitType.Star)), new(GridLength.Star), new(GridLength.Star)],
         };
-        tools.Add(Tool("Boxes", () => _ = OpenBoxOverviewAsync()), 0, 0);
-        tools.Add(Tool("Search", () => _ = OpenSearchAsync()), 1, 0);
-        tools.Add(Tool("Living dex", () => _ = OpenLivingDexAsync()), 2, 0);
-        tools.Add(Tool("Import", () => _ = ImportArchiveAsync()), 3, 0);
-        tools.Add(Tool("Export", () => _ = ExportArchiveAsync()), 4, 0);
+        if (home is null)
+        {
+            tools.Add(Tool("Boxes", () => _ = OpenBoxOverviewAsync()), 0, 0);
+            tools.Add(Tool("Search", () => _ = OpenSearchAsync()), 1, 0);
+            tools.Add(Tool("Living dex", () => _ = OpenLivingDexAsync()), 2, 0);
+            tools.Add(Tool("Import", () => _ = ImportArchiveAsync()), 3, 0);
+            tools.Add(Tool("Export", () => _ = ExportArchiveAsync()), 4, 0);
+        }
+        else
+        {
+            // HOME's own tools: where to go, and the ways HOME is read and checked.
+            tools.Add(Tool("Boxes", () => _ = JumpToHomeBoxAsync()), 0, 0);
+            tools.Add(Tool("Changes", () => _ = RunHomeAsync(HomeTrackerMenu.ChangesAsync)), 1, 0);
+            tools.Add(Tool("Check games", () => _ = RunHomeAsync(HomeTrackerMenu.CheckAsync)), 2, 0);
+            tools.Add(Tool("Read HOME", () => _ = RunHomeAsync(HomeTrackerMenu.ReadSwitchAsync)), 3, 0);
+            tools.Add(Tool("Dumps", () => _ = RunHomeAsync(HomeTrackerMenu.ImportOrLinkAsync)), 4, 0);
+        }
 
         var left = new Grid
         {
@@ -141,7 +172,14 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         var statusHost = Kit.LcdPanel(_statusLine, padding: 6);
         statusHost.Margin = new Thickness(12, 0, 12, 6);
 
-        var footer = DsChrome.Footer(
+        var footer = home is not null
+            ? DsChrome.Footer(
+                ("A", "Open", () => OnPadButton(PadButton.A)),
+                ("X", "HOME", () => OnPadButton(PadButton.X)),
+                ("B", "Back", () => OnPadButton(PadButton.B)),
+                ("LR", "Box", () => OnPadButton(PadButton.R)),
+                ("-", HasSecondScreen ? "Page" : "Summary", () => OnPadButton(PadButton.Select)))
+            : DsChrome.Footer(
             ("A", "Grab", () => OnPadButton(PadButton.A)),
             ("Y", "Mark", ToggleCursorMark),
             ("X", "Actions", () => _ = ShowBankActionsAsync()),
@@ -159,7 +197,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 new(GridLength.Auto), new(GridLength.Auto),
                 new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto),
             ],
-            Children = { DsChrome.TitleBar(), DsChrome.StatusStrip("Bank", "Open"), bodyHost, statusHost, footer },
+            Children = { DsChrome.TitleBar(), DsChrome.StatusStrip(home is null ? "Bank" : "Pokémon HOME", home is null ? "Open" : "Read only"), bodyHost, statusHost, footer },
         };
         Grid.SetRow((View)root.Children[1], 1);
         Grid.SetRow(bodyHost, 2);
@@ -176,6 +214,8 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     {
         base.OnAppearing();
         MusicMenu.Enter(MusicPlace.Bank);
+        _home?.Reload();
+        UpdatePageLabel();
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Push(this);
         PortalOverlay.Warm(_hostGrid);
         // The lower screen belongs to the Bank's inspector while this page is in front.
@@ -226,10 +266,13 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         canvas.Clear(SKColors.Transparent);
         var culture = System.Globalization.CultureInfo.CurrentCulture;
         _sectionHits = BankSectionPaint.Paint(canvas, new SKRect(0, 0, args.Info.Width, args.Info.Height),
-        [
-            new BankSection("Pokémon", SectionIcon("bank"), _bank.Count.ToString(culture)),
-            new BankSection("Items", SectionIcon("bag"), _itemKinds.ToString(culture)),
-        ], 0, _onSections ? 1 : null, BoxBrowserPage.PixelTypeface());
+            _home is not null
+                ? [new BankSection("HOME", SectionIcon("storage"), _bank.Count.ToString(culture))]
+                :
+                [
+                    new BankSection("Pokémon", SectionIcon("bank"), _bank.Count.ToString(culture)),
+                    new BankSection("Items", SectionIcon("bag"), _itemKinds.ToString(culture)),
+                ], 0, _onSections ? 1 : null, BoxBrowserPage.PixelTypeface());
     }
 
     // The Item Bank's kinds, read when the page shows (the Item Bank is its own page), never in paint.
@@ -261,7 +304,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     private void TouchSections(object? sender, SKTouchEventArgs args)
     {
         args.Handled = true;
-        if (args.ActionType != SKTouchAction.Released) return;
+        if (args.ActionType != SKTouchAction.Released || _home is not null) return;
         if (_sectionHits.Count > 1 && _sectionHits[1].Contains(args.Location)) _ = OpenItemBankAsync();
         else if (_onSections) LeaveSections();
     }
@@ -598,6 +641,12 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
 
     private void UpdatePageLabel()
     {
+        if (_home is not null)
+        {
+            _boxTitle = $"HOME · Box {_boxIndex + 1:00} / {_bank.BoxCount:00}";
+            _boxBar.InvalidateSurface();
+            return;
+        }
         // Within a group, the banner counts the group's boxes and names the group.
         if (ScopeMembers() is { } members && members.Contains(_boxIndex))
         {
@@ -736,8 +785,8 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             (slot, legality) => entries.TryGetValue(slot, out var e)
                 ? SummaryLoaders.FromBank(_bank, engine, summaries, e, legality)
                 : Task.FromResult<MonSummary?>(null),
-            $"Bank · Box {box + 1:00}",
-            CanEdit: Allowed(SaveAction.EditMon),
+            $"{(_home is null ? "Bank" : "HOME")} · Box {box + 1:00}",
+            CanEdit: _home is null && Allowed(SaveAction.EditMon),
             Icon: slot => entries.TryGetValue(slot, out var e) ? new SlotIcon(e.Info.Species, e.Info.Form, e.Info.Shiny, _facts.HeldItem(e) != 0, e.Info.Traits ?? default) : null,
             Moved: slot =>
             {
@@ -759,6 +808,14 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     /// mon under the cursor. The same words reach the shared status the boxes show.</summary>
     private void UpdateStatus()
     {
+        if (_home is not null)
+        {
+            var shown = EntryAt(_selectedSlot);
+            _boxViewModel.Status = shown is null
+                ? $"HOME box {_boxIndex + 1:00} slot {_selectedSlot + 1:00} empty"
+                : $"{Describe(shown)} · {HomeTrackerMenu.Where(_home.TrackerOf(shown.Id) ?? 0)} · A opens";
+            return;
+        }
         if (_marked.Count > 0)
         {
             _boxViewModel.Status = $"{_marked.Count} marked · X actions · B clears";
@@ -850,6 +907,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
 
     public bool OnPadButton(PadButton button)
     {
+        if (_home is not null) return OnHomePadButton(button);
         if (_onSections && OnSectionsButton(button)) return true;
         switch (button)
         {
@@ -1986,6 +2044,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             (float)_boxBar.Height / HeaderDesignHeight).Left);
         if (x < cap) ChangeBox(-1);
         else if (x > _boxBar.Width - cap) ChangeBox(1);
+        else if (_home is not null) _ = JumpToHomeBoxAsync();
         else _ = OpenBoxOverviewAsync();
     }
 
@@ -2008,8 +2067,9 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         PerfTrace.Since("bankbox", "bank.box.firstpaint");
         // A wallpaper picture goes through the save boxes' painter (frame cropped, the
         // player's Box background style); a flat colour tints the well.
-        var wallpaper = BankBoxArt.Art(_boxIndex, _frame.Request);
-        var tone = BankBoxArt.Tone(_boxIndex);
+        // HOME's boxes wear the palette's flat colours: the Bank's chosen wallpapers are the Bank's.
+        var wallpaper = _home is null ? BankBoxArt.Art(_boxIndex, _frame.Request) : null;
+        var tone = _home is null ? BankBoxArt.Tone(_boxIndex) : Pksm.BoxWallpapers[_boxIndex % Pksm.BoxWallpapers.Length];
         var panelDirty = _panelDirty;
         _panelDirty = false;
         BoxGridRenderer.PaintScene(args.Surface.Canvas, args.Info, scene, _sprites, _frame.Request, _hand, (c, well, unit) =>
@@ -2348,9 +2408,85 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         UpdatePreview();
         UpdateStatus();
 
+        if (_home is not null)
+        {
+            // HOME is read only: a tap selects, a second tap opens the Pokémon's HOME actions.
+            if (wasSelected && EntryAt(slot) is { } tapped) _ = OpenHomeEntryAsync(tapped);
+            RepaintGrid();
+            return;
+        }
         if (_carryId is not null) { _ = ConfirmAsync(); return; }
         if (EntryAt(slot) is null) { _ = OpenEmptySlotMenuAsync(); return; }
         if (wasSelected) _ = ConfirmAsync(); // second tap grabs
+        RepaintGrid();
+    }
+
+    // ── Pokémon HOME (read only) ─────────────────────────────────────────────
+
+    /// <summary>The pad on HOME's boxes: the Bank's moves and paging, A opens the Pokémon's HOME
+    /// actions, X the HOME tools; nothing picks a Pokémon up or marks it.</summary>
+    private bool OnHomePadButton(PadButton button)
+    {
+        switch (button)
+        {
+            case PadButton.Up: return MoveCursor(0, -1);
+            case PadButton.Down: return MoveCursor(0, 1);
+            case PadButton.Left: return MoveCursor(-1, 0);
+            case PadButton.Right: return MoveCursor(1, 0);
+            case PadButton.L: ChangeBox(-1); return true;
+            case PadButton.R: ChangeBox(1); return true;
+            case PadButton.A or PadButton.Start:
+                if (EntryAt(_selectedSlot) is { } entry) _ = OpenHomeEntryAsync(entry);
+                return true;
+            case PadButton.X: _ = RunHomeAsync(HomeTrackerMenu.ToolsAsync); return true;
+            case PadButton.Y: return true;
+            case PadButton.B:
+                if (CompareFlow.Cancel() is { } cancelled) { _boxViewModel.Status = cancelled; return true; }
+                _ = Navigation.PopAsync();
+                return true;
+            case PadButton.Select:
+                if (HasSecondScreen) TurnInspectorPage(); else _ = OpenSummaryAsync();
+                return true;
+            default: return false;
+        }
+    }
+
+    private async Task OpenHomeEntryAsync(BankEntry entry)
+    {
+        if (_home?.TrackerOf(entry.Id) is not { } tracker) return;
+        await RunHomeAsync((host, status) => HomeTrackerMenu.OpenTrackerAsync(host, tracker, status));
+    }
+
+    /// <summary>Runs a HOME action over this screen, then reads HOME again: an import or a check may have changed it.</summary>
+    private async Task RunHomeAsync(Func<Grid, Action<string>, Task> action)
+    {
+        await action(_hostGrid, text => _boxViewModel.Status = text);
+        if (_home is null) return;
+        _home.Reload();
+        _boxIndex = Math.Clamp(_boxIndex, 0, _bank.BoxCount - 1);
+        RefreshBoxEntries();
+        UpdatePageLabel();
+        UpdatePreview();
+        UpdateStatus();
+        _sections.InvalidateSurface();
+        RepaintGrid();
+    }
+
+    /// <summary>HOME's boxes in a list, with how many each holds: the chosen one opens.</summary>
+    private async Task JumpToHomeBoxAsync()
+    {
+        var counts = _bank.GetAll().GroupBy(e => e.Box).ToDictionary(g => g.Key, g => g.Count());
+        var boxes = Enumerable.Range(0, _bank.BoxCount).ToArray();
+        var options = boxes.Select(b => new PadOption($"Box {b + 1:00}", IconPath: "box",
+            Detail: counts.TryGetValue(b, out var n) ? $"{n} Pokémon" : "Empty")).ToArray();
+        var choice = await PadMenu.ShowAtAsync(_hostGrid, "HOME boxes", null, _boxIndex, options);
+        var index = Array.FindIndex(options, o => o.Label == choice);
+        if (index < 0) return;
+        _boxIndex = boxes[index];
+        RefreshBoxEntries();
+        UpdatePageLabel();
+        UpdatePreview();
+        UpdateStatus();
         RepaintGrid();
     }
 }

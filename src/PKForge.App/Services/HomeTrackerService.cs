@@ -25,11 +25,14 @@ public sealed class HomeTrackerService(
     private const string HostKey = "home.switch.host";
     private const string StatusFile = "status.json";
     private const string SeenKey = "home.notice.seen";
+    private const string MissingFile = "missing.json";
+    private const string LeftOutKey = "home.missing.leftout";
 
     private static readonly JsonSerializerOptions Json = new() { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private IReadOnlyList<HomeLinkStatus>? _statuses;
+    private IReadOnlyList<HomeMissing>? _missing;
 
     public HomeStore Store => store;
 
@@ -203,6 +206,11 @@ public sealed class HomeTrackerService(
             var slots = await ReadGamesAsync(progress, cancellationToken).ConfigureAwait(false);
             progress?.Report("Comparing with HOME…");
             var statuses = await Task.Run(() => Compare(entries, slots), cancellationToken).ConfigureAwait(false);
+            var linkedSouls = statuses.Select(st => (st.Link.DocumentId, st.Link.Soul)).ToHashSet();
+            SaveMissing([.. slots
+                .Where(slot => !linkedSouls.Contains((slot.DocumentId, slot.Soul)))
+                .DistinctBy(slot => (slot.DocumentId, slot.Soul))
+                .Select(Missing).OfType<HomeMissing>()]);
             return Publish(statuses);
         }
         finally
@@ -261,6 +269,65 @@ public sealed class HomeTrackerService(
         }
         store.UpdateLinks(_ => updated);
         return statuses;
+    }
+
+    // ── Not in HOME yet ──────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The game Pokémon the last check found no HOME Pokémon for: new catches, or ones never
+    /// transferred. Those the player left out of the list are not in it.
+    /// </summary>
+    public IReadOnlyList<HomeMissing> NotInHome
+    {
+        get
+        {
+            if (_missing is null)
+            {
+                var path = Path.Combine(store.Root, MissingFile);
+                try
+                {
+                    _missing = File.Exists(path) ? JsonSerializer.Deserialize<List<HomeMissing>>(File.ReadAllText(path), Json) ?? [] : [];
+                }
+                catch (Exception error) when (error is JsonException or IOException)
+                {
+                    _missing = [];
+                }
+            }
+            var leftOut = LeftOut();
+            return [.. _missing.Where(m => !leftOut.Contains(m.Key))];
+        }
+    }
+
+    /// <summary>Leaves a Pokémon out of the Not in HOME list for good (it is not meant for HOME).</summary>
+    public void LeaveOut(HomeMissing missing)
+    {
+        var keys = LeftOut();
+        keys.Add(missing.Key);
+        Preferences.Default.Set(LeftOutKey, string.Join("\n", keys));
+        Changed?.Invoke();
+    }
+
+    private static HashSet<string> LeftOut() =>
+        Preferences.Default.Get(LeftOutKey, "").Split('\n', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+
+    private HomeMissing? Missing(HomeGameSlot slot) =>
+        engine.TryDescribeEntity(slot.Data, slot.GameLabel, slot.Format) is { } info
+            ? new HomeMissing(slot.DocumentId, slot.GameLabel, slot.Box, slot.Slot, slot.Soul,
+                info.Species, info.Form, info.Shiny, info.Nickname, info.Level, info.Generation)
+            : null;
+
+    private void SaveMissing(IReadOnlyList<HomeMissing> missing)
+    {
+        _missing = missing;
+        try
+        {
+            Directory.CreateDirectory(store.Root);
+            AtomicFile.WriteText(Path.Combine(store.Root, MissingFile), JsonSerializer.Serialize(missing, Json));
+        }
+        catch (IOException error)
+        {
+            AppLog.Warn("home", $"The Not in HOME list could not be kept: {error.Message}");
+        }
     }
 
     private IReadOnlyList<HomeLinkStatus> Publish(IReadOnlyList<HomeLinkStatus> statuses)

@@ -94,6 +94,17 @@ public sealed record HomeBaseline(
     int Species, uint Exp, IReadOnlyList<int> Moves, IReadOnlyList<int> EffortValues,
     string Nickname, int Friendship, IReadOnlyList<string> Ribbons);
 
+/// <summary>
+/// A Pokémon in a game (or the Bank) that matches no HOME Pokémon: caught since the last HOME
+/// read, or never transferred. Found by the same check as the links.
+/// </summary>
+public sealed record HomeMissing(
+    string DocumentId, string GameLabel, int Box, int Slot, string Soul,
+    int Species, int Form, bool Shiny, string Nickname, int Level, int Generation)
+{
+    public string Key => $"{DocumentId}|{Soul}";
+}
+
 /// <summary>One thing that changed in the game copy since HOME's copy.</summary>
 public sealed record HomeChange(HomeChangeKind Kind, string Text);
 

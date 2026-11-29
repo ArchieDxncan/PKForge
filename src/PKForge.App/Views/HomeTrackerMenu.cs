@@ -42,9 +42,11 @@ public static class HomeTrackerMenu
             if (homeNewer > 0) options.Add(new($"Newer in HOME ({homeNewer})", IconPath: "download", Detail: "Played on the Switch: their game copies are behind."));
             if (both > 0) options.Add(new($"Changed on both sides ({both})", IconPath: "warning", Detail: "Each copy moved on: choose which one wins."));
             if (unconfirmed > 0) options.Add(new($"To confirm ({unconfirmed})", IconPath: "check", Detail: "Gen 1–2 Pokémon that are likely HOME ones."));
+            var missing = service.NotInHome.Count;
+            if (missing > 0) options.Add(new($"Not in HOME yet ({missing})", IconPath: "inbox", Detail: "In your games but not in HOME: new catches to transfer."));
             if (entries.Count > 0)
             {
-                options.Add(new($"Browse HOME ({entries.Count})", IconPath: "storage", Detail: "By HOME box, with where each one is in your games."));
+                options.Add(new($"Browse HOME ({entries.Count})", IconPath: "storage", Detail: "HOME's boxes, laid out like the Bank."));
                 options.Add(new("Check games now", IconPath: "refresh", Detail: "Reads every game on Home and the Bank, and compares."));
             }
             options.Add(service.DumpFolderName is { } folder
@@ -64,7 +66,13 @@ public static class HomeTrackerMenu
                 await ListAsync(host, "Changed on both sides", statuses.Where(s => s.State == HomeLinkState.Diverged).Select(s => s.Link.Tracker), status);
             else if (choice.StartsWith("To confirm", StringComparison.Ordinal))
                 await ListAsync(host, "To confirm", statuses.Where(s => s.State == HomeLinkState.Unconfirmed).Select(s => s.Link.Tracker), status);
-            else if (choice.StartsWith("Browse HOME", StringComparison.Ordinal)) await BrowseAsync(host, status);
+            else if (choice.StartsWith("Not in HOME yet", StringComparison.Ordinal)) await NotInHomeAsync(host, status);
+            else if (choice.StartsWith("Browse HOME", StringComparison.Ordinal))
+            {
+                // HOME's boxes open as their own screen, the Bank's: this menu closes behind it.
+                await host.Navigation.PushAsync(BankPage.ForHome(IPlatformApplication.Current!.Services));
+                return;
+            }
             else if (choice == "Check games now") await CheckAsync(host, status);
             else if (choice.StartsWith("Import dumps", StringComparison.Ordinal)) await ImportAsync(host, status);
             else if (choice == "Link the HOME dump folder…")
@@ -84,19 +92,116 @@ public static class HomeTrackerMenu
 
     // ── Lists ────────────────────────────────────────────────────────────────
 
-    private static async Task BrowseAsync(Grid host, Action<string> status)
+    // ── Entry points for HOME's box screen (BankPage.ForHome) ───────────────
+
+    /// <summary>The HOME box screen's X: every HOME tool and list in one menu.</summary>
+    internal static async Task ToolsAsync(Grid host, Action<string> status)
+    {
+        var service = Service;
+        var statuses = service.Statuses;
+        var options = new List<PadOption>
+        {
+            new("Changes", IconPath: "update", Detail: $"{HomeTracker.NeedingAttention(statuses)} need you: copies behind, links to confirm."),
+            new($"Not in HOME yet ({service.NotInHome.Count})", IconPath: "inbox", Detail: "In your games but not in HOME."),
+            new("Check games now", IconPath: "refresh"),
+            new("Read HOME from the Switch…", IconPath: "download"),
+            service.DumpFolderName is { } folder ? new($"Import dumps ({folder})", IconPath: "import") : new("Link the HOME dump folder…", IconPath: "folder"),
+            new("How HOME tracking works", IconPath: "info"),
+        };
+        var choice = await PadMenu.ShowAsync(host, "HOME", null, [.. options]);
+        if (choice is null) return;
+        if (choice == "Changes") await ChangesAsync(host, status);
+        else if (choice.StartsWith("Not in HOME yet", StringComparison.Ordinal)) await NotInHomeAsync(host, status);
+        else if (choice == "Check games now") await CheckAsync(host, status);
+        else if (choice == "Read HOME from the Switch…") await ReadSwitchAsync(host, status);
+        else if (choice.StartsWith("Import dumps", StringComparison.Ordinal) || choice == "Link the HOME dump folder…") await ImportOrLinkAsync(host, status);
+        else if (choice == "How HOME tracking works") await PadMenu.ShowAsync(host, "HOME tracking", Explanation, "OK");
+    }
+
+    /// <summary>The lists that need the player: each copy behind the other, both changed, to confirm.</summary>
+    internal static async Task ChangesAsync(Grid host, Action<string> status)
     {
         while (true)
         {
-            var boxes = Service.Store.Entries().GroupBy(e => e.Box).OrderBy(g => g.Key ?? int.MaxValue).ToArray();
-            var options = boxes.Select(g => new PadOption(g.Key is { } box ? $"Box {box + 1}" : "Unsorted",
-                IconPath: "box", Detail: $"{g.Count()} Pokémon")).ToArray();
-            var choice = await PadMenu.ShowAsync(host, "HOME boxes", "Dumps without box folders land in Unsorted.", options);
-            if (choice is null) return;
-            var picked = boxes.First(g => (g.Key is { } box ? $"Box {box + 1}" : "Unsorted") == choice);
-            await ListAsync(host, choice, picked.OrderBy(e => e.Slot ?? 99).Select(e => e.Tracker), status);
+            var statuses = Service.Statuses;
+            (string Label, HomeLinkState State, string Detail)[] lists =
+            [
+                ("Changed in game", HomeLinkState.ChangedInGame, "HOME's copy is behind."),
+                ("Newer in HOME", HomeLinkState.HomeAhead, "The game copy is behind."),
+                ("Changed on both sides", HomeLinkState.Diverged, "Choose which one wins."),
+                ("To confirm", HomeLinkState.Unconfirmed, "Likely HOME Pokémon (Gen 1–2)."),
+            ];
+            var options = lists.Select(l => new PadOption($"{l.Label} ({statuses.Count(s => s.State == l.State)})", IconPath: "update", Detail: l.Detail)).ToArray();
+            var choice = await PadMenu.ShowAsync(host, "Changes", null, options);
+            var index = Array.FindIndex(options, o => o.Label == choice);
+            if (index < 0) return;
+            await ListAsync(host, lists[index].Label, statuses.Where(s => s.State == lists[index].State).Select(s => s.Link.Tracker), status);
         }
     }
+
+    /// <summary>Links the dump folder when none is, then reads it.</summary>
+    internal static async Task ImportOrLinkAsync(Grid host, Action<string> status)
+    {
+        if (Service.DumpFolderName is null && !await Service.LinkDumpFolderAsync()) return;
+        await ImportAsync(host, status);
+    }
+
+    /// <summary>One HOME Pokémon's actions, by its tracker.</summary>
+    internal static async Task OpenTrackerAsync(Grid host, ulong tracker, Action<string> status)
+    {
+        if (Service.Store.Entries().FirstOrDefault(e => e.Tracker == tracker) is { } entry) await EntryAsync(host, entry, status);
+    }
+
+    // ── Not in HOME yet ──────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The game Pokémon with no HOME record, by game: what to transfer next. Each one can be left
+    /// out of the list (a Pokémon not meant for HOME). The list is the last check's.
+    /// </summary>
+    internal static async Task NotInHomeAsync(Grid host, Action<string> status)
+    {
+        while (true)
+        {
+            var missing = Service.NotInHome.OrderBy(m => m.GameLabel, StringComparer.Ordinal).ThenBy(m => m.Box).ThenBy(m => m.Slot).ToArray();
+            if (missing.Length == 0)
+            {
+                await PadMenu.ShowAsync(host, "Not in HOME yet", "Every Pokémon in your games has a HOME record, as of the last check.", "OK");
+                return;
+            }
+            var games = missing.GroupBy(m => m.GameLabel).ToArray();
+            var options = games.Select(g => new PadOption($"{g.Key} ({g.Count()})", IconPath: g.Key == "Bank" ? "bank" : "game")).ToArray();
+            var choice = await PadMenu.ShowAsync(host, "Not in HOME yet",
+                $"{missing.Length} Pokémon in your games have no HOME record: new catches, or never transferred. Move them to HOME, then read HOME again.", options);
+            var index = Array.FindIndex(options, o => o.Label == choice);
+            if (index < 0) return;
+            await MissingInGameAsync(host, [.. games[index]], status);
+        }
+    }
+
+    private static async Task MissingInGameAsync(Grid host, IReadOnlyList<HomeMissing> missing, Action<string> status)
+    {
+        var data = IPlatformApplication.Current!.Services.GetRequiredService<IGameDataService>();
+        var list = missing.ToList();
+        while (list.Count > 0)
+        {
+            var options = list.Select((m, i) => new PadOption(
+                $"{i + 1}. {m.Nickname} · Lv. {m.Level}{(m.Shiny ? " ★" : "")}", IconPath: m.Shiny ? "shiny" : "ball",
+                Detail: $"{(m.DocumentId == HomeLink.BankDocument ? "Bank" : m.GameLabel)}, box {m.Box + 1} slot {m.Slot + 1} · {SpeciesName(data, m.Species)}")).ToArray();
+            var choice = await PadMenu.ShowAsync(host, list[0].GameLabel, "Not in HOME yet. Pick one to leave it out of this list.", options);
+            var index = Array.FindIndex(options, o => o.Label == choice);
+            if (index < 0) return;
+            var picked = list[index];
+            if (await PadMenu.ConfirmAsync(host, "Leave it out?", $"{picked.Nickname} stays where it is; it just stops showing here (for a Pokémon not meant for HOME).", "Leave out"))
+            {
+                Service.LeaveOut(picked);
+                list.RemoveAt(index);
+                status($"{picked.Nickname} is left out of the Not in HOME list.");
+            }
+        }
+    }
+
+    private static string SpeciesName(IGameDataService data, int species) =>
+        (uint)species < (uint)data.SpeciesNames.Count ? data.SpeciesNames[species] : $"#{species}";
 
     private static async Task ListAsync(Grid host, string title, IEnumerable<ulong> trackers, Action<string> status)
     {
@@ -118,7 +223,7 @@ public static class HomeTrackerMenu
         $"{index + 1}. {e.Nickname} · Lv. {e.Level}{(e.InLatestImport ? "" : " (gone)")}";
 
     /// <summary>Where a HOME Pokémon is in the games, in a few words.</summary>
-    private static string Where(ulong tracker)
+    internal static string Where(ulong tracker)
     {
         var mine = Service.Statuses.Where(s => s.Link.Tracker == tracker).ToArray();
         if (mine.Length == 0) return "Not found in your games";
@@ -137,7 +242,7 @@ public static class HomeTrackerMenu
 
     // ── One HOME Pokémon ─────────────────────────────────────────────────────
 
-    private static async Task EntryAsync(Grid host, HomeEntryInfo entry, Action<string> status)
+    internal static async Task EntryAsync(Grid host, HomeEntryInfo entry, Action<string> status)
     {
         while (true)
         {
@@ -366,7 +471,7 @@ public static class HomeTrackerMenu
 
     // ── Reading HOME and the games ───────────────────────────────────────────
 
-    private static async Task CheckAsync(Grid host, Action<string> status)
+    internal static async Task CheckAsync(Grid host, Action<string> status)
     {
         var overlay = LoadingOverlay.Show(host, "Checking your games", "Comparing every game and the Bank with HOME.");
         try
@@ -398,7 +503,7 @@ public static class HomeTrackerMenu
         await CheckAsync(host, status);
     }
 
-    private static async Task ReadSwitchAsync(Grid host, Action<string> status)
+    internal static async Task ReadSwitchAsync(Grid host, Action<string> status)
     {
         var service = Service;
         var address = await TextPopup.ShowLineAsync(host, "Switch IP address",
