@@ -1,0 +1,58 @@
+name: windows
+
+# The Windows build on its own: on every branch push and by hand from the Actions tab. Main,
+# tags (with their release zips) and pull requests get it from build.yml's windows job.
+on:
+  push:
+    branches-ignore: [main]
+    tags-ignore: ['v*']
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: Build configuration
+        type: choice
+        options: [Release, Debug]
+        default: Release
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install MAUI Windows workload
+        run: dotnet workload install maui-windows
+      - name: Publish portable Windows build
+        shell: pwsh
+        run: |
+          $configuration = if ('${{ inputs.configuration }}') { '${{ inputs.configuration }}' } else { 'Release' }
+          dotnet publish src/PKForge.App/PKForge.App.csproj `
+            -f net10.0-windows10.0.19041.0 -c $configuration `
+            -p:PKForgePlatform=windows -r win-${{ matrix.arch }} `
+            -o publish/PKForge
+      - name: Check the build
+        shell: pwsh
+        run: |
+          if (-not (Test-Path publish/PKForge/PKForge.App.exe)) { throw 'PKForge.App.exe was not published.' }
+          $size = (Get-ChildItem publish/PKForge -Recurse | Measure-Object Length -Sum).Sum / 1MB
+          "Published {0:N0} MB" -f $size
+      - name: Zip
+        id: zip
+        shell: pwsh
+        run: |
+          $name = "PKForge-$env:GITHUB_SHA".Substring(0, 16) + "-windows-${{ matrix.arch }}.zip"
+          Compress-Archive -Path publish/PKForge -DestinationPath $name
+          "name=$name" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkforge-windows-${{ matrix.arch }}
+          path: ${{ steps.zip.outputs.name }}
+          retention-days: 7
