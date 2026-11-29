@@ -273,7 +273,13 @@ public static class HomeTrackerMenu
                     options.Add(new($"Confirm it is the one in {game}", IconPath: "check"));
                 if (link.State is not (HomeLinkState.CopyNotFound or HomeLinkState.NotInHome))
                     options.Add(new($"Compare with {game}", IconPath: "info"));
-                if (link.State is HomeLinkState.HomeAhead or HomeLinkState.Diverged)
+                var inBank = link.Link.DocumentId == HomeLink.BankDocument;
+                // The Bank's copy is simply overwritten by HOME's: the Bank holds any format, so
+                // nothing has to be fitted to a game.
+                if (inBank && link.State is HomeLinkState.HomeAhead or HomeLinkState.Diverged)
+                    options.Add(new($"Overwrite with HOME's copy: {game}", IconPath: "download",
+                        Detail: "The Bank's copy becomes HOME's, whole. It keeps its place in the Bank."));
+                else if (link.State is HomeLinkState.HomeAhead or HomeLinkState.Diverged)
                     options.Add(new($"Update the copy in {game} from HOME…", IconPath: "download",
                         Detail: link.State == HomeLinkState.Diverged ? "HOME wins: its newer data goes into the game copy." : "HOME's newer data goes into the game copy."));
                 if (link.State is HomeLinkState.ChangedInGame or HomeLinkState.Diverged)
@@ -303,6 +309,15 @@ public static class HomeTrackerMenu
                 }
                 else if (choice.StartsWith("Compare with", StringComparison.Ordinal) && target is not null) await CompareAsync(host, entry, target.Link);
                 else if (choice.StartsWith("Build an updated copy", StringComparison.Ordinal) && target is not null) await BuildUpdateAsync(host, target.Link, status);
+                else if (choice.StartsWith("Overwrite with HOME's copy", StringComparison.Ordinal) && target is not null)
+                {
+                    if (!await PadMenu.ConfirmAsync(host, "Overwrite the Bank's copy?",
+                            $"The Bank's {entry.Nickname} is replaced by HOME's copy. The Bank has no undo.", "Overwrite"))
+                        continue;
+                    var (done, said) = await service.OverwriteBankFromHomeAsync(target.Link);
+                    status(said);
+                    if (done) await CheckAsync(host, status);
+                }
                 else if (choice.StartsWith("Update the copy in", StringComparison.Ordinal) && target is not null)
                 {
                     if (await UpdateGameAsync(host, target.Link, status)) await CheckAsync(host, status);

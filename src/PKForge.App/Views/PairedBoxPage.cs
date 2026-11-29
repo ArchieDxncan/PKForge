@@ -607,6 +607,13 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
                 if (_right is not HomeSide home || home.View.TrackerOf(home.Entry(held.Box, fromSlot)!.Id) is not { } tracker) return null;
                 var tracking = _services.GetRequiredService<HomeTrackerService>();
                 if (tracking.Store.Entries().FirstOrDefault(e => e.Tracker == tracker) is not { } info) return null;
+                // Already in the Bank: its Bank copy is overwritten with HOME's, where it is; no second copy.
+                if (tracking.Store.Links().FirstOrDefault(l => l.Tracker == tracker && l.DocumentId == HomeLink.BankDocument) is { } bankLink
+                    && await tracking.FindCopyAsync(bankLink) is not null)
+                {
+                    var (_, said) = await tracking.OverwriteBankFromHomeAsync(bankLink);
+                    return said;
+                }
                 if (tracking.CopyToBank(info) is not { } added) return "This HOME Pokémon could not be copied.";
                 if (added.Box != toBox || added.Slot != toSlot) _bank.Bank.Move(added.Id, toBox, toSlot);
                 return $"{info.Nickname} copied from HOME (HOME keeps its own).";
@@ -677,10 +684,11 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
                 for (var i = 0; i < held.Slots.Count; i++)
                 {
                     _held = held with { Slots = [held.Slots[i]], Pokemon = [held.Pokemon[i]] };
-                    if (await MoveOneAsync(_held, from, to, toBox, landing[i], swap: false) is { } said && !said.Contains("copied", StringComparison.Ordinal)) return said;
+                    if (await MoveOneAsync(_held, from, to, toBox, landing[i], swap: false) is { } said
+                        && !said.Contains("copied from HOME", StringComparison.Ordinal) && !said.Contains("is now HOME's copy", StringComparison.Ordinal)) return said;
                     copied++;
                 }
-                return $"{copied} Pokémon copied from HOME (HOME keeps its own).";
+                return $"{copied} Pokémon brought from HOME (HOME keeps its own).";
             }
             default:
                 return PairedStorage.Refusal(from.Kind, to.Kind);
