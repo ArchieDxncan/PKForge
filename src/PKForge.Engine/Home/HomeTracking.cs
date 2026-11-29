@@ -22,6 +22,34 @@ public static class HomeTracking
     public static string? SoulOf(byte[] bytes, string? format) =>
         EntityBytes.Parse(bytes, format) is { Species: > 0 } pk ? PokemonHistoryService.Soul(pk) : null;
 
+    /// <summary>What HOME's copy has that the game copy lacks (changes made on the Switch).</summary>
+    public static IReadOnlyList<HomeChange> HomeChanges(HomeEntity home, byte[] gameBytes, string? format, HomeBaseline? homeAtLink) =>
+        EntityBytes.Parse(gameBytes, format) is { Species: > 0 } pk ? HomeDiff.CompareHome(home, pk, homeAtLink) : [];
+
+    /// <summary>HOME's copy now, in the terms its changes are measured in (<see cref="HomeLink.HomeAtLink"/>).</summary>
+    public static HomeBaseline HomeBaselineOf(HomeEntity home) => HomeMatcher.Baseline(home.ToGameFormat() ?? home.Pokemon);
+
+    /// <summary>
+    /// The game copy brought up to date from HOME, in the game copy's own format: the bytes to put
+    /// back in its slot, what came over and what the game could not take. Null with a reason.
+    /// </summary>
+    public static HomeGameCopy? RefreshedGameCopy(HomeEntity home, byte[] gameBytes, string? format,
+        out IReadOnlyList<string> applied, out IReadOnlyList<string> leftOut, out string? refusal)
+    {
+        applied = [];
+        leftOut = [];
+        if (EntityBytes.Parse(gameBytes, format) is not { Species: > 0 } game)
+        {
+            refusal = "The game copy could not be read.";
+            return null;
+        }
+        var refreshed = HomeGameRefresh.Build(home, game, out applied, out leftOut, out refusal);
+        if (refreshed is null) return null;
+        var copy = Copy(refreshed);
+        // The bytes keep the game copy's own size (a box record stays one).
+        return gameBytes.Length == refreshed.SIZE_STORED ? copy with { Data = copy.Data[..refreshed.SIZE_STORED] } : copy;
+    }
+
     /// <summary>True when the game Pokémon is of the HOME Pokémon's evolution family.</summary>
     public static bool SameFamily(HomeEntity home, byte[] gameBytes, string? format) =>
         EntityBytes.Parse(gameBytes, format) is { Species: > 0 } pk && HomeMatcher.SameFamily(home.Pokemon, pk);

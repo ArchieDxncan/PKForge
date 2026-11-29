@@ -74,7 +74,9 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
   [HOME-Live-Plugin](https://github.com/Manu098vm/HOME-Live-Plugin) dumps or straight off a
   Switch running sys-botbase. Copy a HOME Pokémon back into any game, even Black or Ruby, and
   PKForge keeps the two linked: when the game copy levels up, evolves or learns moves, the HOME
-  card says which HOME copies are behind. It also recognises HOME Pokémon already in your games,
+  card says which HOME copies are behind. When HOME's copy is the newer one (played on the
+  Switch), it says the game copy is behind and can update it from HOME in its own slot, keeping
+  what only the game has. It also recognises HOME Pokémon already in your games,
   and can build an updated copy for a Switch game to deposit into HOME after Pokémon Bank
   closes (a generated copy, not an official transfer).
 - **Pokéwalker.** Take a Poképark resident on walks counted by your phone's step

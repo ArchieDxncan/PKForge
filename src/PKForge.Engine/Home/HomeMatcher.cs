@@ -67,10 +67,12 @@ public static class HomeMatcher
         return tree.GetBaseSpeciesForm(home.Species, 0).Species == mine;
     }
 
-    /// <summary>The game copy's values now, kept on its link (see <see cref="HomeLink.Baseline"/>).</summary>
-    public static HomeBaseline Baseline(PKM game) => new(
+    /// <summary>A copy's values now, kept on its link (<see cref="HomeLink.Baseline"/> for the game
+    /// copy, <see cref="HomeLink.HomeAtLink"/> for HOME's). <paramref name="maxMove"/> leaves out the
+    /// moves a game's format cannot hold.</summary>
+    public static HomeBaseline Baseline(PKM game, int maxMove = int.MaxValue) => new(
         game.Species, game.EXP,
-        [.. PokemonHistoryService.Moves(game).Where(m => m != 0).Select(m => (int)m)],
+        [.. PokemonHistoryService.Moves(game).Where(m => m != 0 && m <= maxMove).Select(m => (int)m)],
         game.Format >= 3 ? PokemonHistoryService.Evs(game) : [],
         game.IsNicknamed ? game.Nickname : "",
         game.Format >= 2 ? game.OriginalTrainerFriendship : 0,

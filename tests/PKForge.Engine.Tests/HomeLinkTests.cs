@@ -164,6 +164,85 @@ public sealed class HomeLinkTests
         Assert.Equal(HomeLinkState.Unconfirmed, HomeTracker.StateOf(link with { Confirmed = false }, entry, true, 0));
     }
 
+    /// <summary>The same Pidove, played on the Switch after it reached HOME: evolved and levelled there.</summary>
+    private static HomeEntity PlayedInHome(PK5 black)
+    {
+        var played = (PK5)black.Clone();
+        played.Species = Tranquill;
+        played.CurrentLevel = 30;
+        played.Move3 = (ushort)Move.QuickAttack;
+        played.RefreshChecksum();
+        return ToHome(played);
+    }
+
+    [Fact]
+    public void ANewerHomeCopyIsReportedOnTheHomeSideOnly()
+    {
+        var black = BlackPidove();
+        var atLink = HomeTracking.HomeBaselineOf(ToHome(black));
+        var newer = PlayedInHome(black);
+
+        Assert.Equal(HomeMatchKind.Exact, HomeMatcher.Match(newer, black));
+        Assert.Empty(HomeDiff.Compare(newer, black, HomeMatcher.Baseline(black))); // the game did nothing
+        var homeSide = HomeDiff.CompareHome(newer, black, atLink);
+        Assert.Contains(homeSide, c => c.Kind == HomeChangeKind.Evolved && c.Text.Contains("in HOME", StringComparison.Ordinal));
+        Assert.Contains(homeSide, c => c.Kind == HomeChangeKind.Level && c.Text.Contains("→ 30", StringComparison.Ordinal));
+        Assert.Contains(homeSide, c => c.Kind == HomeChangeKind.Moves && c.Text.Contains("Quick Attack", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void UpdatingTheGameCopyFromHomeKeepsWhatOnlyTheGameHasAndClearsTheChanges()
+    {
+        var black = BlackPidove();
+        black.HeldItem = 155; // Oran Berry: HOME never holds items
+        black.RefreshChecksum();
+        var atLink = HomeTracking.HomeBaselineOf(ToHome(black));
+        var newer = PlayedInHome(black);
+
+        var refreshed = HomeGameRefresh.Build(newer, black, out var applied, out _, out var refusal);
+        Assert.Null(refusal);
+        Assert.NotNull(refreshed);
+        var pk5 = Assert.IsType<PK5>(refreshed);
+        Assert.Equal(Tranquill, pk5.Species);
+        Assert.Equal(30, pk5.CurrentLevel);
+        Assert.Equal(black.PID, pk5.PID);
+        Assert.Equal(155, pk5.HeldItem);
+        Assert.NotEmpty(applied);
+
+        // Both sides now agree: nothing is behind either way.
+        Assert.Empty(HomeDiff.CompareHome(newer, pk5, atLink));
+        Assert.Empty(HomeDiff.Compare(newer, pk5, HomeMatcher.Baseline(pk5)));
+    }
+
+    [Fact]
+    public void AGameChangeStopsCountingOnceHomeHasIt()
+    {
+        var black = BlackPidove();
+        var baseline = HomeMatcher.Baseline(black);
+        var played = (PK5)black.Clone();
+        played.Species = Tranquill;
+        played.CurrentLevel = 30;
+        played.Move3 = (ushort)Move.QuickAttack;
+        played.RefreshChecksum();
+        // Re-imported to HOME: HOME's copy now has what the game did.
+        var reimported = ToHome(played);
+        Assert.Empty(HomeDiff.Compare(reimported, played, baseline));
+    }
+
+    [Fact]
+    public void ChangesOnBothSidesAreDiverged()
+    {
+        var entry = new HomeEntryInfo(1, Pidove, 0, "Pidove", "ARCHIE", 10, 560, false, 0, 0, HomeSource.Dump,
+            DateTimeOffset.UtcNow, true, 4, "AA", 5);
+        var link = new HomeLink(1, "doc", "Black", "soul", 0, 0, HomeMatchKind.Copied, DateTimeOffset.UtcNow);
+        Assert.Equal(HomeLinkState.HomeAhead, HomeTracker.StateOf(link, entry, true, changes: 0, homeChanges: 2));
+        Assert.Equal(HomeLinkState.Diverged, HomeTracker.StateOf(link, entry, true, changes: 1, homeChanges: 2));
+        Assert.Equal(2, HomeTracker.NeedingAttention([
+            new HomeLinkStatus(link, HomeLinkState.HomeAhead, [], DateTimeOffset.UtcNow),
+            new HomeLinkStatus(link, HomeLinkState.Diverged, [], DateTimeOffset.UtcNow),
+            new HomeLinkStatus(link, HomeLinkState.UpToDate, [], DateTimeOffset.UtcNow)]));
+    }
+
     [Theory]
     [InlineData("Box 001", 0)]
     [InlineData("Caja 012", 11)]

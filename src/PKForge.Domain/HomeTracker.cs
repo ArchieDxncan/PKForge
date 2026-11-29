@@ -41,6 +41,10 @@ public enum HomeLinkState
     WaitingForHome = 4,
     /// <summary>A likely match the player has not confirmed yet.</summary>
     Unconfirmed = 5,
+    /// <summary>HOME's copy moved on (played on the Switch): the game copy is behind.</summary>
+    HomeAhead = 6,
+    /// <summary>Both moved on separately: the player chooses which one wins.</summary>
+    Diverged = 7,
 }
 
 /// <summary>
@@ -69,13 +73,15 @@ public sealed record HomeEntryInfo(
 /// <param name="Soul">The game copy's identity (<see cref="ParkIdentity.Soul"/>).</param>
 /// <param name="UpdateHash">Set when PKForge built an updated copy for HOME: the HOME entry's
 /// hash then, so the next import that changes it clears the wait.</param>
+/// <param name="HomeAtLink">HOME's copy as it was when linked, in game terms: what HOME's own
+/// changes (made on the Switch) are measured from.</param>
 /// <param name="Baseline">The game copy as it was when linked (always for a copy PKForge made):
 /// what play is measured from for moves, EVs, nickname, friendship and ribbons, which a
 /// conversion to an older format rewrites on its own.</param>
 public sealed record HomeLink(
     ulong Tracker, string DocumentId, string GameLabel, string Soul, int Box, int Slot,
     HomeMatchKind Match, DateTimeOffset LinkedUtc, bool Confirmed = true, string? UpdateHash = null,
-    HomeBaseline? Baseline = null)
+    HomeBaseline? Baseline = null, HomeBaseline? HomeAtLink = null)
 {
     public const string BankDocument = "bank";
 
@@ -93,29 +99,41 @@ public sealed record HomeChange(HomeChangeKind Kind, string Text);
 
 public enum HomeChangeKind { Evolved, Level, Moves, EffortValues, Nickname, Friendship, Ribbons }
 
-/// <summary>A link and what it says now, with the changes when the game copy moved ahead.</summary>
-public sealed record HomeLinkStatus(HomeLink Link, HomeLinkState State, IReadOnlyList<HomeChange> Changes, DateTimeOffset CheckedUtc);
+/// <summary>A link and what it says now: what the game copy did that HOME lacks
+/// (<paramref name="Changes"/>), and what HOME has that the game copy lacks (<paramref name="HomeChanges"/>).</summary>
+public sealed record HomeLinkStatus(HomeLink Link, HomeLinkState State, IReadOnlyList<HomeChange> Changes, DateTimeOffset CheckedUtc,
+    IReadOnlyList<HomeChange>? HomeChanges = null)
+{
+    public IReadOnlyList<HomeChange> HomeSide => HomeChanges ?? [];
+}
 
 public static class HomeTracker
 {
     public static string Key(ulong tracker) => tracker.ToString("X16");
 
-    /// <summary>Links that need the player: changed in game, or waiting on a confirmation.</summary>
+    /// <summary>Links that need the player: either copy behind the other, or waiting on a confirmation.</summary>
     public static int NeedingAttention(IEnumerable<HomeLinkStatus> statuses) =>
-        statuses.Count(s => s.State is HomeLinkState.ChangedInGame or HomeLinkState.Unconfirmed);
+        statuses.Count(s => s.State is HomeLinkState.ChangedInGame or HomeLinkState.Unconfirmed
+            or HomeLinkState.HomeAhead or HomeLinkState.Diverged);
 
     /// <summary>
     /// The state a link is in, from what the last import and the last check of its save found.
     /// A built update waits until HOME's copy changes; a changed copy outranks a missing one only
     /// when it was found.
     /// </summary>
-    public static HomeLinkState StateOf(HomeLink link, HomeEntryInfo? entry, bool copyFound, int changes)
+    public static HomeLinkState StateOf(HomeLink link, HomeEntryInfo? entry, bool copyFound, int changes, int homeChanges = 0)
     {
         if (entry is null || !entry.InLatestImport) return HomeLinkState.NotInHome;
         if (link.UpdateHash is { } waiting && waiting == entry.Hash) return HomeLinkState.WaitingForHome;
         if (!link.Confirmed) return HomeLinkState.Unconfirmed;
         if (!copyFound) return HomeLinkState.CopyNotFound;
-        return changes > 0 ? HomeLinkState.ChangedInGame : HomeLinkState.UpToDate;
+        return (changes > 0, homeChanges > 0) switch
+        {
+            (true, true) => HomeLinkState.Diverged,
+            (true, false) => HomeLinkState.ChangedInGame,
+            (false, true) => HomeLinkState.HomeAhead,
+            _ => HomeLinkState.UpToDate,
+        };
     }
 
     /// <summary>

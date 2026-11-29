@@ -86,7 +86,7 @@ public static class HomeUpdateBuilder
         return copy;
     }
 
-    private static bool PresentInGame(PKM copy, ushort species) => copy switch
+    internal static bool PresentInGame(PKM copy, ushort species) => copy switch
     {
         PK9 => PersonalTable.SV.IsPresentInGame(species, 0),
         PA9 => PersonalTable.ZA.IsPresentInGame(species, 0),

@@ -25,16 +25,22 @@ public static class HomeTrackerMenu
             var entries = service.Store.Entries();
             var statuses = service.Statuses;
             var changed = statuses.Count(s => s.State == HomeLinkState.ChangedInGame);
+            var homeNewer = statuses.Count(s => s.State == HomeLinkState.HomeAhead);
+            var both = statuses.Count(s => s.State == HomeLinkState.Diverged);
             var unconfirmed = statuses.Count(s => s.State == HomeLinkState.Unconfirmed);
             var linkedCount = statuses.Select(s => s.Link.Tracker).Distinct().Count();
             var lastRead = entries.Count > 0 ? entries.Max(e => e.LastSeenUtc).ToLocalTime().ToString("MMM d, HH:mm") : null;
             var message = entries.Count == 0
                 ? "PKForge reads your Pokémon HOME, never writes to it. Dump it with HOME-Live-Plugin in PKHeX and link the folder, or read it straight off a Switch running sys-botbase."
-                : $"{entries.Count} Pokémon in HOME, last read {lastRead}. {linkedCount} found in your games" +
-                  (changed > 0 ? $", {changed} changed there since their HOME copy." : ".");
+                : $"{entries.Count} Pokémon in HOME, last read {lastRead}. {linkedCount} found in your games." +
+                  (changed + homeNewer + both > 0
+                      ? $" HOME behind: {changed} · game behind: {homeNewer} · both changed: {both}."
+                      : "");
 
             var options = new List<PadOption>();
             if (changed > 0) options.Add(new($"Changed in game ({changed})", IconPath: "update", Detail: "Their HOME copies are behind: re-import them to HOME."));
+            if (homeNewer > 0) options.Add(new($"Newer in HOME ({homeNewer})", IconPath: "download", Detail: "Played on the Switch: their game copies are behind."));
+            if (both > 0) options.Add(new($"Changed on both sides ({both})", IconPath: "warning", Detail: "Each copy moved on: choose which one wins."));
             if (unconfirmed > 0) options.Add(new($"To confirm ({unconfirmed})", IconPath: "check", Detail: "Gen 1–2 Pokémon that are likely HOME ones."));
             if (entries.Count > 0)
             {
@@ -52,6 +58,10 @@ public static class HomeTrackerMenu
             if (choice is null) return;
             if (choice.StartsWith("Changed in game", StringComparison.Ordinal))
                 await ListAsync(host, "Changed in game", statuses.Where(s => s.State == HomeLinkState.ChangedInGame).Select(s => s.Link.Tracker), status);
+            else if (choice.StartsWith("Newer in HOME", StringComparison.Ordinal))
+                await ListAsync(host, "Newer in HOME", statuses.Where(s => s.State == HomeLinkState.HomeAhead).Select(s => s.Link.Tracker), status);
+            else if (choice.StartsWith("Changed on both sides", StringComparison.Ordinal))
+                await ListAsync(host, "Changed on both sides", statuses.Where(s => s.State == HomeLinkState.Diverged).Select(s => s.Link.Tracker), status);
             else if (choice.StartsWith("To confirm", StringComparison.Ordinal))
                 await ListAsync(host, "To confirm", statuses.Where(s => s.State == HomeLinkState.Unconfirmed).Select(s => s.Link.Tracker), status);
             else if (choice.StartsWith("Browse HOME", StringComparison.Ordinal)) await BrowseAsync(host, status);
@@ -70,7 +80,7 @@ public static class HomeTrackerMenu
     private const string Explanation =
         "PKForge keeps its own copy of every Pokémon in your HOME, read from HOME-Live-Plugin dumps or off the Switch. It never writes to HOME.\n\n" +
         "Copy a HOME Pokémon into any game (even Black or Ruby) and PKForge remembers the two belong together. It also finds HOME Pokémon already in your games: the same encryption constant and PID, or for Gen 3–5 games the PID HOME keeps as its encryption constant, with the same IDs and IVs. Gen 1–2 Pokémon keep no PID, so those are only likely matches you confirm.\n\n" +
-        "When a game copy levels up, evolves, learns moves or earns EVs, HOME shows it under Changed in game. After Pokémon Bank closes (26 February 2027) an old game cannot send it to HOME again, so PKForge can build an updated copy for a Switch game, keeping its HOME tracker, to deposit from there. That copy is generated, not an official transfer: HOME may refuse or flag it.";
+        "When a game copy levels up, evolves, learns moves or earns EVs, HOME shows it under Changed in game. When HOME's copy is the newer one (played on the Switch), it shows under Newer in HOME, and the game copy can be updated from HOME in its own slot. When both moved on, you choose which one wins. After Pokémon Bank closes (26 February 2027) an old game cannot send it to HOME again, so PKForge can build an updated copy for a Switch game, keeping its HOME tracker, to deposit from there. That copy is generated, not an official transfer: HOME may refuse or flag it.";
 
     // ── Lists ────────────────────────────────────────────────────────────────
 
@@ -114,7 +124,9 @@ public static class HomeTrackerMenu
         if (mine.Length == 0) return "Not found in your games";
         return string.Join(" · ", mine.Select(s => s.Link.GameLabel + s.State switch
         {
-            HomeLinkState.ChangedInGame => ": changed",
+            HomeLinkState.ChangedInGame => ": HOME behind",
+            HomeLinkState.HomeAhead => ": game behind",
+            HomeLinkState.Diverged => ": both changed",
             HomeLinkState.CopyNotFound => ": not found",
             HomeLinkState.WaitingForHome => ": waiting for HOME",
             HomeLinkState.Unconfirmed => ": to confirm",
@@ -141,6 +153,7 @@ public static class HomeTrackerMenu
             {
                 lines.Add($"{link.Link.GameLabel}{(link.Link.DocumentId == HomeLink.BankDocument ? "" : $", box {link.Link.Box + 1}")}: {StateText(link.State)}");
                 lines.AddRange(link.Changes.Select(c => "  · " + c.Text));
+                lines.AddRange(link.HomeSide.Select(c => "  · " + c.Text));
             }
 
             var options = new List<PadOption>
@@ -155,8 +168,12 @@ public static class HomeTrackerMenu
                     options.Add(new($"Confirm it is the one in {game}", IconPath: "check"));
                 if (link.State is not (HomeLinkState.CopyNotFound or HomeLinkState.NotInHome))
                     options.Add(new($"Compare with {game}", IconPath: "info"));
-                if (link.State == HomeLinkState.ChangedInGame)
-                    options.Add(new($"Build an updated copy from {game}…", IconPath: "update", Detail: "For a Switch game, to deposit into HOME again."));
+                if (link.State is HomeLinkState.HomeAhead or HomeLinkState.Diverged)
+                    options.Add(new($"Update the copy in {game} from HOME…", IconPath: "download",
+                        Detail: link.State == HomeLinkState.Diverged ? "HOME wins: its newer data goes into the game copy." : "HOME's newer data goes into the game copy."));
+                if (link.State is HomeLinkState.ChangedInGame or HomeLinkState.Diverged)
+                    options.Add(new($"Build an updated copy from {game}…", IconPath: "update",
+                        Detail: link.State == HomeLinkState.Diverged ? "The game wins: for a Switch game, to deposit into HOME." : "For a Switch game, to deposit into HOME again."));
                 options.Add(new($"Unlink {game}", IconPath: "unlink"));
             }
             options.Add(new("Link to a game Pokémon…", IconPath: "link", Detail: "When PKForge cannot tell it is the same one."));
@@ -181,6 +198,10 @@ public static class HomeTrackerMenu
                 }
                 else if (choice.StartsWith("Compare with", StringComparison.Ordinal) && target is not null) await CompareAsync(host, entry, target.Link);
                 else if (choice.StartsWith("Build an updated copy", StringComparison.Ordinal) && target is not null) await BuildUpdateAsync(host, target.Link, status);
+                else if (choice.StartsWith("Update the copy in", StringComparison.Ordinal) && target is not null)
+                {
+                    if (await UpdateGameAsync(host, target.Link, status)) await CheckAsync(host, status);
+                }
                 else if (choice.StartsWith("Unlink", StringComparison.Ordinal) && target is not null) service.Unlink(target.Link);
                 else if (choice == "Link to a game Pokémon…") await LinkManuallyAsync(host, entry, status);
                 else if (choice == "Forget this HOME Pokémon"
@@ -201,7 +222,9 @@ public static class HomeTrackerMenu
     private static string StateText(HomeLinkState state) => state switch
     {
         HomeLinkState.UpToDate => "up to date",
-        HomeLinkState.ChangedInGame => "changed since its HOME copy",
+        HomeLinkState.ChangedInGame => "changed since its HOME copy (HOME is behind)",
+        HomeLinkState.HomeAhead => "HOME's copy is newer (the game copy is behind)",
+        HomeLinkState.Diverged => "changed in the game and in HOME: choose which one wins",
         HomeLinkState.CopyNotFound => "not found in that save at the last check",
         HomeLinkState.NotInHome => "HOME no longer has it",
         HomeLinkState.WaitingForHome => "updated copy built, waiting for HOME",
@@ -289,6 +312,28 @@ public static class HomeTrackerMenu
         if (!await TransferPreviewPrompt.ConfirmAsync(host, preview, copy.Nickname, target.GameLabel)) return;
         var outcome = await service.SendUpdateAsync(link, copy, target);
         status(outcome.Success ? $"{outcome.Message} Deposit it into HOME from there; the next HOME read confirms it." : outcome.Message);
+    }
+
+    /// <summary>Shows what HOME's newer data brings to the game copy and what the game cannot take,
+    /// then writes it into the copy's own slot (a restore point first). True when it was written.</summary>
+    private static async Task<bool> UpdateGameAsync(Grid host, HomeLink link, Action<string> status)
+    {
+        var service = Service;
+        var (copy, game, applied, leftOut, refusal) = await service.PreviewGameUpdateAsync(link);
+        if (copy is null || game is null)
+        {
+            await PadMenu.ShowAsync(host, "Nothing to update", refusal ?? "The game copy could not be updated.", "OK");
+            return false;
+        }
+        var message = $"{service.Name(link.Tracker)} in {link.GameLabel}, box {game.Box + 1} slot {game.Slot + 1}, takes HOME's " +
+            string.Join(", ", applied) + "." +
+            (leftOut.Count > 0 ? "\n\nThe game cannot take: " + string.Join("; ", leftOut) + "." : "") +
+            "\n\nEverything else stays as the game has it (its held item, PID, where it was met). " +
+            (link.DocumentId == HomeLink.BankDocument ? "The Bank entry is replaced." : "A restore point of the save is kept first.");
+        if (!await PadMenu.ConfirmAsync(host, "Update from HOME?", message, "Update")) return false;
+        var (success, result) = await service.UpdateGameFromHomeAsync(link, copy, game);
+        status(result);
+        return success;
     }
 
     private static async Task LinkManuallyAsync(Grid host, HomeEntryInfo entry, Action<string> status)
