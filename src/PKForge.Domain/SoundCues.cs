@@ -52,7 +52,7 @@ public static class SoundCues
         [SoundCue.TextNext] = ["SEQ_SE_MESSAGE"],
         [SoundCue.ModeChange] = ["SEQ_SE_SYS_91"],
         [SoundCue.MenuOpen] = ["SEQ_SE_OPEN1"],
-        [SoundCue.BoxChange] = ["SEQ_SE_OPEN2"],
+        [SoundCue.BoxChange] = ["SEQ_SE_SELECT1"],
         [SoundCue.PickUp] = ["SEQ_SE_DECIDE5"],
         [SoundCue.PutDown] = ["SEQ_SE_DECIDE4"],
         [SoundCue.StorageEnter] = ["SEQ_SE_PC_LOGIN"],

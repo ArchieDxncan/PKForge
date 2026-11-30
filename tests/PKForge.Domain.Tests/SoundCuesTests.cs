@@ -13,6 +13,7 @@ public sealed class SoundCuesTests
         Assert.Equal(["mode-change", "SEQ_SE_SYS_91"], SoundCues.NamesFor(SoundCue.ModeChange));
         Assert.Equal(["back", "SEQ_SE_SYS_91"], SoundCues.NamesFor(SoundCue.Back));
         Assert.Equal(["text-next", "SEQ_SE_MESSAGE"], SoundCues.NamesFor(SoundCue.TextNext));
+        Assert.Equal(["box-change", "SEQ_SE_SELECT1"], SoundCues.NamesFor(SoundCue.BoxChange));
         Assert.Equal(["error", "SEQ_SE_BEEP", "SEQ_SE_MESSAGE"], SoundCues.NamesFor(SoundCue.Error));
         Assert.True(SoundCues.IsKnown("SEQ_SE_SAVE.wav"));
         Assert.True(SoundCues.IsKnown("seq_se_lvup.WAV"));
