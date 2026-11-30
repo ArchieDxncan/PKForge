@@ -52,3 +52,6 @@ dist/
 
 # Third-party code kept for reference while porting (not built)
 research/
+
+# Sound effects ripped from the games: the player imports them in Settings, they are never published.
+/sfx/

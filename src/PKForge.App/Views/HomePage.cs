@@ -876,6 +876,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         (new($"UI scale: {UiScaleSetting.Name(UiScaleSetting.Percent)}", IconPath: "compact", Detail: UiScaleSetting.Describe(UiScaleSetting.Percent)), Stay(CycleUiScaleAsync)),
         (new($"Storage screens: {StorageScreens.Name}", IconPath: "box",
             Detail: StorageScreens.Classic ? "The original Bank and game screens." : "Like Pokémon HOME: Bank left, game right."), Stay(CycleStorageScreensAsync)),
+        (new(SoundEffectsMenu.Summary, IconPath: "music", Detail: "Sounds for moving, choosing, picking up; your own sound files."),
+            Stay(() => SoundEffectsMenu.ShowAsync(_hostGrid, text => _viewModel.Status = text))),
         (new($"Held-item icons: {(BoxBadges.HeldItems ? "ON" : "OFF")}", IconPath: "box", Detail: "The badge on a boxed Pokémon holding an item."), Stay(ToggleHeldItemBadgesAsync)),
         (new(SecondScreenMode.UserOff ? "Second screen: OFF" : "Second screen: ON", IconPath: "compact", Detail: "OFF leaves the other screen free, for an emulator."), Stay(ToggleSecondScreenAsync)),
         (new($"Sprite packs (full pack {SpritePackDownloader.SizeHint})", IconPath: "download", Detail: "Download, resume or delete each pack."), Leave(() => DownloadSpritePackAsync(start: false))),

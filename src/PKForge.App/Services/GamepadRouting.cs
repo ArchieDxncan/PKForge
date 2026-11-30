@@ -33,6 +33,10 @@ public interface IPadPagingHandler : IPadHandler
     bool ShouldersRepeat => true;
 }
 
+/// <summary>A screen that plays its own sound effects for the pad (the storage screen: pick up,
+/// put down, the cursor modes). The router's own (move, confirm, back, page) are left out for it.</summary>
+public interface IPadSoundOwner;
+
 /// <summary>
 /// Routes physical buttons to the top-most visible screen. Pages push themselves in
 /// OnAppearing and remove themselves in OnDisappearing, so mapping is always per-screen
@@ -67,15 +71,33 @@ public sealed class GamepadRouter
     public bool Dispatch(PadButton button)
     {
         if (_stack.Count == 0) return false;
-        if (_stack[^1].OnPadButton(button)) return true;
+        var top = _stack[^1];
+        if (top.OnPadButton(button))
+        {
+            Sound(top, button);
+            return true;
+        }
         // The triggers were the shoulders before ZL/ZR existed: a screen that does not use
         // them still pages with them.
-        return button switch
+        var shoulder = button switch { PadButton.ZL => PadButton.L, PadButton.ZR => PadButton.R, _ => (PadButton?)null };
+        if (shoulder is not { } paging || !top.OnPadButton(paging)) return false;
+        Sound(top, paging);
+        return true;
+    }
+
+    /// <summary>The sound of a press a screen took: the cursor moving, a choice, going back, a page.</summary>
+    private static void Sound(IPadHandler handler, PadButton button)
+    {
+        if (handler is IPadSoundOwner) return;
+        var cue = button switch
         {
-            PadButton.ZL => _stack[^1].OnPadButton(PadButton.L),
-            PadButton.ZR => _stack[^1].OnPadButton(PadButton.R),
-            _ => false,
+            PadButton.Up or PadButton.Down or PadButton.Left or PadButton.Right => Domain.SoundCue.CursorMove,
+            PadButton.A => Domain.SoundCue.Confirm,
+            PadButton.B => Domain.SoundCue.Back,
+            PadButton.L or PadButton.R => Domain.SoundCue.BoxChange,
+            _ => (Domain.SoundCue?)null,
         };
+        if (cue is { } play) SoundEffects.Play(play);
     }
 
     /// <summary>True when the top-most screen pages with L/R (see <see cref="IPadPagingHandler"/>).</summary>

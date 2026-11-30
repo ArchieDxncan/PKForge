@@ -87,6 +87,7 @@ public sealed class PadMenu : IPadHandler
         _canvas.Touch += OnTouch;
         _overlay = Kit.AttachOverlay(host, _canvas);
         _router?.Push(this);
+        SoundEffects.Play(Domain.SoundCue.MenuOpen);
         PerfTrace.Log($"menu.open[{options.Length}]", watch);
         PerfTrace.UntilIdle($"menu.open[{options.Length}]", host.Dispatcher);
     }

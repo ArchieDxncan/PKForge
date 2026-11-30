@@ -20,6 +20,8 @@ public sealed class App : Application
     {
         base.OnStart();
         Music?.MaybeAutostart();
+        // The sound pack loads in the background, so the first sound plays as quickly as the rest.
+        Services.SoundEffects.Warm();
     }
 
     protected override void OnResume()

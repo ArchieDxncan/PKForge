@@ -27,7 +27,7 @@ namespace PKForge.App.Views;
 /// the cursor. Every move goes through the paths the classic screens use. The classic screens stay
 /// whole: the menus open them for the game's tools, the Bank's organizer and their full menus.
 /// </summary>
-public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
+public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwner
 {
     private const float HeaderDesignHeight = 72f;
 
@@ -245,9 +245,17 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
 
     private BoxBrowserViewModel Game => ((GameSide)_right).ViewModel;
 
+    // The PC sound plays when the screen opens, not each time it shows again after another page.
+    private bool _entered;
+
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        if (!_entered)
+        {
+            _entered = true;
+            SoundEffects.Play(SoundCue.StorageEnter);
+        }
         MusicMenu.Enter(MusicPlace.Bank);
         _services.GetService<GamepadRouter>()?.Push(this);
         if (_right is GameSide game) game.ViewModel.PropertyChanged += OnGameChanged;
@@ -329,7 +337,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             case PadButton.Y: _ = SwapAsync(); return true;
             case PadButton.B:
                 if (_held is not null) { PutBack(); return true; }
-                if (_rangeAnchor is not null) { _rangeAnchor = null; Repaint(); return true; }
+                if (_rangeAnchor is not null) { _rangeAnchor = null; SoundEffects.Play(SoundCue.Back); Repaint(); return true; }
+                SoundEffects.Play(SoundCue.StorageLeave);
                 _ = Navigation.PopAsync();
                 return true;
             case PadButton.Select: _ = HelpAsync(); return true;
@@ -341,7 +350,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
 
     private void MoveCursor(int dx, int dy)
     {
+        var was = _cursor;
         _cursor = PairedStorage.Step(_cursor, dx, dy, HasRight, ShowsParty(PairedSpot.Right));
+        if (_cursor != was) SoundEffects.Play(SoundCue.CursorMove);
         Repaint();
         LoadInfo();
     }
@@ -352,6 +363,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         if (mode == _mode) return;
         _mode = mode;
         _rangeAnchor = null;
+        SoundEffects.Play(SoundCue.ModeChange);
         Repaint();
     }
 
@@ -364,6 +376,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         var count = s.BoxCount - first;
         if (count <= 1) return;
         s.Box = ((s.Box - first + delta) % count + count) % count + first;
+        SoundEffects.Play(SoundCue.BoxChange);
         if (_cursor.Side == side && _cursor.InGrid && ShowsParty(side))
             _cursor = _cursor with { Slot = PairedStorage.PartyCell(_cursor.Slot % PairedStorage.Columns) };
         if (_rangeAnchor is { } anchor && anchor.Side == side) _rangeAnchor = null;
@@ -401,6 +414,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         }
         if (_cursor.Slot == PairedSpot.Banner && CanRename(_cursor.Side))
         {
+            SoundEffects.Play(SoundCue.Confirm);
             await RenameAsync(_cursor.Side);
             return;
         }
@@ -427,6 +441,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
                 if (_rangeAnchor is not { } anchor || anchor.Side != _cursor.Side || anchor.Box != side.Box)
                 {
                     _rangeAnchor = (_cursor.Side, side.Box, _cursor.Slot);
+                    SoundEffects.Play(SoundCue.Confirm);
                     Say("Move to the far corner, then A.");
                     Repaint();
                     return;
@@ -449,11 +464,13 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         var full = slots.Where(s => box[s].Species is not null).ToArray();
         if (full.Length == 0) { Repaint(); return; }
         _held = new Held(_cursor.Side, side.Box, full, [.. full.Select(s => box[s])], _cursor.Slot);
+        SoundEffects.Play(SoundCue.PickUp);
         Repaint();
     }
 
     private void PutBack()
     {
+        if (_held is not null) SoundEffects.Play(SoundCue.PutDown);
         _held = null;
         _hands[0].Reset();
         _hands[1].Reset();
@@ -476,6 +493,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         var to = Side(_cursor.Side);
         if (PairedStorage.Refusal(from.Kind, to.Kind) is { } refusal)
         {
+            SoundEffects.Play(SoundCue.Error);
             Say(refusal);
             return;
         }
@@ -488,13 +506,16 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         }
         if (PartyRefusal(held, to) is { } partyRule)
         {
+            SoundEffects.Play(SoundCue.Error);
             Say(partyRule);
             return;
         }
         _busy = true;
+        string? message = null;
+        var failed = false;
         try
         {
-            var message = held.Slots.Count == 1
+            message = held.Slots.Count == 1
                 ? await MoveOneAsync(held, from, to, to.Box, _cursor.Slot, swap)
                 : await MoveGroupAsync(held, from, to, to.Box, _cursor.Slot);
             if (message is not null) Say(message);
@@ -503,6 +524,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         {
             AppLog.Error("paired", "A move failed", error);
             Say(ErrorText.Plain(error));
+            failed = true;
         }
         finally
         {
@@ -516,6 +538,30 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             Repaint();
             LoadInfo();
         }
+        SoundEffects.Play(failed ? SoundCue.Error : MoveSound(held, from, to, message));
+    }
+
+    /// <summary>
+    /// The sound of a finished move: the save sound when a Pokémon crossed between the Bank and
+    /// a game (or came from HOME), the put-down sound within one side, the error sound when it
+    /// did not happen. Whether it moved is read from where it was lifted (HOME's never changes:
+    /// its word says).
+    /// </summary>
+    private SoundCue MoveSound(Held held, PairedSide from, PairedSide to, string? message)
+    {
+        var route = PairedStorage.Route(from.Kind, to.Kind);
+        bool landed;
+        if (route == PairedRoute.HomeToBank)
+            landed = message is not null && (message.Contains("HOME keeps its own", StringComparison.Ordinal)
+                || message.Contains("up to date with HOME", StringComparison.Ordinal));
+        else
+        {
+            var now = Side(held.Side).Slots(held.Box)[held.Slots[0]];
+            var was = held.Pokemon[0];
+            landed = now.Species != was.Species || now.Nickname != was.Nickname;
+        }
+        if (!landed) return SoundCue.Error;
+        return route is PairedRoute.GameToBank or PairedRoute.BankToGame or PairedRoute.HomeToBank ? SoundCue.Transfer : SoundCue.PutDown;
     }
 
     // ── The party's rules, as the games keep them ───────────────────────────
@@ -873,7 +919,10 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
                 break;
             case "Update from HOME…" when homeUpdate is not null:
                 if (await HomeTrackerMenu.UpdateGameAsync(_hostGrid, homeUpdate.Link, Say))
+                {
+                    SoundEffects.Play(SoundCue.LevelUp);
                     await HomeTrackerMenu.CheckAsync(_hostGrid, _ => { }); // the sync badges follow
+                }
                 break;
             case var compare when CompareFlow.Is(compare):
                 Say(await CompareFlow.ChooseAsync(_hostGrid, _sprites, () => FullSummary(bankEntry, session, gameBox, gameSlot),
@@ -1037,16 +1086,18 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         if (side.Kind == PairedSideKind.Bank && _bank.Entry(box, slot) is { } entry)
         {
             _bank.Bank.Remove(entry.Id);
+            SoundEffects.Play(SoundCue.Release);
             Say($"{name} was released.");
         }
         else if (side.Kind == PairedSideKind.Game)
         {
             var (gameBox, gameSlot) = GameSide.Engine(box, slot);
-            await Game.RunMutationAsync(session =>
+            var released = await Game.RunMutationAsync(session =>
             {
                 session.ReleaseSlot(gameBox, gameSlot);
                 return new GenerationOutcome(true, $"{name} was released.");
             }, slot, changeDescription: $"Release {name}", action: SaveAction.Release);
+            SoundEffects.Play(released ? SoundCue.Release : SoundCue.Error);
             Say(Game.Status);
         }
     }
@@ -1102,6 +1153,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
     private void OpenSpaces(int side)
     {
         _spaces[side] = true;
+        SoundEffects.Play(SoundCue.BoxChange);
         var box = Math.Max(0, Side(side).Box); // from the party: the first box
         _spacesPage[side] = box / PairedStorage.SlotsPerBox;
         _cursor = new PairedSpot(side, box % PairedStorage.SlotsPerBox);
@@ -1114,6 +1166,14 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         var count = Side(side).BoxCount;
         var pages = (count + PairedStorage.SlotsPerBox - 1) / PairedStorage.SlotsPerBox;
         int Clamp(int slot) => Math.Clamp(slot, 0, Math.Max(0, Math.Min(PairedStorage.SlotsPerBox, count - _spacesPage[side] * PairedStorage.SlotsPerBox) - 1));
+        SoundCue? sound = button switch
+        {
+            PadButton.Up or PadButton.Down or PadButton.Left or PadButton.Right => SoundCue.CursorMove,
+            PadButton.L or PadButton.R or PadButton.A => SoundCue.BoxChange,
+            PadButton.B => SoundCue.Back,
+            _ => null,
+        };
+        if (sound is { } cue) SoundEffects.Play(cue);
         switch (button)
         {
             case PadButton.Up: _cursor = _cursor with { Slot = Clamp(_cursor.Slot - PairedStorage.Columns) }; break;
@@ -1170,7 +1230,10 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             case "Change game…": await ChangeGameAsync(); break;
             case "Game tools…": await Navigation.PushAsync(_services.GetRequiredService<BoxBrowserPage>()); break;
             case "Bank tools…": await Navigation.PushAsync(_services.GetRequiredService<BankPage>()); break;
-            case "Leave": await Navigation.PopAsync(); break;
+            case "Leave":
+                SoundEffects.Play(SoundCue.StorageLeave);
+                await Navigation.PopAsync();
+                break;
         }
     }
 
@@ -1838,6 +1901,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
             return;
         }
         var again = _cursor == at;
+        if (!again) SoundEffects.Play(SoundCue.CursorMove);
         _cursor = at;
         Repaint();
         LoadInfo();
