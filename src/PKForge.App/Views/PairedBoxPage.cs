@@ -1283,7 +1283,6 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler
         canvas.DrawRect(bar, fill);
         using var font = new SKFont(BoxBrowserPage.PixelTypeface(), 30 * u);
         using var text = new SKPaint { Color = Pksm.Ink, IsAntialias = true };
-        canvas.DrawText("Pokémon", bar.Left + 32 * u, bar.MidY + font.Size * 0.35f, SKTextAlign.Left, font, text);
         var tab = 92 * u;
         var x0 = bar.MidX - tab * 1.5f;
         using var trigger = new SKFont(font.Typeface, 22 * u);
