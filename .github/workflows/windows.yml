@@ -82,9 +82,12 @@ jobs:
           retention-days: 7
 
   release:
-    # Only when every build above succeeded, and only for pushes to the Windows port's branch.
+    # Only when every build above succeeded, and only on the Windows port's branch: for a push, or
+    # a Release build run by hand from the Actions tab (when a push did not start a build).
     needs: [version, build]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/windows-port'
+    if: >-
+      github.ref == 'refs/heads/windows-port' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.configuration == 'Release'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
