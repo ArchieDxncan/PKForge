@@ -16,7 +16,7 @@ public sealed record PadOption(string Label, string? Glyph = null, Color? Accent
 /// its title on a banner tab, the choices on bands, the slanted chip as the cursor. The d-pad
 /// moves, A chooses, B leaves; a tap selects and a second tap on the same choice takes it.
 /// </summary>
-public sealed class PadMenu : IPadHandler
+public sealed class PadMenu : IPadHandler, IPadSoundChooser
 {
     private static readonly Dictionary<string, SKImage?> Icons = [];
 
@@ -155,6 +155,15 @@ public sealed class PadMenu : IPadHandler
             return;
         }
     }
+
+    /// <summary>A menu that shows text (a message, a question) sounds like text moving on when
+    /// answered or turned to its next page; a plain list of choices keeps the confirm sound.</summary>
+    public Domain.SoundCue? SoundFor(PadButton button) => button switch
+    {
+        PadButton.A when !string.IsNullOrWhiteSpace(_message) => Domain.SoundCue.TextNext,
+        PadButton.L or PadButton.R when _hits is { MessagePages: > 1 } => Domain.SoundCue.TextNext,
+        _ => null,
+    };
 
     public bool OnPadButton(PadButton button)
     {

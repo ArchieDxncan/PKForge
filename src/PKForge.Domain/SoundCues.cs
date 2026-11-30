@@ -7,8 +7,10 @@ public enum SoundCue
     CursorMove,
     /// <summary>A menu choice is confirmed (A).</summary>
     Confirm,
-    /// <summary>Back out of something (B).</summary>
+    /// <summary>Back out of something (B), the summary closing included.</summary>
     Back,
+    /// <summary>Text moves on: a message or question answered with A, or its next page.</summary>
+    TextNext,
     /// <summary>The storage screen's cursor mode changes (LT/RT).</summary>
     ModeChange,
     /// <summary>A menu or question opens.</summary>
@@ -23,7 +25,8 @@ public enum SoundCue
     StorageEnter,
     /// <summary>The storage screen closes.</summary>
     StorageLeave,
-    /// <summary>A Pokémon goes between the Bank and a game: a save is written by a transfer.</summary>
+    /// <summary>A save is written by a transfer (kept for moments other than putting a Pokémon down,
+    /// which always sounds the same wherever it lands).</summary>
     Transfer,
     /// <summary>A Pokémon grows: an update from HOME, an evolution.</summary>
     LevelUp,
@@ -43,10 +46,11 @@ public static class SoundCues
 {
     private static readonly Dictionary<SoundCue, string[]> Files = new()
     {
-        [SoundCue.CursorMove] = ["SEQ_SE_SYS_91"],
+        [SoundCue.CursorMove] = ["SEQ_SE_SELECT1"],
         [SoundCue.Confirm] = ["SEQ_SE_SELECT1"],
-        [SoundCue.Back] = ["SEQ_SE_MESSAGE"],
-        [SoundCue.ModeChange] = ["SEQ_SE_SELECT1"],
+        [SoundCue.Back] = ["SEQ_SE_SYS_91"],
+        [SoundCue.TextNext] = ["SEQ_SE_MESSAGE"],
+        [SoundCue.ModeChange] = ["SEQ_SE_SYS_91"],
         [SoundCue.MenuOpen] = ["SEQ_SE_OPEN1"],
         [SoundCue.BoxChange] = ["SEQ_SE_OPEN2"],
         [SoundCue.PickUp] = ["SEQ_SE_DECIDE5"],

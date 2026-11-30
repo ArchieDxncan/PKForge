@@ -37,6 +37,13 @@ public interface IPadPagingHandler : IPadHandler
 /// put down, the cursor modes). The router's own (move, confirm, back, page) are left out for it.</summary>
 public interface IPadSoundOwner;
 
+/// <summary>A screen that picks the sound of some presses itself (a message box: A moves the text on);
+/// asked before the press is handled, null leaves the router's own.</summary>
+public interface IPadSoundChooser
+{
+    Domain.SoundCue? SoundFor(PadButton button);
+}
+
 /// <summary>
 /// Routes physical buttons to the top-most visible screen. Pages push themselves in
 /// OnAppearing and remove themselves in OnDisappearing, so mapping is always per-screen
@@ -72,9 +79,11 @@ public sealed class GamepadRouter
     {
         if (_stack.Count == 0) return false;
         var top = _stack[^1];
+        var chosen = (top as IPadSoundChooser)?.SoundFor(button);
         if (top.OnPadButton(button))
         {
-            Sound(top, button);
+            if (chosen is { } own) SoundEffects.Play(own);
+            else Sound(top, button);
             return true;
         }
         // The triggers were the shoulders before ZL/ZR existed: a screen that does not use

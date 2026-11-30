@@ -542,9 +542,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     }
 
     /// <summary>
-    /// The sound of a finished move: the save sound when a Pokémon crossed between the Bank and
-    /// a game (or came from HOME), the put-down sound within one side, the error sound when it
-    /// did not happen. Whether it moved is read from where it was lifted (HOME's never changes:
+    /// The sound of a finished move: the put-down sound wherever it landed (as putting it back
+    /// where it was), the error sound when it did not happen. Whether it moved is read from where it was lifted (HOME's never changes:
     /// its word says).
     /// </summary>
     private SoundCue MoveSound(Held held, PairedSide from, PairedSide to, string? message)
@@ -560,8 +559,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             var was = held.Pokemon[0];
             landed = now.Species != was.Species || now.Nickname != was.Nickname;
         }
-        if (!landed) return SoundCue.Error;
-        return route is PairedRoute.GameToBank or PairedRoute.BankToGame or PairedRoute.HomeToBank ? SoundCue.Transfer : SoundCue.PutDown;
+        // Wherever it lands (another slot, the other side, back where it was) it sounds the same.
+        return landed ? SoundCue.PutDown : SoundCue.Error;
     }
 
     // ── The party's rules, as the games keep them ───────────────────────────
