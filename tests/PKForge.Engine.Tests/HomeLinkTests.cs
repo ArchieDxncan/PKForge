@@ -191,6 +191,36 @@ public sealed class HomeLinkTests
     }
 
     [Fact]
+    public void AnUpdateFromHomeRewritesAPartyMemberWhereItIsEvenInAFullParty()
+    {
+        var save = BlankSaveFile.Get(GameVersion.B, "ARCHIE", LanguageID.English);
+        using var session = new SaveEngineSession(save, null);
+        var black = BlackPidove();
+        // A full party: five others, and the Pidove third.
+        for (var i = 0; i < 6; i++)
+        {
+            var member = i == 2 ? black : BlackPidove(0x1000u + (uint)i);
+            var party = (PK5)member.Clone();
+            party.ResetPartyStats();
+            save.SetPartySlotAtIndex(party, i, EntityImportSettings.None);
+        }
+        Assert.Equal(6, save.PartyCount);
+
+        var export = session.ExportSlot(-1, 2);
+        var copy = HomeTracking.RefreshedGameCopy(PlayedInHome(black), export.Data, export.Format, out _, out _, out var refusal);
+        Assert.Null(refusal);
+        Assert.True(HomeTracking.WriteInPlace(session, -1, 2, copy!, out var why), why);
+
+        Assert.Equal(6, save.PartyCount); // nothing added, nothing refused
+        var updated = save.GetPartySlotAtIndex(2);
+        Assert.Equal(Tranquill, updated.Species);
+        Assert.Equal(30, updated.CurrentLevel);
+        Assert.Equal(black.PID, updated.PID);
+        Assert.Equal(6, updated.MetLocation); // its own met place stays
+        Assert.Equal(Pidove, save.GetPartySlotAtIndex(3).Species); // the others are untouched
+    }
+
+    [Fact]
     public void UpdatingTheGameCopyFromHomeKeepsWhatOnlyTheGameHasAndClearsTheChanges()
     {
         var black = BlackPidove();

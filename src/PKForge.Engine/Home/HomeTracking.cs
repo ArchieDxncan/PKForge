@@ -50,6 +50,33 @@ public static class HomeTracking
         return gameBytes.Length == refreshed.SIZE_STORED ? copy with { Data = copy.Data[..refreshed.SIZE_STORED] } : copy;
     }
 
+    /// <summary>
+    /// Writes an updated copy (<see cref="RefreshedGameCopy"/>) over the game copy in its own slot,
+    /// in a box or in the party, surgically. An import would add a party member to the end of the
+    /// party (refused when it is full, a second copy when it is not); this rewrites it where it is.
+    /// </summary>
+    public static bool WriteInPlace(ISaveEngineSession session, int box, int slot, HomeGameCopy copy, out string? refusal)
+    {
+        refusal = null;
+        if (session is not SaveEngineSession engine)
+        {
+            // A ROM hack's own session: boxes take an import in place; its party is left alone.
+            if (box != -1) return BankTransfers.TryImport(session, box, slot, copy.Data, out refusal, copy.Format);
+            refusal = "This game's party can't be updated here: put the Pokémon in a box first.";
+            return false;
+        }
+        var save = engine.SaveFile;
+        if (EntityBytes.Parse(copy.Data, copy.Format, save.Context) is not { Species: > 0 } pk || pk.GetType() != save.PKMType)
+        {
+            refusal = "The updated copy is not in this game's format.";
+            return false;
+        }
+        if (box == -1) pk.ResetPartyStats();
+        pk.RefreshChecksum();
+        engine.SetEntity(box, slot, pk);
+        return true;
+    }
+
     /// <summary>True when the game Pokémon is of the HOME Pokémon's evolution family.</summary>
     public static bool SameFamily(HomeEntity home, byte[] gameBytes, string? format) =>
         EntityBytes.Parse(gameBytes, format) is { Species: > 0 } pk && HomeMatcher.SameFamily(home.Pokemon, pk);

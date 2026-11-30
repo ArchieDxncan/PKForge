@@ -525,7 +525,8 @@ public sealed class HomeTrackerService(
             var here = session.ExportSlot(game.Box, game.Slot);
             if (HomeTracking.SoulOf(here.Data, here.Format) != link.Soul)
                 return (false, $"{name} moved in {save.GameLabel}: check again first.");
-            if (!TransferService.TryImport(session, game.Box, game.Slot, copy.Data, out var refusal, copy.Format))
+            // In its own slot: a party member is rewritten where it is, never added to the party.
+            if (!HomeTracking.WriteInPlace(session, game.Box, game.Slot, copy, out var refusal))
                 return (false, refusal ?? $"{save.GameLabel} would not take the updated {name}.");
             await transfer.WriteGameAsync(save, snapshot, session, $"Updated {name} from HOME", cancellationToken).ConfigureAwait(false);
         }
