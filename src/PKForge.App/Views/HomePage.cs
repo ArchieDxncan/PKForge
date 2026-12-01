@@ -537,7 +537,11 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         [
             ("all", new PadOption("All games", IconPath: "all")),
             ("release", new PadOption("Release order", IconPath: "calendar", Detail: "Every game, from the oldest release to the newest.")),
+            ("newest", new PadOption("Newest release first", IconPath: "calendar", Detail: "Every game, from the newest release to the oldest.")),
+            ("recent", new PadOption("Recently played", IconPath: "history", Detail: "The game whose save changed last comes first.")),
+            ("playtime", new PadOption("Most played", IconPath: "clock", Detail: "Longest play time first.")),
             ("az", new PadOption("Alphabetical (A-Z)", IconPath: "alpha")),
+            ("trainer", new PadOption("Trainer name (A-Z)", IconPath: "trainer", Detail: "By the name of each save's trainer.")),
             ("vanilla", new PadOption("Official games", IconPath: "game", Detail: "Retail cartridges only, no ROM hacks.")),
             ("hacks", new PadOption("ROM hacks", IconPath: "patch", Detail: "Saves you marked as a ROM hack, and CFRU hacks like Unbound or Radical Red.")),
             ("gb", new PadOption("Game Boy & Color (Gen I-II)", IconPath: "platform-gb")),
@@ -878,6 +882,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             Detail: StorageScreens.Classic ? "The original Bank and game screens." : "Like Pokémon HOME: Bank left, game right."), Stay(CycleStorageScreensAsync)),
         (new(SoundEffectsMenu.Summary, IconPath: "music", Detail: "Sounds for moving, choosing, picking up; your own sound files."),
             Stay(() => SoundEffectsMenu.ShowAsync(_hostGrid, text => _viewModel.Status = text))),
+        (new($"HOME badges in game and Bank boxes: {(BoxBadges.HomeSync ? "ON" : "OFF")}", IconPath: "storage",
+            Detail: "The HOME sync badge on Pokémon linked to HOME, outside HOME's own boxes."), Stay(ToggleHomeBadgesAsync)),
         (new($"Held-item icons: {(BoxBadges.HeldItems ? "ON" : "OFF")}", IconPath: "box", Detail: "The badge on a boxed Pokémon holding an item."), Stay(ToggleHeldItemBadgesAsync)),
         (new(SecondScreenMode.UserOff ? "Second screen: OFF" : "Second screen: ON", IconPath: "compact", Detail: "OFF leaves the other screen free, for an emulator."), Stay(ToggleSecondScreenAsync)),
         (new($"Sprite packs (full pack {SpritePackDownloader.SizeHint})", IconPath: "download", Detail: "Download, resume or delete each pack."), Leave(() => DownloadSpritePackAsync(start: false))),
@@ -1763,6 +1769,15 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         // The paired screen's Change game opens the next game the way Home does.
         StorageScreens.OpenGame = OpenSaveAsync;
         await Navigation.PushAsync(screen(services));
+    }
+
+    private Task ToggleHomeBadgesAsync()
+    {
+        BoxBadges.HomeSync = !BoxBadges.HomeSync;
+        _viewModel.Status = BoxBadges.HomeSync
+            ? "HOME badges: ON. Game and Bank Pokémon linked to HOME show whether they are in sync."
+            : "HOME badges: OFF outside HOME's own boxes.";
+        return Task.CompletedTask;
     }
 
     private Task ToggleHeldItemBadgesAsync()

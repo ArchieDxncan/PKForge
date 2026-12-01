@@ -1,9 +1,9 @@
 namespace PKForge.Domain;
 
 /// <summary>
-/// The Home shelf's filter keys ("all", "release", "az", "gen1".."gen9", a console bucket,
-/// "vanilla", "hacks"), their chip captions and what each lets through. Keys are persisted,
-/// so existing ones are never renamed.
+/// The Home shelf's filter keys ("all", the orders "release", "newest", "az", "recent",
+/// "playtime", "trainer", "gen1".."gen9", a console bucket, "vanilla", "hacks"), their chip
+/// captions and what each lets through. Keys are persisted, so existing ones are never renamed.
 /// </summary>
 public static class ShelfFilter
 {
@@ -11,7 +11,7 @@ public static class ShelfFilter
 
     private static readonly string[] Keys =
     [
-        "all", "release", "az", "vanilla", "hacks",
+        "all", "release", "az", "vanilla", "hacks", "recent", "newest", "playtime", "trainer",
         "gb", "gbmono", "gbc", "gba", "ds", "3ds", "switch",
         "gen1", "gen2", "gen3", "gen4", "gen5", "gen6", "gen7", "gen8", "gen9",
     ];
@@ -24,6 +24,10 @@ public static class ShelfFilter
     {
         "release" => "Release",
         "az" => "A-Z",
+        "recent" => "Recently played",
+        "newest" => "Newest first",
+        "playtime" => "Most played",
+        "trainer" => "Trainer",
         "vanilla" => "Vanilla",
         "hacks" => "ROM hacks",
         "gb" => "Game Boy",
@@ -88,6 +92,21 @@ public static class ShelfFilter
             or SaveFormat.RechargedYellow or SaveFormat.Quetzal or SaveFormat.SoulGold or SaveFormat.Expansion
             or SaveFormat.OriginHeartGold or SaveFormat.EliteRedux
             or SaveFormat.FireRedExtended or SaveFormat.CrystalAdvanceRedux;
+
+    /// <summary>A play time as the saves write it ("123:45", "123:45:06") in seconds; -1 when there is none.</summary>
+    public static long PlaySeconds(string? playTime)
+    {
+        if (string.IsNullOrWhiteSpace(playTime)) return -1;
+        var parts = playTime.Trim().Split(':');
+        if (parts.Length is < 2 or > 3) return -1;
+        long total = 0;
+        foreach (var part in parts)
+        {
+            if (!long.TryParse(part, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value)) return -1;
+            total = total * 60 + value;
+        }
+        return parts.Length == 2 ? total * 60 : total;
+    }
 
     private static string Roman(int n) => n switch
     {

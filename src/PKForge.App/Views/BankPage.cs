@@ -2108,6 +2108,16 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 if (_home.TrackerOf(entry.Id) is { } tracker && sync.TryGetValue(tracker, out var inSync))
                     StoragePaint.HomeSyncBadge(args.Surface.Canvas, layout.Cell(index), inSync, layout.Unit, slots[index].IsShiny);
         }
+        // The Bank's own boxes, when the setting is on: the badge on Pokémon linked to HOME.
+        else if (HomeBadges.For(Domain.HomeLink.BankDocument, _boxIndex,
+                     string.Join(",", _boxEntries.OrderBy(e => e.Key).Select(e => $"{e.Key}:{e.Value.Id}")), slots.Length,
+                     slot => _boxEntries.TryGetValue(slot, out var entry) ? (_bank.GetData(entry.Id), entry.Info.Format) : null) is { } badges)
+        {
+            var layout = BoxGridRenderer.StorageMetrics(new SKSize(args.Info.Width, args.Info.Height));
+            for (var i = 0; i < badges.Length; i++)
+                if (badges[i] is { } inSync && slots[i].Species is not null && carried?.Id != _boxEntries.GetValueOrDefault(i)?.Id)
+                    StoragePaint.HomeSyncBadge(args.Surface.Canvas, layout.Cell(i), inSync, layout.Unit, slots[i].IsShiny);
+        }
         // The side panel follows every repaint but the grid's own motion frames (the hop, the
         // hand's glide): those change nothing it shows, and it is the costlier of the two.
         if (panelDirty) _panel.InvalidateSurface();

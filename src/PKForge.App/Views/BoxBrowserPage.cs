@@ -5760,6 +5760,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         StopPartyPulse();
         BoxGridRenderer.Paint(args.Surface.Canvas, args.Info, _viewModel, _sprites, _theme, _frame.Request, _lockedSlots, _hand, BoxWallpaper(),
             _groupHeld ? _viewModel.MarkedCount : 0, _wellLayer);
+        PaintHomeBadges(args);
         PerfTrace.Since("open", "open.firstpaint");
         PerfTrace.Since("box", "box.switch.firstpaint");
         if ((_sprites as SpriteService)?.PendingLoads == 0)
@@ -5770,6 +5771,27 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     }
 
     private readonly WellLayer _wellLayer = new();
+
+    /// <summary>When the setting is on, the HOME sync badge on this box's Pokémon that are linked to HOME.</summary>
+    private void PaintHomeBadges(SKPaintSurfaceEventArgs args)
+    {
+        var box = _viewModel.BoxIndex;
+        if (!BoxBadges.HomeSync || box < 0 || _sessionsFor() is not { } session) return;
+        var slots = _viewModel.VisibleSlots;
+        var document = IPlatformApplication.Current?.Services.GetService<ISaveSessionService>()?.Current?.Document.DocumentId;
+        var count = BoxGridRenderer.Columns * BoxGridRenderer.Rows;
+        if (HomeBadges.For(document, box, _viewModel.MutationGeneration.ToString(System.Globalization.CultureInfo.InvariantCulture), count, slot =>
+            {
+                if (slot >= slots.Count || slots[slot].Species is null) return null;
+                var export = session.ExportSlot(box, slots[slot].Slot);
+                return (export.Data, export.Format);
+            }) is not { } badges) return;
+        var layout = BoxGridRenderer.StorageMetrics(new SKSize(args.Info.Width, args.Info.Height));
+        var carried = _viewModel.CarrySource is { } source && source.Box == box ? source.Slot : -1;
+        for (var i = 0; i < Math.Min(badges.Length, slots.Count); i++)
+            if (badges[i] is { } inSync && slots[i].Species is not null && slots[i].Slot != carried)
+                StoragePaint.HomeSyncBadge(args.Surface.Canvas, layout.Cell(i), inSync, layout.Unit, slots[i].IsShiny);
+    }
 
     /// <summary>Locked-mon badges for the current box; refreshed on box/mutation changes, never per frame.</summary>
     private void RefreshLockedSlots()

@@ -7,6 +7,15 @@ namespace PKForge.App.Services;
 public static class BoxBadges
 {
     private const string HeldItemsKey = "boxes.badge.helditem";
+    private const string HomeSyncKey = "boxes.badge.homesync";
+
+    /// <summary>True when game and Bank boxes show the HOME sync badge on Pokémon linked to HOME
+    /// (HOME's own boxes always do). Off by default.</summary>
+    public static bool HomeSync
+    {
+        get => Preferences.Default.Get(HomeSyncKey, false);
+        set => Preferences.Default.Set(HomeSyncKey, value);
+    }
 
     /// <summary>True when a Pokémon holding an item shows the item badge.</summary>
     public static bool HeldItems

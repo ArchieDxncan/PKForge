@@ -15,12 +15,18 @@ public sealed class ShelfFilterTests
     [InlineData("gbc", "gbc")]
     [InlineData("hacks", "hacks")]
     [InlineData("release", "release")]
+    [InlineData("recent", "recent")]
+    [InlineData("newest", "newest")]
+    [InlineData("playtime", "playtime")]
+    [InlineData("trainer", "trainer")]
     public void AStoredKeyIsKeptOnlyWhenKnown(string? stored, string expected) =>
         Assert.Equal(expected, ShelfFilter.Normalize(stored));
 
     [Theory]
     [InlineData("all", "All")]
     [InlineData("az", "A-Z")]
+    [InlineData("recent", "Recently played")]
+    [InlineData("playtime", "Most played")]
     [InlineData("gen4", "Gen IV")]
     [InlineData("gen9", "Gen IX")]
     [InlineData("gb", "Game Boy")]
@@ -147,5 +153,22 @@ public sealed class ShelfFilterTests
         var relink = DataTransfer.ToRelink([], archived);
 
         Assert.Equal([EmulatorKind.RetroArch], relink.Select(r => r.Kind));
+    }
+
+    [Theory]
+    [InlineData("123:45", 123 * 3600 + 45 * 60)]
+    [InlineData("123:45:06", 123 * 3600 + 45 * 60 + 6)]
+    [InlineData("0:05", 300)]
+    [InlineData(null, -1)]
+    [InlineData("", -1)]
+    [InlineData("12h", -1)]
+    public void APlayTimeReadsAsSeconds(string? text, long seconds) =>
+        Assert.Equal(seconds, ShelfFilter.PlaySeconds(text));
+
+    [Fact]
+    public void TheNewOrdersKeepEveryGameOnTheShelf()
+    {
+        foreach (var key in new[] { "recent", "newest", "playtime", "trainer" })
+            Assert.True(ShelfFilter.Matches(key, 3, "Pokémon Emerald", isRomHack: true), key);
     }
 }

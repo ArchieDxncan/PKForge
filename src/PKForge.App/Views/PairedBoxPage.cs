@@ -1622,6 +1622,22 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         }
         // HOME's own boxes: whether each Pokémon's game copy is in sync with it.
         if (side is HomeSide homeSide) PaintSyncBadges(canvas, layout, homeSide.View, side.Box, slots, held, index);
+        // A game's or the Bank's Pokémon linked to HOME, when the setting is on.
+        else if (side.Kind is PairedSideKind.Game or PairedSideKind.Bank)
+        {
+            var document = side.Kind == PairedSideKind.Bank ? HomeLink.BankDocument
+                : _services.GetService<ISaveSessionService>()?.Current?.Document.DocumentId;
+            var version = side is GameSide game
+                ? game.ViewModel.MutationGeneration.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : string.Join("|", slots.Select(s => $"{s.Species}:{s.Nickname}"));
+            var badges = HomeBadges.For(document, side.Box, version, slots.Length,
+                slot => slots[slot].Species is not null && side.Read(side.Box, slot) is { } mon ? (mon.Data, mon.Format) : null);
+            if (badges is not null)
+                for (var i = 0; i < badges.Length; i++)
+                    if (badges[i] is { } inSync && slots[i].Species is not null
+                        && !(held is { } lifted && lifted.Side == index && lifted.Box == side.Box && lifted.Slots.Contains(i)))
+                        StoragePaint.HomeSyncBadge(canvas, layout.Cell(i), inSync, layout.Unit, slots[i].IsShiny);
+        }
         // ⛔ on the Bank's Pokémon the game on the right cannot take.
         if (side.Kind == PairedSideKind.Bank && _right.Kind == PairedSideKind.Game)
             for (var i = 0; i < slots.Length; i++)

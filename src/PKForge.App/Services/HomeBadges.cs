@@ -1,0 +1,56 @@
+using PKForge.Domain;
+using PKForge.Engine.Home;
+
+namespace PKForge.App.Services;
+
+/// <summary>
+/// The HOME sync badge outside HOME's own boxes: on a game's or the Bank's Pokémon that is linked
+/// to a HOME Pokémon (green: in sync; amber: one side is behind). A Pokémon with no HOME link
+/// gets none. Each Pokémon is matched to its link by its identity (its "soul"), never by the
+/// slot the link last saw it in, so one moved since the last check still shows the right badge.
+/// Off by default (<see cref="BoxBadges.HomeSync"/>); the souls of a box are read once per
+/// version of that box and kept, never on every frame.
+/// </summary>
+public static class HomeBadges
+{
+    private static readonly Dictionary<string, bool?[]> Cache = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Each slot's badge (null: none) for one box of <paramref name="documentId"/> (a save's
+    /// document, or <see cref="HomeLink.BankDocument"/>). <paramref name="version"/> changes whenever
+    /// the box's Pokémon may have; <paramref name="read"/> gives a slot's bytes and format, or null
+    /// when it is empty. Null when the setting is off or nothing in that document is linked.
+    /// </summary>
+    public static bool?[]? For(string? documentId, int box, string version, int slots, Func<int, (byte[] Data, string? Format)?> read)
+    {
+        if (!BoxBadges.HomeSync || documentId is null) return null;
+        if (IPlatformApplication.Current?.Services.GetService<HomeTrackerService>() is not { } tracking) return null;
+        var statuses = tracking.Statuses;
+        var bySoul = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var status in statuses.Where(s => s.Link.DocumentId == documentId))
+        {
+            if (status.State == HomeLinkState.UpToDate) bySoul[status.Link.Soul] = true;
+            else if (status.State is HomeLinkState.ChangedInGame or HomeLinkState.HomeAhead or HomeLinkState.Diverged) bySoul[status.Link.Soul] = false;
+        }
+        if (bySoul.Count == 0) return null;
+
+        var key = $"{documentId}|{box}|{version}|{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(statuses)}";
+        if (Cache.TryGetValue(key, out var known)) return known;
+        var badges = new bool?[slots];
+        for (var slot = 0; slot < slots; slot++)
+        {
+            try
+            {
+                if (read(slot) is { } mon && HomeTracking.SoulOf(mon.Data, mon.Format) is { } soul && bySoul.TryGetValue(soul, out var inSync))
+                    badges[slot] = inSync;
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or IndexOutOfRangeException)
+            {
+                // An unreadable slot just has no badge.
+            }
+        }
+        if (Cache.Count > 16) Cache.Clear();
+        Cache[key] = badges;
+        return badges;
+    }
+}

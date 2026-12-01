@@ -441,7 +441,18 @@ public partial class SavePickerViewModel : ObservableObject
         groups = _filterKey switch
         {
             "release" => groups.OrderBy(ReleaseRank).ThenBy(g => g.DisplayName, StringComparer.OrdinalIgnoreCase),
+            "newest" => groups.OrderByDescending(ReleaseRank).ThenBy(g => g.DisplayName, StringComparer.OrdinalIgnoreCase),
             "az" => groups.OrderBy(g => g.DisplayName, StringComparer.OrdinalIgnoreCase),
+            // The cartridge's most recently written save; saves with no date go last.
+            "recent" => groups.OrderByDescending(g => g.Saves.Max(s => s.LastModified ?? DateTimeOffset.MinValue))
+                .ThenBy(g => g.DisplayName, StringComparer.OrdinalIgnoreCase),
+            // The longest of the cartridge's saves; saves with no play time go last.
+            "playtime" => groups.OrderByDescending(g => g.Saves.Max(s => ShelfFilter.PlaySeconds(s.PlayTime)))
+                .ThenBy(g => g.DisplayName, StringComparer.OrdinalIgnoreCase),
+            // By trainer name; a save with none goes last.
+            "trainer" => groups.OrderBy(g => string.IsNullOrWhiteSpace(g.TrainerName) ? 1 : 0)
+                .ThenBy(g => g.TrainerName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(g => g.DisplayName, StringComparer.OrdinalIgnoreCase),
             _ => groups.Where(g => ShelfFilter.Matches(_filterKey, g.Generation, g.GameLabel,
                 ShelfFilter.IsRomHack(g.Save.Identity, g.Save.Guess))),
         };
