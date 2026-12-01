@@ -51,9 +51,10 @@ public static class HomeDiff
             changes.Add(new(HomeChangeKind.Evolved,
                 $"Evolved{where}: {PokemonHistoryService.Name(other.Species)} → {PokemonHistoryService.Name(now.Species)}"));
 
+        // More EXP than the other copy is always ahead, whatever either had when they were linked:
+        // a copy already ahead then (linked after play, or followed to a new game) is still ahead.
         var growth = game.PersonalInfo.EXPGrowth;
-        var since = Math.Max(other.EXP, start?.Exp ?? 0);
-        if (now.EXP > since)
+        if (now.EXP > other.EXP)
         {
             var from = Experience.GetLevel(other.EXP, growth);
             var to = Experience.GetLevel(now.EXP, growth);

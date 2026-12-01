@@ -140,4 +140,33 @@ public sealed class HomeRoundTripTests
         black.CommitHistory();
         Assert.Contains(landed, trail.Group(home));
     }
+
+    [Fact]
+    public void AGameCopyAlreadyAheadWhenLinkedIsNotInSync()
+    {
+        // HOME has it at level 10; the game copy was played to 30 before PKForge linked them, so
+        // its starting point (the baseline) is already level 30.
+        var game = BlackPidove(0x12345678);
+        var home = ToHome(game);
+        game.CurrentLevel = 30;
+        game.RefreshChecksum();
+        var baseline = HomeMatcher.Baseline(game);
+
+        Assert.Contains(HomeDiff.Compare(home, game, baseline), c => c.Kind == HomeChangeKind.Level && c.Text.Contains("→ 30", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AHomeCopyAlreadyAheadWhenLinkedIsNotInSync()
+    {
+        // The other way round: HOME's copy is at 30 from the start, the game copy at 10.
+        var game = BlackPidove(0x12345678);
+        var played = (PK5)game.Clone();
+        played.CurrentLevel = 30;
+        played.RefreshChecksum();
+        var home = ToHome(played);
+        var homeAtLink = HomeTracking.HomeBaselineOf(home);
+
+        Assert.Contains(HomeDiff.CompareHome(home, game, homeAtLink), c => c.Kind == HomeChangeKind.Level);
+        Assert.Empty(HomeDiff.Compare(home, game, HomeMatcher.Baseline(game)));
+    }
 }
