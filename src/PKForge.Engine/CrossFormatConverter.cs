@@ -354,6 +354,8 @@ public static class CrossFormatConverter
                 pk.Nature = nature;
                 pk.Gender = gender;
             }
+            if (RestoreOriginalPid(gen34, nature, gender, abilityBits, abilitySlot))
+                return;
             if (PidFits(pk.PID, gen34, nature, gender, abilityBits))
                 return;
 
@@ -371,6 +373,34 @@ public static class CrossFormatConverter
             warnings.Add($"New PID generated: {Gen} ties nature, gender and ability to it, and the old one disagreed.");
             if (!fits && pk.IsShiny != src.IsShiny)
                 warnings.Add($"Shininess could not be kept alongside the nature and gender in {Gen}'s PID rules.");
+        }
+
+        /// <summary>
+        /// A Pokémon from Gen 3–5 that moved on (Poké Transporter) kept its original PID as its
+        /// encryption constant; the PID itself may have had a bit flipped for the newer shiny rule.
+        /// Going back to Gen 3–5, that original PID returns it exactly as it was there: its nature,
+        /// gender, ability and shininess, and the identity HOME knows it by. When only the ability
+        /// disagrees (changed since, by an Ability Capsule), the original PID still wins and the
+        /// ability is the one it had then. False when the original PID cannot be used.
+        /// </summary>
+        private bool RestoreOriginalPid(bool gen34, Nature nature, byte gender, uint abilityBits, int abilitySlot)
+        {
+            if (src.Format < 6 || src.Generation is < 3 or > 5) return false;
+            var original = src.EncryptionConstant;
+            if (original == 0) return false;
+            if (PidFits(original, gen34, nature, gender, abilityBits))
+            {
+                pk.PID = original;
+                return true;
+            }
+            var originalBits = gen34 ? original & 1 : original & 0x0001_0000;
+            // A hidden ability (slot 3) is not in the PID: it is never swapped for a PID's slot.
+            if (abilitySlot == 2 || originalBits == abilityBits || !PidFits(original, gen34, nature, gender, originalBits))
+                return false;
+            pk.PID = original;
+            pk.RefreshAbility(originalBits == 0 ? 0 : 1);
+            warnings.Add($"Its original PID is back, so it has the ability it had in {Gen} (now {AbilityLabel(pk.Ability)}).");
+            return true;
         }
 
         private bool PidFits(uint pid, bool gen34, Nature nature, byte gender, uint abilityBits)

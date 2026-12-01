@@ -234,20 +234,31 @@ public sealed class HomeTrackerService(
         var ambiguous = matches.Where(m => m.Kind == HomeMatchKind.Likely)
             .GroupBy(m => (m.Home, slots[m.Slot].DocumentId)).Where(g => g.Count() > 1)
             .SelectMany(g => g).ToHashSet();
+        var history = PokemonHistorySetting.Active();
         foreach (var (h, i, kind) in matches.Where(m => !ambiguous.Contains(m)))
         {
             var info = homes[h].Info;
             var slot = slots[i];
             var key = $"{HomeTracker.Key(info.Tracker)}|{slot.DocumentId}";
-            if (!linked.Add(key)) continue;
-            links.Add(new HomeLink(info.Tracker, slot.DocumentId, slot.GameLabel, slot.Soul, slot.Box, slot.Slot, kind, now,
+            var made = new HomeLink(info.Tracker, slot.DocumentId, slot.GameLabel, slot.Soul, slot.Box, slot.Slot, kind, now,
                 Confirmed: kind != HomeMatchKind.Likely, Baseline: HomeTracking.BaselineOf(slot.Data, slot.Format),
-                HomeAtLink: HomeTracking.HomeBaselineOf(homes[h].Entity!)));
+                HomeAtLink: HomeTracking.HomeBaselineOf(homes[h].Entity!));
+            if (!linked.Add(key))
+            {
+                // Linked here already: kept, unless its copy is gone and this is the Pokémon now.
+                var old = links.FindIndex(l => l.Key == key);
+                if (old < 0 || bySoul.ContainsKey((links[old].DocumentId, links[old].Soul))) continue;
+                links[old] = made;
+            }
+            else links.Add(made);
+            RememberHomeCopy(history, homes[h].Entity!, slot.Soul);
         }
+
+        var byTracker = homes.ToDictionary(h => h.Info.Tracker);
+        FollowTrails(links, linked, slots, bySoul, byTracker, history, now);
 
         var statuses = new List<HomeLinkStatus>();
         var updated = new List<HomeLink>();
-        var byTracker = homes.ToDictionary(h => h.Info.Tracker);
         foreach (var link in links)
         {
             var entry = entries.FirstOrDefault(e => e.Tracker == link.Tracker);
@@ -269,6 +280,87 @@ public sealed class HomeTrackerService(
         }
         store.UpdateLinks(_ => updated);
         return statuses;
+    }
+
+    /// <summary>
+    /// The links no identity check can make: a Pokémon PKForge converted from a linked one, or
+    /// from HOME's own copy (out of HOME into the Bank, then back to Emerald), which a conversion
+    /// gave a new identity. Its trail of identities (<see cref="IdentityTrails"/>, and Pokémon
+    /// History's records when that is on) leads to the HOME Pokémon. When the Pokémon moved rather
+    /// than was copied, the link it left behind (its copy no longer found) goes with it.
+    /// </summary>
+    private void FollowTrails(List<HomeLink> links, HashSet<string> linked, IReadOnlyList<HomeGameSlot> slots,
+        Dictionary<(string, string), HomeGameSlot> bySoul, Dictionary<ulong, (HomeEntryInfo Info, HomeEntity? Entity)> homes,
+        IPokemonHistoryStore? history, DateTimeOffset now)
+    {
+        var trackerOf = new Dictionary<string, ulong>(StringComparer.Ordinal);
+        foreach (var link in links) trackerOf.TryAdd(link.Soul, link.Tracker);
+        foreach (var (tracker, home) in homes)
+            if (HomeTracking.GameCopy(home.Entity!) is { } copy && HomeTracking.SoulOf(copy.Data, copy.Format) is { } soul)
+                trackerOf.TryAdd(soul, tracker);
+        var linkedHere = links.Select(l => (l.DocumentId, l.Soul)).ToHashSet();
+        var trail = IdentityTrails.Shared;
+
+        foreach (var slot in slots)
+        {
+            if (linkedHere.Contains((slot.DocumentId, slot.Soul))) continue;
+            var group = new HashSet<string>(trail.Group(slot.Soul), StringComparer.Ordinal);
+            try
+            {
+                if (history?.Find([slot.Soul]) is { } record) group.UnionWith(record.Souls);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            if (group.Count < 2) continue;
+            var found = group.Where(s => s != slot.Soul).Select(s => trackerOf.TryGetValue(s, out var t) ? t : (ulong?)null)
+                .FirstOrDefault(t => t is not null);
+            if (found is not { } tracker || !homes.TryGetValue(tracker, out var home)) continue;
+
+            var key = $"{HomeTracker.Key(tracker)}|{slot.DocumentId}";
+            var followed = new HomeLink(tracker, slot.DocumentId, slot.GameLabel, slot.Soul, slot.Box, slot.Slot, HomeMatchKind.Followed, now,
+                Baseline: HomeTracking.BaselineOf(slot.Data, slot.Format), HomeAtLink: HomeTracking.HomeBaselineOf(home.Entity!));
+            if (!linked.Add(key))
+            {
+                var old = links.FindIndex(l => l.Key == key);
+                if (old < 0 || bySoul.ContainsKey((links[old].DocumentId, links[old].Soul))) continue; // its copy is still there
+                links[old] = followed;
+            }
+            else links.Add(followed);
+            linkedHere.Add((slot.DocumentId, slot.Soul));
+            trackerOf.TryAdd(slot.Soul, tracker);
+            // Moved, not copied: the link where it was (its copy gone) is dropped.
+            links.RemoveAll(l => l.Tracker == tracker && l.Key != key && group.Contains(l.Soul) && !bySoul.ContainsKey((l.DocumentId, l.Soul)));
+            RememberHomeCopy(history, home.Entity!, slot.Soul);
+            AppLog.Info("home", $"Followed {Name(tracker)} to {slot.GameLabel}, box {slot.Box + 1} slot {slot.Slot + 1}");
+        }
+    }
+
+    /// <summary>
+    /// With Pokémon History on, HOME's copy joins the Pokémon's history as the copy it had in
+    /// HOME's game format (unless history already holds one): when it later goes back up to that
+    /// format, it gets back what HOME had (its tracker, met data, ribbons, marks) with its play
+    /// since on top, not a fresh conversion of the older game's copy.
+    /// </summary>
+    private static void RememberHomeCopy(IPokemonHistoryStore? history, HomeEntity home, string gameSoul)
+    {
+        if (history is null || HomeTracking.GameCopy(home) is not { } copy || HomeTracking.SoulOf(copy.Data, copy.Format) is not { } homeSoul) return;
+        try
+        {
+            string[] souls = [homeSoul, gameSoul];
+            // Already kept (every check after the first): nothing is written.
+            if (history.Find(souls) is { } known && known.DepartureFor(copy.Format) is not null && souls.All(known.Souls.Contains)) return;
+            history.Update(souls, record =>
+            {
+                var current = record ?? PokemonHistoryRecord.Start(souls, home.Pokemon.Species);
+                current = current with { Souls = [.. current.Souls.Concat(souls).Distinct(StringComparer.Ordinal)] };
+                return current.DepartureFor(copy.Format) is not null
+                    ? current
+                    : current with { Departures = [.. current.Departures, HistoryCopy.Of(copy.Format, "Pokémon HOME", DateTimeOffset.Now, copy.Data)] };
+            });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AppLog.Warn("home", $"HOME's copy could not join the Pokémon's history: {error.Message}");
+        }
     }
 
     // ── Not in HOME yet ──────────────────────────────────────────────────────

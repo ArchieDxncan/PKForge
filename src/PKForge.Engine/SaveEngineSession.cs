@@ -1584,11 +1584,13 @@ public sealed class SaveEngineSession : ISaveEngineSession
             }
             InsertParty(conversion.Entity, ImportReceived);
             QueueHistory(trip, conversion.Entity);
+            QueueTrail(imported, conversion.Entity);
             return conversion;
         }
         // Received, so the save's dex registers it the way the game would.
         _save.SetBoxSlotAtIndex(conversion.Entity, box, slot, ImportReceived);
         QueueHistory(trip, conversion.Entity);
+        QueueTrail(imported, conversion.Entity);
         return conversion;
     }
 
@@ -1612,8 +1614,31 @@ public sealed class SaveEngineSession : ISaveEngineSession
     /// <summary>The transfers waiting for this save's write, for tests and diagnostics.</summary>
     internal int PendingHistoryCount => _pendingHistory.Count;
 
+    /// <summary>Where this session notes a Pokémon's identities as it converts it (see <see cref="IIdentityTrail"/>).</summary>
+    public IIdentityTrail? Trail { get; set; }
+
+    private readonly List<(string From, string To)> _pendingTrail = [];
+
+    /// <summary>Holds "these two identities are one Pokémon" until the save that took it is written.
+    /// Gen 1–2 identities are left out: every Pokémon of one trainer shares one there.</summary>
+    private void QueueTrail(PKM from, PKM to)
+    {
+        if (!PokemonHistoryService.Covers(from) || !PokemonHistoryService.Covers(to)) return;
+        var (a, b) = (PokemonHistoryService.Soul(from), PokemonHistoryService.Soul(to));
+        if (a != b) _pendingTrail.Add((a, b));
+    }
+
     public void CommitHistory()
     {
+        if (_pendingTrail.Count > 0)
+        {
+            try { Trail?.Link(_pendingTrail); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // The trail is a convenience: it never stops the save itself from being written.
+            }
+            _pendingTrail.Clear();
+        }
         if (_pendingHistory.Count == 0) return;
         if (HistorySource?.Invoke() is { } store)
         {

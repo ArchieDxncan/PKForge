@@ -24,6 +24,9 @@ public enum HomeMatchKind
     Likely = 3,
     /// <summary>The player linked them by hand.</summary>
     Manual = 4,
+    /// <summary>PKForge made this copy from one already linked (or from HOME's own copy) by a
+    /// conversion that changed its identity: followed by the trail of identities it noted then.</summary>
+    Followed = 5,
 }
 
 /// <summary>What a link between a HOME Pokémon and its game copy says now.</summary>

@@ -47,7 +47,7 @@ public static class MauiProgram
                 fonts.AddFont("NDS12.ttf", "PixelUI");
             });
         // Pokémon History reaches every save session the engine opens, and only while it is on.
-        builder.Services.AddSingleton<ISaveEngine>(_ => new SaveEngine { History = Services.PokemonHistorySetting.Active });
+        builder.Services.AddSingleton<ISaveEngine>(_ => new SaveEngine { History = Services.PokemonHistorySetting.Active, Trail = Services.IdentityTrails.Shared });
         builder.Services.AddSingleton<IGameDataService, GameDataService>();
         builder.Services.AddSingleton<TrainerProfileStore>();
         builder.Services.AddSingleton<IGenerationOwnershipSettings>(sp => sp.GetRequiredService<TrainerProfileStore>());

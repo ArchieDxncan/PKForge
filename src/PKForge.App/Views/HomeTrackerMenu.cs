@@ -254,11 +254,14 @@ public static class HomeTrackerMenu
                 (entry.Box is { } box ? $" · HOME box {box + 1}" + (entry.Slot is { } slot ? $" slot {slot + 1}" : "") : ""),
                 entry.InLatestImport ? $"Tracker {entry.Key}" : $"Tracker {entry.Key} · not in HOME at the last full read",
             };
+            var shelf = ShelfSaves();
+            var history = PokemonHistorySetting.Active();
             foreach (var link in links)
             {
                 lines.Add($"{link.Link.GameLabel}{(link.Link.DocumentId == HomeLink.BankDocument ? "" : $", box {link.Link.Box + 1}")}: {StateText(link.State)}");
                 lines.AddRange(link.Changes.Select(c => "  · " + c.Text));
                 lines.AddRange(link.HomeSide.Select(c => "  · " + c.Text));
+                lines.AddRange(LinkStory(link.Link, shelf, history));
             }
 
             var options = new List<PadOption>
@@ -330,6 +333,27 @@ public static class HomeTrackerMenu
                 status(ErrorText.Plain(error));
             }
         }
+    }
+
+    /// <summary>
+    /// How a link came to be and what HOME keeps for it: a link followed through PKForge's own
+    /// transfers says so, Pokémon History (when on) gives the path it took, and a copy in an older
+    /// game says what HOME holds that the game cannot (and whether it comes back on the way up).
+    /// </summary>
+    private static IEnumerable<string> LinkStory(HomeLink link, IReadOnlyList<DetectedSave> shelf, IPokemonHistoryStore? history)
+    {
+        if (link.Match == HomeMatchKind.Followed)
+            yield return "  · followed: PKForge took it there, and it got a new identity on the way";
+        PokemonHistoryRecord? record = null;
+        try { record = history?.Find([link.Soul]); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        if (record?.GamesVisited() is { Count: > 1 } path)
+            yield return "  · its path: " + string.Join(" → ", path);
+        var generation = shelf.FirstOrDefault(s => s.DocumentId == link.DocumentId)?.Generation ?? 0;
+        if (generation is > 0 and < 8)
+            yield return history is null
+                ? "  · HOME keeps what this game can't hold (its HOME tracker, met date and place, newer ribbons and marks). Turn on Pokémon History to bring them back when it goes to a newer game."
+                : "  · HOME keeps what this game can't hold (its HOME tracker, met date and place, newer ribbons and marks); they come back when it goes to a newer game.";
     }
 
     private static string StateText(HomeLinkState state) => state switch

@@ -12,9 +12,13 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
     /// it on, else null. Unset (tests, tools), transfers behave exactly as they always have.</summary>
     public Func<IPokemonHistoryStore?>? History { get; init; }
 
+    /// <summary>Where the sessions note a Pokémon's identities as they convert it (always on); unset in tests and tools.</summary>
+    public IIdentityTrail? Trail { get; init; }
+
     private SaveEngineSession Attach(SaveEngineSession session)
     {
         session.HistorySource = History;
+        session.Trail = Trail;
         return session;
     }
 
