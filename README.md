@@ -1,6 +1,68 @@
 <p align="center"><img src="docs/images/logo-transparent.png" alt="PKForge" width="140" /></p>
 
-<p align="center"><b>A Pokémon save editor and bank for Android and Windows, with support for dual-screen handhelds.</b></p>
+<p align="center"><b>A Pokémon save editor and bank for Android and Windows, with support for dual-screen and Windows handhelds.</b></p>
+
+<p align="center">
+  <a href="https://github.com/ArchieDxncan/PKForge/releases/latest"><img src="https://img.shields.io/github/v/release/ArchieDxncan/PKForge?label=Download&color=2B4E95" alt="Download" /></a>
+  <a href="https://github.com/sofianeelhor/PKForge"><img src="https://img.shields.io/badge/Original-PKForge-2B4E95" alt="The original PKForge" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue" alt="License" /></a>
+</p>
+
+---
+
+This is a fork of [PKForge](https://github.com/sofianeelhor/PKForge) that brings it to
+Windows and Windows handhelds like the ROG Ally, with a storage screen laid out like
+Pokémon HOME, a HOME tracker that keeps your Pokémon linked wherever they go, and sound
+effects. Everything PKForge already does is still here: the original README follows below.
+
+Every successful build of this fork is published on its
+**[Releases](https://github.com/ArchieDxncan/PKForge/releases)** page, and the app's update
+check offers the newest one.
+
+## What's new in this fork
+
+- **Windows and Windows handhelds.** PKForge runs on Windows 10 and 11 as well as
+  Android, full screen and in handheld proportions, with the ROG Ally's controls (LT/RT,
+  LB/RB, View, Menu), any XInput controller, the keyboard or the mouse, and a live battery
+  indicator with its percentage.
+- **A storage screen like Pokémon HOME.** The Bank on the left, the open game (or HOME,
+  read only) on the right, one cursor that crosses between them. The triggers pick
+  **Swap**, **Normal** or **Range**, and the pointer takes that mode's colour; the bumpers
+  change box. Pick up a group and it keeps its shape on the way. The game's party is
+  there too, Box Spaces shows every box at a glance, and tapping a box's name renames it.
+  The Normal menu has Compare, Poképark, Duplicate, Copy to Bank, Export, and More
+  options for everything the classic screens offer. The classic screens stay a setting
+  away.
+- **A Bank view.** The Bank card opens one Bank box with the classic Bank's side panel
+  beside it, with the same cursor and controls.
+- **A bigger Bank.** The Bank starts with 100 boxes and still adds more when they fill.
+- **Pokémon HOME tracker.** Browse your HOME boxes in the Bank's screen, see which
+  Pokémon are not in HOME yet, and see at a glance which ones are in sync: a green badge
+  when the game copy and HOME's agree, an amber one when one side is behind. Settings ›
+  Look and feel can show the badge on game and Bank Pokémon too, only on those linked to
+  HOME. **Update from HOME** brings HOME's newer level, moves, EVs, evolution and
+  nickname into the game copy in its own slot, the party included, and keeps what only
+  the game copy has: its met date and place, PID, held item and ball.
+- **HOME links that survive the trip back.** Taking a Pokémon from HOME back to the game
+  it came from gives it its original PID again, so HOME still knows it. Every transfer
+  PKForge makes notes who the Pokémon was before, so its HOME link follows it from the
+  Bank to any game. With Pokémon History on, it gets back what HOME had when it returns
+  to a newer game: its tracker, met data, ribbons and marks.
+- **Sync you can trust.** A copy is only in sync when it really matches HOME's: more
+  levels, a later evolution, new moves or more EVs on either side always show, and HOME
+  is never left "ahead" for something an update cannot bring.
+- **Sound effects.** Add your own sound pack in Settings › Look and feel › Sound effects
+  (WAV files named as in the DS games, like `SEQ_SE_DECIDE4.wav`). Moving, choosing, menus,
+  picking up and putting down, changing box and the PC turning on each play their own
+  sound, at once. The files are copied into the app and never shipped with it.
+- **More ways to sort your games.** Home's filter adds Newest release first, Recently
+  played, Most played and Trainer name.
+- **Held-item icons.** Turn the held-item badge on boxed Pokémon off in Settings › Look
+  and feel.
+
+---
+
+# The original PKForge
 
 <p align="center">
   <a href="https://discord.gg/bMtzZmTDfu"><img src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
@@ -8,8 +70,6 @@
   <a href="https://github.com/sofianeelhor/PKForge/wiki"><img src="https://img.shields.io/badge/Wiki-Read%20the%20manual-2B4E95" alt="Wiki" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue" alt="License" /></a>
 </p>
-
----
 
 A Pokémon save editor and cross-generation Bank for Android, tuned for dual-screen
 handhelds like the AYN Thor.
