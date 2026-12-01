@@ -23,8 +23,8 @@ public static class HomeTracking
         EntityBytes.Parse(bytes, format) is { Species: > 0 } pk ? PokemonHistoryService.Soul(pk) : null;
 
     /// <summary>What HOME's copy has that the game copy lacks (changes made on the Switch).</summary>
-    public static IReadOnlyList<HomeChange> HomeChanges(HomeEntity home, byte[] gameBytes, string? format, HomeBaseline? homeAtLink) =>
-        EntityBytes.Parse(gameBytes, format) is { Species: > 0 } pk ? HomeDiff.CompareHome(home, pk, homeAtLink) : [];
+    public static IReadOnlyList<HomeChange> HomeChanges(HomeEntity home, byte[] gameBytes, string? format, HomeBaseline? homeAtLink, HomeBaseline? baseline = null) =>
+        EntityBytes.Parse(gameBytes, format) is { Species: > 0 } pk ? HomeDiff.CompareHome(home, pk, homeAtLink, baseline) : [];
 
     /// <summary>HOME's copy now, in the terms its changes are measured in (<see cref="HomeLink.HomeAtLink"/>).</summary>
     public static HomeBaseline HomeBaselineOf(HomeEntity home) => HomeMatcher.Baseline(home.ToGameFormat() ?? home.Pokemon);
@@ -87,8 +87,8 @@ public static class HomeTracking
     public static HomeMatchKind? Match(HomeEntity home, byte[] gameBytes, string? format) =>
         EntityBytes.Parse(gameBytes, format) is { Species: > 0 } pk ? HomeMatcher.Match(home, pk) : null;
 
-    public static IReadOnlyList<HomeChange> Changes(HomeEntity home, byte[] gameBytes, string? format, HomeBaseline? baseline) =>
-        EntityBytes.Parse(gameBytes, format) is { Species: > 0 } pk ? HomeDiff.Compare(home, pk, baseline) : [];
+    public static IReadOnlyList<HomeChange> Changes(HomeEntity home, byte[] gameBytes, string? format, HomeBaseline? baseline, HomeBaseline? homeAtLink = null) =>
+        EntityBytes.Parse(gameBytes, format) is { Species: > 0 } pk ? HomeDiff.Compare(home, pk, baseline, homeAtLink) : [];
 
     /// <summary>
     /// The updated copy for HOME in <paramref name="target"/>'s format (a Switch save), built from

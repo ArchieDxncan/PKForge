@@ -169,4 +169,53 @@ public sealed class HomeRoundTripTests
         Assert.Contains(HomeDiff.CompareHome(home, game, homeAtLink), c => c.Kind == HomeChangeKind.Level);
         Assert.Empty(HomeDiff.Compare(home, game, HomeMatcher.Baseline(game)));
     }
+
+    [Fact]
+    public void MovesAndEvsAlreadyAheadWhenLinkedStillShow()
+    {
+        var game = BlackPidove(0x12345678);
+        var home = ToHome(game);
+        // Played before the link: a new move, EVs and a level; its baseline is that played copy.
+        game.Move2 = (ushort)Move.QuickAttack;
+        game.EV_SPE = 60;
+        game.CurrentLevel = 20;
+        game.RefreshChecksum();
+        var baseline = HomeMatcher.Baseline(game);
+        var homeAtLink = HomeTracking.HomeBaselineOf(home);
+
+        var changes = HomeDiff.Compare(home, game, baseline, homeAtLink);
+        Assert.Contains(changes, c => c.Kind == HomeChangeKind.Moves && c.Text.Contains("Quick Attack", StringComparison.Ordinal));
+        Assert.Contains(changes, c => c.Kind == HomeChangeKind.EffortValues && c.Text.Contains("Spe +60", StringComparison.Ordinal));
+        Assert.Empty(HomeDiff.CompareHome(home, game, homeAtLink, baseline));
+    }
+
+    [Fact]
+    public void AMoveDifferenceNobodyMadeIsTheConversionsNotPlay()
+    {
+        // Same EXP, neither copy changed since the link, but their moves differ (as a conversion
+        // can leave them): neither side is behind.
+        var game = BlackPidove(0x12345678);
+        var home = ToHome(game);
+        game.Move2 = (ushort)Move.Growl;
+        game.RefreshChecksum();
+
+        Assert.Empty(HomeDiff.Compare(home, game, HomeMatcher.Baseline(game), HomeTracking.HomeBaselineOf(home)));
+        Assert.Empty(HomeDiff.CompareHome(home, game, HomeTracking.HomeBaselineOf(home), HomeMatcher.Baseline(game)));
+    }
+
+    [Fact]
+    public void WhatAnUpdateCannotBringNeverLeavesHomeAhead()
+    {
+        // On the Switch since the link: a ribbon, and a nickname too long for a Gen 5 game.
+        var game = BlackPidove(0x12345678);
+        var atLink = HomeTracking.HomeBaselineOf(ToHome(game));
+        var home = ToHome(game, pk8 =>
+        {
+            pk8.RibbonChampionGalar = true;
+            pk8.IsNicknamed = true;
+            pk8.Nickname = "Featherstorm";
+        });
+
+        Assert.Empty(HomeDiff.CompareHome(home, game, atLink, HomeMatcher.Baseline(game)));
+    }
 }

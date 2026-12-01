@@ -268,8 +268,8 @@ public sealed class HomeTrackerService(
             IReadOnlyList<HomeChange> homeChanges = [];
             if (slot is not null && byTracker.TryGetValue(link.Tracker, out var home))
             {
-                changes = HomeTracking.Changes(home.Entity!, slot.Data, slot.Format, link.Baseline);
-                homeChanges = HomeTracking.HomeChanges(home.Entity!, slot.Data, slot.Format, link.HomeAtLink);
+                changes = HomeTracking.Changes(home.Entity!, slot.Data, slot.Format, link.Baseline, link.HomeAtLink);
+                homeChanges = HomeTracking.HomeChanges(home.Entity!, slot.Data, slot.Format, link.HomeAtLink, link.Baseline);
                 // A link from before HOME's own changes were followed starts following them now.
                 current = current with { HomeAtLink = current.HomeAtLink ?? HomeTracking.HomeBaselineOf(home.Entity!) };
             }
