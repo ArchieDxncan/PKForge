@@ -154,7 +154,9 @@ public static class PokemonHistoryService
             restored.EV_SPA = plain.EV_SPA; restored.EV_SPD = plain.EV_SPD; restored.EV_SPE = plain.EV_SPE;
             kept.Add("EVs");
         }
-        if (baseline is not null && (now.Nickname != baseline.Nickname || now.IsNicknamed != baseline.IsNicknamed))
+        // A real nickname change only: a name that is just the species' own (renamed by an evolution
+        // in the game) is not one.
+        if (baseline is not null && (now.IsNicknamed != baseline.IsNicknamed || (now.IsNicknamed && now.Nickname != baseline.Nickname)))
         {
             restored.IsNicknamed = plain.IsNicknamed;
             restored.Nickname = plain.Nickname;
