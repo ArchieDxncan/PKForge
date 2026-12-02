@@ -5789,8 +5789,8 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         var layout = BoxGridRenderer.StorageMetrics(new SKSize(args.Info.Width, args.Info.Height));
         var carried = _viewModel.CarrySource is { } source && source.Box == box ? source.Slot : -1;
         for (var i = 0; i < Math.Min(badges.Length, slots.Count); i++)
-            if (badges[i] is { } inSync && slots[i].Species is not null && slots[i].Slot != carried)
-                StoragePaint.HomeSyncBadge(args.Surface.Canvas, layout.Cell(i), inSync, layout.Unit, slots[i].IsShiny);
+            if (badges[i] is { } state && slots[i].Species is not null && slots[i].Slot != carried)
+                StoragePaint.HomeSyncBadge(args.Surface.Canvas, layout.Cell(i), state, layout.Unit, slots[i].IsShiny);
     }
 
     /// <summary>Locked-mon badges for the current box; refreshed on box/mutation changes, never per frame.</summary>

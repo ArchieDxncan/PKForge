@@ -310,13 +310,13 @@ public static class HomeTrackerMenu
                 else if (choice.StartsWith("Confirm it is", StringComparison.Ordinal) && target is not null)
                 {
                     service.Confirm(target.Link);
-                    await CheckAsync(host, status);
+                    await service.RefreshAsync(target.Link.Tracker);
                 }
                 else if (choice.StartsWith("Compare with", StringComparison.Ordinal) && target is not null) await CompareAsync(host, entry, target.Link);
                 else if (choice.StartsWith("Build an updated copy", StringComparison.Ordinal) && target is not null) await BuildUpdateAsync(host, target.Link, status);
                 else if (choice.StartsWith("Update the copy in", StringComparison.Ordinal) && target is not null)
                 {
-                    if (await UpdateGameAsync(host, target.Link, status)) await CheckAsync(host, status);
+                    await UpdateGameAsync(host, target.Link, status); // its sync is worked out again as it is written
                 }
                 else if (choice.StartsWith("Unlink", StringComparison.Ordinal) && target is not null) service.Unlink(target.Link);
                 else if (choice == "Link to a game Pokémon…") await LinkManuallyAsync(host, entry, status);
@@ -498,7 +498,7 @@ public static class HomeTrackerMenu
         var index = Array.FindIndex(options, o => o.Label == choice);
         if (index < 0) return;
         service.LinkManually(entry, candidates[index]);
-        await CheckAsync(host, status);
+        await service.RefreshAsync(entry.Tracker);
     }
 
     // ── Reading HOME and the games ───────────────────────────────────────────

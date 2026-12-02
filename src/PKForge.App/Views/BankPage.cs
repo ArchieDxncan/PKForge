@@ -2105,8 +2105,8 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             var sync = PairedBoxPage.HomeSyncStates(IPlatformApplication.Current!.Services);
             var layout = BoxGridRenderer.StorageMetrics(new SKSize(args.Info.Width, args.Info.Height));
             foreach (var (index, entry) in _boxEntries)
-                if (_home.TrackerOf(entry.Id) is { } tracker && sync.TryGetValue(tracker, out var inSync))
-                    StoragePaint.HomeSyncBadge(args.Surface.Canvas, layout.Cell(index), inSync, layout.Unit, slots[index].IsShiny);
+                if (_home.TrackerOf(entry.Id) is { } tracker && sync.TryGetValue(tracker, out var state))
+                    StoragePaint.HomeSyncBadge(args.Surface.Canvas, layout.Cell(index), state, layout.Unit, slots[index].IsShiny);
         }
         // The Bank's own boxes, when the setting is on: the badge on Pokémon linked to HOME.
         else if (HomeBadges.For(Domain.HomeLink.BankDocument, _boxIndex,
@@ -2115,8 +2115,8 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         {
             var layout = BoxGridRenderer.StorageMetrics(new SKSize(args.Info.Width, args.Info.Height));
             for (var i = 0; i < badges.Length; i++)
-                if (badges[i] is { } inSync && slots[i].Species is not null && carried?.Id != _boxEntries.GetValueOrDefault(i)?.Id)
-                    StoragePaint.HomeSyncBadge(args.Surface.Canvas, layout.Cell(i), inSync, layout.Unit, slots[i].IsShiny);
+                if (badges[i] is { } state && slots[i].Species is not null && carried?.Id != _boxEntries.GetValueOrDefault(i)?.Id)
+                    StoragePaint.HomeSyncBadge(args.Surface.Canvas, layout.Cell(i), state, layout.Unit, slots[i].IsShiny);
         }
         // The side panel follows every repaint but the grid's own motion frames (the hop, the
         // hand's glide): those change nothing it shows, and it is the costlier of the two.

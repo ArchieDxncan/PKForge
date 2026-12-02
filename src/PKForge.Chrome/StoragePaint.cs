@@ -366,51 +366,84 @@ public static class StoragePaint
     }
 
     /// <summary>
-    /// The HOME sync badge in the shiny star's corner (left of the star on a shiny): a
-    /// green disc with two turning arrows when the game copy and HOME's copy agree, an amber one
-    /// with "!" when one of them is behind the other.
+    /// The HOME sync badge, pixel art in the pointer's style (a dark rim, a drop shadow, a light
+    /// top edge), in the shiny star's corner, or just left of the star on a shiny: a white H for
+    /// HOME in a circle that is green when the game copy and HOME's agree, amber when the game copy
+    /// is newer (HOME is behind), blue when HOME's is newer (the game copy is behind), red when both
+    /// changed.
     /// </summary>
-    public static void HomeSyncBadge(SKCanvas c, SKRect cell, bool inSync, float unit, bool shiny = false)
+    public static void HomeSyncBadge(SKCanvas c, SKRect cell, HomeSync state, float unit, bool shiny = false)
     {
-        var r = 13f * unit;
-        // In the shiny star's place (the cell's top-right corner); on a shiny, just left of its star.
-        var center = new SKPoint(cell.Right - 22f * unit - (shiny ? 30f * unit : 0f), cell.Top + 18f * unit);
-        using var disc = Fill(inSync ? new SKColor(0x3C, 0xC8, 0x6E) : new SKColor(0xF2, 0xA6, 0x26));
-        using var rim = new SKPaint { Color = SKColors.White, IsStroke = true, StrokeWidth = 2f * unit, IsAntialias = true };
-        c.DrawCircle(center, r, disc);
-        c.DrawCircle(center, r, rim);
-        using var pen = new SKPaint
+        var px = 2.5f * unit;
+        var size = SyncDisc.Length * px;
+        var right = cell.Right - 9f * unit - (shiny ? 30f * unit : 0f);
+        var left = right - size;
+        var top = cell.Top + 5f * unit;
+        var fill = state switch
         {
-            Color = SKColors.White, IsStroke = true, StrokeWidth = 2.6f * unit, IsAntialias = true, StrokeCap = SKStrokeCap.Round,
+            HomeSync.InSync => new SKColor(0x3C, 0xC8, 0x6E),
+            HomeSync.HomeBehind => new SKColor(0xF2, 0xA6, 0x26),
+            HomeSync.GameBehind => new SKColor(0x3A, 0x8C, 0xF5),
+            _ => new SKColor(0xE8, 0x3A, 0x48),
         };
-        if (!inSync)
-        {
-            c.DrawLine(center.X, center.Y - r * 0.5f, center.X, center.Y + r * 0.12f, pen);
-            c.DrawPoint(center.X, center.Y + r * 0.48f, pen);
-            return;
-        }
-        // Two arcs turning round each other, each with its arrowhead: the sync mark.
-        var arc = SKRect.Inflate(new SKRect(center.X, center.Y, center.X, center.Y), r * 0.55f, r * 0.55f);
-        using (var path = new SKPath())
-        {
-            path.AddArc(arc, 200, 130);
-            c.DrawPath(path, pen);
-        }
-        using (var path = new SKPath())
-        {
-            path.AddArc(arc, 20, 130);
-            c.DrawPath(path, pen);
-        }
-        void Head(float degrees)
-        {
-            var a = degrees * MathF.PI / 180f;
-            var tip = new SKPoint(center.X + MathF.Cos(a) * r * 0.55f, center.Y + MathF.Sin(a) * r * 0.55f);
-            c.DrawLine(tip.X, tip.Y, tip.X - r * 0.32f, tip.Y - r * 0.05f, pen);
-            c.DrawLine(tip.X, tip.Y, tip.X - r * 0.05f, tip.Y - r * 0.32f, pen);
-        }
-        Head(330);
-        Head(150);
+        var glyph = SyncH;
+        using var shadow = new SKPaint { Color = SKColors.Black.WithAlpha(90) };
+        using var rim = Fill(PointerRim);
+        using var body = Fill(fill);
+        using var light = Fill(PksmPaint.Mix(fill, SKColors.White, 0.45f));
+        using var dark = Fill(PksmPaint.Mix(fill, SKColors.Black, 0.18f));
+        using var ink = Fill(SKColors.White);
+        void Pixel(int x, int y, float dx, float dy, SKPaint paint) =>
+            c.DrawRect(SKRect.Create(left + dx + x * px, top + dy + y * px, px, px), paint);
+        for (var y = 0; y < SyncDisc.Length; y++)
+            for (var x = 0; x < SyncDisc[y].Length; x++)
+                if (SyncDisc[y][x] != '0') Pixel(x, y, 1.5f * unit, 2f * unit, shadow);
+        for (var y = 0; y < SyncDisc.Length; y++)
+            for (var x = 0; x < SyncDisc[y].Length; x++)
+            {
+                var code = SyncDisc[y][x];
+                if (code == '0') continue;
+                var gy = y - 2;
+                var gx = x - 2;
+                var inGlyph = gy >= 0 && gy < glyph.Length && gx >= 0 && gx < glyph[gy].Length && glyph[gy][gx] == '1';
+                Pixel(x, y, 0, 0, code switch
+                {
+                    '1' => rim,
+                    _ when inGlyph => ink,
+                    '3' => light,
+                    '4' => dark,
+                    _ => body,
+                });
+            }
     }
+
+    // The badge's disc: '1' rim, '2' body, '3' its light top edge, '4' its shaded foot.
+    private static readonly string[] SyncDisc =
+    [
+        "00011111000",
+        "00133332100",
+        "01332222210",
+        "13322222221",
+        "13222222221",
+        "12222222221",
+        "12222222241",
+        "12222222241",
+        "01222222410",
+        "00124444100",
+        "00011111000",
+    ];
+
+    // The glyph, 7×7, laid on the disc from its third row and column: '1' is white. H for HOME.
+    private static readonly string[] SyncH =
+    [
+        "0000000",
+        "0110110",
+        "0110110",
+        "0111110",
+        "0110110",
+        "0110110",
+        "0000000",
+    ];
 
     /// <summary>
     /// A Showdown box icon standing on the cell's ground line, 4.5× at unit 1, lifted when
@@ -452,4 +485,17 @@ public static class StoragePaint
             }
         return right < left ? SKRectI.Empty : new SKRectI(left, top, right + 1, bottom + 1);
     }
+}
+
+/// <summary>Where a HOME Pokémon and its game copies stand (see <see cref="StoragePaint.HomeSyncBadge"/>).</summary>
+public enum HomeSync
+{
+    /// <summary>The copies agree.</summary>
+    InSync,
+    /// <summary>A game copy is newer: HOME is behind.</summary>
+    HomeBehind,
+    /// <summary>HOME's copy is newer: the game copy is behind.</summary>
+    GameBehind,
+    /// <summary>Both changed since they last agreed.</summary>
+    Diverged,
 }

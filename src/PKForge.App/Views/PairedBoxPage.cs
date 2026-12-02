@@ -259,6 +259,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         MusicMenu.Enter(MusicPlace.Bank);
         _services.GetService<GamepadRouter>()?.Push(this);
         if (_right is GameSide game) game.ViewModel.PropertyChanged += OnGameChanged;
+        if (_services.GetService<HomeTrackerService>() is { } tracking) tracking.Changed += OnHomeSyncChanged;
         _right.Refresh();
         _cannotGo.Clear();
         _monPanel?.Forget(); // an edit made on another screen shows here
@@ -281,8 +282,12 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         MusicMenu.Leave(MusicPlace.Bank);
         _services.GetService<GamepadRouter>()?.Remove(this);
         _factTimer?.Stop();
+        if (_services.GetService<HomeTrackerService>() is { } tracking) tracking.Changed -= OnHomeSyncChanged;
         if (_right is GameSide game) game.ViewModel.PropertyChanged -= OnGameChanged;
     }
+
+    /// <summary>A HOME check or one Pokémon's refresh finished: the sync badges follow.</summary>
+    private void OnHomeSyncChanged() => MainThread.BeginInvokeOnMainThread(Repaint);
 
     private void OnGameChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -920,7 +925,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                 if (await HomeTrackerMenu.UpdateGameAsync(_hostGrid, homeUpdate.Link, Say))
                 {
                     SoundEffects.Play(SoundCue.LevelUp);
-                    await HomeTrackerMenu.CheckAsync(_hostGrid, _ => { }); // the sync badges follow
+                    // The sync badges follow: the update worked its sync out again as it was written.
                 }
                 break;
             case var compare when CompareFlow.Is(compare):
@@ -1634,9 +1639,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                 slot => slots[slot].Species is not null && side.Read(side.Box, slot) is { } mon ? (mon.Data, mon.Format) : null);
             if (badges is not null)
                 for (var i = 0; i < badges.Length; i++)
-                    if (badges[i] is { } inSync && slots[i].Species is not null
+                    if (badges[i] is { } state && slots[i].Species is not null
                         && !(held is { } lifted && lifted.Side == index && lifted.Box == side.Box && lifted.Slots.Contains(i)))
-                        StoragePaint.HomeSyncBadge(canvas, layout.Cell(i), inSync, layout.Unit, slots[i].IsShiny);
+                        StoragePaint.HomeSyncBadge(canvas, layout.Cell(i), state, layout.Unit, slots[i].IsShiny);
         }
         // ⛔ on the Bank's Pokémon the game on the right cannot take.
         if (side.Kind == PairedSideKind.Bank && _right.Kind == PairedSideKind.Game)
@@ -1714,27 +1719,22 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             if (slots[i].Species is null) continue;
             if (held is { } h && h.Side == index && h.Box == box && h.Slots.Contains(i)) continue;
             if (!entries.TryGetValue(i, out var entry)) continue;
-            if (view.TrackerOf(entry.Id) is { } tracker && sync.TryGetValue(tracker, out var inSync))
-                StoragePaint.HomeSyncBadge(canvas, layout.Cell(i), inSync, layout.Unit, slots[i].IsShiny);
+            if (view.TrackerOf(entry.Id) is { } tracker && sync.TryGetValue(tracker, out var state))
+                StoragePaint.HomeSyncBadge(canvas, layout.Cell(i), state, layout.Unit, slots[i].IsShiny);
         }
     }
 
     /// <summary>
-    /// Each linked HOME Pokémon's sync, from the last check: true when every game copy agrees with
-    /// HOME, false when any is behind (or ahead of) it. Pokémon with no link, or only links still to
-    /// confirm or whose copy is gone, are left out: they get no badge.
+    /// Each linked HOME Pokémon's sync, from the last check (see <see cref="HomeBadges.Combine"/>).
+    /// Pokémon with no link, or only links still to confirm or whose copy is gone, are left out:
+    /// they get no badge.
     /// </summary>
-    internal static IReadOnlyDictionary<ulong, bool> HomeSyncStates(IServiceProvider services)
+    internal static IReadOnlyDictionary<ulong, HomeSync> HomeSyncStates(IServiceProvider services)
     {
         var statuses = services.GetService<HomeTrackerService>()?.Statuses ?? [];
-        var result = new Dictionary<ulong, bool>();
+        var result = new Dictionary<ulong, HomeSync>();
         foreach (var group in statuses.GroupBy(s => s.Link.Tracker))
-        {
-            var behind = group.Any(s => s.State is HomeLinkState.ChangedInGame or HomeLinkState.HomeAhead or HomeLinkState.Diverged);
-            var agrees = group.Any(s => s.State == HomeLinkState.UpToDate);
-            if (behind) result[group.Key] = false;
-            else if (agrees) result[group.Key] = true;
-        }
+            if (HomeBadges.Combine(group.Select(s => s.State)) is { } state) result[group.Key] = state;
         return result;
     }
 

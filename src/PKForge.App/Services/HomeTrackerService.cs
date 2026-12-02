@@ -261,25 +261,72 @@ public sealed class HomeTrackerService(
         var updated = new List<HomeLink>();
         foreach (var link in links)
         {
-            var entry = entries.FirstOrDefault(e => e.Tracker == link.Tracker);
             bySoul.TryGetValue((link.DocumentId, link.Soul), out var slot);
-            var current = slot is null ? link : link with { Box = slot.Box, Slot = slot.Slot, GameLabel = slot.GameLabel };
-            IReadOnlyList<HomeChange> changes = [];
-            IReadOnlyList<HomeChange> homeChanges = [];
-            if (slot is not null && byTracker.TryGetValue(link.Tracker, out var home))
-            {
-                changes = HomeTracking.Changes(home.Entity!, slot.Data, slot.Format, link.Baseline, link.HomeAtLink);
-                homeChanges = HomeTracking.HomeChanges(home.Entity!, slot.Data, slot.Format, link.HomeAtLink, link.Baseline);
-                // A link from before HOME's own changes were followed starts following them now.
-                current = current with { HomeAtLink = current.HomeAtLink ?? HomeTracking.HomeBaselineOf(home.Entity!) };
-            }
-            // A built update that HOME's copy now differs from is no longer waited on.
-            if (current.UpdateHash is { } waiting && entry is not null && waiting != entry.Hash) current = current with { UpdateHash = null };
-            updated.Add(current);
-            statuses.Add(new(current, HomeTracker.StateOf(current, entry, slot is not null, changes.Count, homeChanges.Count), changes, now, homeChanges));
+            var status = StatusOf(link, entries.FirstOrDefault(e => e.Tracker == link.Tracker), slot,
+                byTracker.TryGetValue(link.Tracker, out var home) ? home.Entity : null, now);
+            updated.Add(status.Link);
+            statuses.Add(status);
         }
         store.UpdateLinks(_ => updated);
         return statuses;
+    }
+
+    /// <summary>One link's state from its copy as read now (<paramref name="slot"/>, null when it was not
+    /// found) and HOME's copy. The status carries the link as it should be kept: where the copy is now.</summary>
+    private static HomeLinkStatus StatusOf(HomeLink link, HomeEntryInfo? entry, HomeGameSlot? slot, HomeEntity? home, DateTimeOffset now)
+    {
+        var current = slot is null ? link : link with { Box = slot.Box, Slot = slot.Slot, GameLabel = slot.GameLabel };
+        IReadOnlyList<HomeChange> changes = [];
+        IReadOnlyList<HomeChange> homeChanges = [];
+        if (slot is not null && home is not null)
+        {
+            changes = HomeTracking.Changes(home, slot.Data, slot.Format, link.Baseline, link.HomeAtLink);
+            homeChanges = HomeTracking.HomeChanges(home, slot.Data, slot.Format, link.HomeAtLink, link.Baseline);
+            // A link from before HOME's own changes were followed starts following them now.
+            current = current with { HomeAtLink = current.HomeAtLink ?? HomeTracking.HomeBaselineOf(home) };
+        }
+        // A built update that HOME's copy now differs from is no longer waited on.
+        if (current.UpdateHash is { } waiting && entry is not null && waiting != entry.Hash) current = current with { UpdateHash = null };
+        return new(current, HomeTracker.StateOf(current, entry, slot is not null, changes.Count, homeChanges.Count), changes, now, homeChanges);
+    }
+
+    /// <summary>
+    /// Works out one HOME Pokémon's links again at once, after something changed them (a copy made,
+    /// an update from HOME, a link confirmed): only its own copies are read (the Bank, or the one save
+    /// each link points at), not every game, so its badges and its card say so straight away.
+    /// </summary>
+    public async Task RefreshAsync(ulong tracker, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var entry = store.Entries().FirstOrDefault(e => e.Tracker == tracker);
+            var home = Entity(tracker);
+            var now = DateTimeOffset.UtcNow;
+            var fresh = new List<HomeLinkStatus>();
+            foreach (var link in store.Links().Where(l => l.Tracker == tracker))
+            {
+                HomeGameSlot? slot = null;
+                try { slot = await FindCopyAsync(link, cancellationToken).ConfigureAwait(false); }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    AppLog.Warn("home", $"{link.GameLabel} could not be read for {Name(tracker)}: {error.Message}");
+                }
+                var status = StatusOf(link, entry, slot, home, now);
+                store.SaveLink(status.Link);
+                fresh.Add(status);
+            }
+            Publish([.. Statuses.Where(s => s.Link.Tracker != tracker), .. fresh]);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            // The next check works it out: a refresh never stops what it follows.
+            AppLog.Warn("home", $"{Name(tracker)}'s sync could not be refreshed: {error.Message}");
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     /// <summary>
@@ -475,6 +522,7 @@ public sealed class HomeTrackerService(
             store.SaveLink(new HomeLink(entry.Tracker, target.DocumentId, target.GameLabel, soul, outcome.Box, outcome.Slot,
                 HomeMatchKind.Copied, DateTimeOffset.UtcNow, Baseline: HomeTracking.BaselineOf(landed.Data, landed.Format),
                 HomeAtLink: HomeTracking.HomeBaselineOf(home)));
+        await RefreshAsync(entry.Tracker, cancellationToken).ConfigureAwait(false);
         return outcome;
     }
 
@@ -494,10 +542,14 @@ public sealed class HomeTrackerService(
             store.SaveLink(new HomeLink(entry.Tracker, HomeLink.BankDocument, "Bank", soul, added.Box, added.Slot,
                 HomeMatchKind.Copied, DateTimeOffset.UtcNow, Baseline: HomeTracking.BaselineOf(copy.Data, copy.Format),
                 HomeAtLink: HomeTracking.HomeBaselineOf(home)));
+        _ = RefreshAsync(entry.Tracker);
         return added;
     }
 
-    public void Confirm(HomeLink link) => store.SaveLink(link with { Confirmed = true });
+    public void Confirm(HomeLink link)
+    {
+        store.SaveLink(link with { Confirmed = true });
+    }
 
     public void Unlink(HomeLink link)
     {
@@ -507,10 +559,12 @@ public sealed class HomeTrackerService(
     }
 
     /// <summary>Links a game Pokémon to a HOME Pokémon by hand (the player's word).</summary>
-    public void LinkManually(HomeEntryInfo entry, HomeGameSlot slot) =>
+    public void LinkManually(HomeEntryInfo entry, HomeGameSlot slot)
+    {
         store.SaveLink(new HomeLink(entry.Tracker, slot.DocumentId, slot.GameLabel, slot.Soul, slot.Box, slot.Slot,
             HomeMatchKind.Manual, DateTimeOffset.UtcNow, Baseline: HomeTracking.BaselineOf(slot.Data, slot.Format),
             HomeAtLink: Entity(entry.Tracker) is { } home ? HomeTracking.HomeBaselineOf(home) : null));
+    }
 
     /// <summary>The game copy a link points at, read fresh; null when it is not in its save any more.</summary>
     public async Task<HomeGameSlot?> FindCopyAsync(HomeLink link, CancellationToken cancellationToken = default)
@@ -575,7 +629,10 @@ public sealed class HomeTrackerService(
     {
         var outcome = await transfer.SendToGameAsync(copy.Data, copy.Nickname, target, cancellationToken, copy.Format).ConfigureAwait(false);
         if (outcome.Success && store.Entries().FirstOrDefault(e => e.Tracker == link.Tracker) is { } entry)
+        {
             store.SaveLink(link with { UpdateHash = entry.Hash });
+            await RefreshAsync(link.Tracker, cancellationToken).ConfigureAwait(false);
+        }
         return outcome;
     }
 
@@ -629,6 +686,7 @@ public sealed class HomeTrackerService(
                 HomeAtLink = HomeTracking.HomeBaselineOf(home),
             });
         AppLog.Info("home", $"Updated {name} in {link.GameLabel} from HOME");
+        await RefreshAsync(link.Tracker, cancellationToken).ConfigureAwait(false);
         return (true, $"{name} in {link.GameLabel} is up to date with HOME.");
     }
 
