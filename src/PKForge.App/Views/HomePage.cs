@@ -936,6 +936,12 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             (new(Services.HaXMode.IsOn ? "HaX mode: ON" : "HaX mode: OFF", IconPath: "hax", Detail: "ON lets pickers offer any option, even illegal ones."), Stay(ToggleHaXAsync)),
             (new(Services.PokemonHistorySetting.IsOn ? "Pokémon History: ON" : "Pokémon History: OFF", IconPath: "history",
                 Detail: "ON returns a Pokémon's old data when it comes back."), Stay(TogglePokemonHistoryAsync)),
+            (new(Services.TransferPreviewPrompt.WarnForOlderGames ? "Warn before sending to older games: ON" : "Warn before sending to older games: OFF",
+                IconPath: "reverse", Detail: "ON shows what a Pokémon loses going back to an older game, before it goes."), Stay(() =>
+            {
+                Services.TransferPreviewPrompt.WarnForOlderGames = !Services.TransferPreviewPrompt.WarnForOlderGames;
+                return Task.CompletedTask;
+            })),
             (new(trainerProfiles.UseCurrentTrainerForGeneration ? "Generated Pokémon obey trainer: ON" : "Generated Pokémon obey trainer: OFF", IconPath: "profile",
                 Detail: "ON gives new Pokémon the open save's trainer."), Stay(() =>
             {

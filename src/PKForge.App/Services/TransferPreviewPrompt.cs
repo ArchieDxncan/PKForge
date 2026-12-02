@@ -14,6 +14,19 @@ public static class TransferPreviewPrompt
 {
     private const int MaxChangeLines = 8;
     private const int MaxWarningLines = 8;
+    private const string WarnOlderKey = "transfer.warn_older";
+    private const string DontAsk = "Send, don't ask again";
+
+    /// <summary>
+    /// True (the default) when a send to an older game shows its preview and warnings first.
+    /// Off, a backwards transfer goes ahead without them (the send's own "Move to…?" still asks).
+    /// Settings › Editing turns it back on.
+    /// </summary>
+    public static bool WarnForOlderGames
+    {
+        get => Preferences.Default.Get(WarnOlderKey, true);
+        set => Preferences.Default.Set(WarnOlderKey, value);
+    }
 
     /// <summary>
     /// Shows <paramref name="preview"/> and asks whether to send. True when the user
@@ -31,6 +44,7 @@ public static class TransferPreviewPrompt
         }
 
         var detail = preview.Preview;
+        if (detail.Backwards && !WarnForOlderGames) return true;
         var lines = new List<string> { $"{nickname} → {targetLabel}", string.Empty, detail.Verdict };
         if (detail.Warnings.Count > 0)
         {
@@ -50,7 +64,13 @@ public static class TransferPreviewPrompt
         }
         var risky = detail.Legality == TransferLegality.Illegal || detail.Backwards;
         var send = risky ? "Send anyway" : "Send";
-        var choice = await PadMenu.ShowAsync(host, "Transfer preview", string.Join('\n', lines), send, "Cancel");
+        string[] options = detail.Backwards ? [send, DontAsk, "Cancel"] : [send, "Cancel"];
+        var choice = await PadMenu.ShowAsync(host, "Transfer preview", string.Join('\n', lines), options);
+        if (choice == DontAsk)
+        {
+            WarnForOlderGames = false;
+            return true;
+        }
         return choice == send;
     }
 }
