@@ -476,6 +476,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
         _secondaryShowCts = null;
         App.Resumed -= Resume; App.Suspended -= Suspend;
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Remove(this);
+        _walking.Unpin(nameof(PokeparkPage));
         if (WidgetDirty) _ = PublishWidgetAsync();
         IPlatformApplication.Current?.Services.GetService<PokeparkJournalState>()?.Clear();
         _secondClaim?.Release();
@@ -593,6 +594,8 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
         SelectResident(Math.Min(_selected, _scene.Residents.Count - 1));
         UpdateStatus();
         UpdateJournal();
+        // The residents' sheets stay in memory while the park is open, whatever else loads.
+        _walking.Pin(nameof(PokeparkPage), _scene.Residents.Select(mon => (mon.Species, mon.Form, mon.Shiny)));
         foreach (var mon in _scene.Residents)
         {
             _sprites.Warm(mon.Species, mon.Form, mon.Shiny, AssetsLoaded);

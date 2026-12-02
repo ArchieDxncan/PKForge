@@ -75,6 +75,9 @@ public static class PokeparkWidgetPublisher
             : [];
 
         // The sprites come from the park's own sheets (cached on disk once the park has shown them).
+        // The widget's residents stay in memory (the next update replaces this pin), so a sheet
+        // is never thrown out while the widget waits for its poses.
+        walking.Pin("widget", roster.Select(mon => (mon.Species, mon.Form, mon.Shiny)));
         var waits = new List<Task>();
         foreach (var mon in roster)
         {
