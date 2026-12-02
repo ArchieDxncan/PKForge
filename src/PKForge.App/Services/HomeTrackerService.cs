@@ -98,9 +98,12 @@ public sealed class HomeTrackerService(
 
     /// <summary>
     /// Reads HOME's boxes off the Switch (sys-botbase over Wi-Fi), with their exact places. A read
-    /// of every box also marks the HOME Pokémon that are no longer there. Returns (read, new or changed).
+    /// of every box also marks the HOME Pokémon that are no longer there, but only when every slot
+    /// holding something could be read: a Pokémon in a slot PKForge cannot read (a record larger or
+    /// newer than it knows) is still in HOME, and must not be taken for gone. Returns (read, new or
+    /// changed, slots holding something that could not be read).
     /// </summary>
-    public async Task<(int Read, int Changed, string HomeVersion)> ReadSwitchAsync(string host, int firstBox, int lastBox,
+    public async Task<(int Read, int Changed, string HomeVersion, int Unreadable)> ReadSwitchAsync(string host, int firstBox, int lastBox,
         IProgress<string>? progress = null, CancellationToken cancellationToken = default)
     {
         SwitchHost = host;
@@ -109,6 +112,7 @@ public sealed class HomeTrackerService(
         await client.ConnectAsync(host, cancellationToken: cancellationToken).ConfigureAwait(false);
         var read = new List<(HomeEntryInfo, byte[])>();
         var now = DateTimeOffset.UtcNow;
+        var unreadable = 0;
         for (var box = firstBox; box <= lastBox; box++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -119,12 +123,17 @@ public sealed class HomeTrackerService(
                 var record = data.AsSpan(slot * HomeOffsets.SlotSize, HomeOffsets.SlotSize);
                 if (HomeEntity.Read(record) is { Tracker: not 0 } home)
                     read.Add((home.Describe(box, slot, HomeSource.Switch, now), home.Decrypted));
+                else if (!HomeEntity.IsEmptySlot(record))
+                {
+                    unreadable++;
+                    AppLog.Warn("home", $"HOME box {box + 1} slot {slot + 1} holds a Pokémon PKForge cannot read (record version {BitConverter.ToUInt16(record[..2])}).");
+                }
             }
         }
-        var whole = firstBox == 0 && lastBox == HomeOffsets.BoxCount - 1;
+        var whole = firstBox == 0 && lastBox == HomeOffsets.BoxCount - 1 && unreadable == 0;
         var changed = await Task.Run(() => store.Import(read, whole), cancellationToken).ConfigureAwait(false);
-        AppLog.Info("home", $"Read {read.Count} Pokémon off HOME {client.HomeVersion} (boxes {firstBox + 1}-{lastBox + 1}, {changed} new or changed)");
-        return (read.Count, changed, client.HomeVersion);
+        AppLog.Info("home", $"Read {read.Count} Pokémon off HOME {client.HomeVersion} (boxes {firstBox + 1}-{lastBox + 1}, {changed} new or changed, {unreadable} unreadable)");
+        return (read.Count, changed, client.HomeVersion, unreadable);
     }
 
     public HomeEntity? Entity(ulong tracker) => store.Record(tracker) is { } bytes ? HomeEntity.Read(bytes) : null;

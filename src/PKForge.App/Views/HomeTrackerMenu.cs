@@ -559,9 +559,11 @@ public static class HomeTrackerMenu
         var overlay = LoadingOverlay.Show(host, "Reading HOME", "Nothing is written to the Switch.");
         try
         {
-            var (read, changed, version) = await service.ReadSwitchAsync(address.Trim(), span.First, span.Last,
+            var (read, changed, version, unreadable) = await service.ReadSwitchAsync(address.Trim(), span.First, span.Last,
                 new Progress<string>(text => overlay.Report(text, 0.5)), overlay.Cancellation.Token);
-            status($"HOME {version}: {read} Pokémon read, {changed} new or changed.");
+            status(unreadable == 0
+                ? $"HOME {version}: {read} Pokémon read, {changed} new or changed."
+                : $"HOME {version}: {read} Pokémon read, {changed} new or changed. {unreadable} could not be read, so none were marked as gone from HOME.");
         }
         catch (OperationCanceledException) { status("Reading HOME stopped."); return; }
         catch (Exception error) when (error is IOException or InvalidOperationException or NotSupportedException or System.Net.Sockets.SocketException)

@@ -60,6 +60,11 @@ public sealed class HomeEntity
     /// Reads one HOME record (a dump file, or one slot of a live box read; trailing bytes past
     /// the record are ignored). Null when the bytes are an empty slot or not a HOME Pokémon.
     /// </summary>
+    /// <summary>True when a HOME slot holds nothing (HOME seeds every record it stores, so an empty
+    /// slot is one with no seed). A slot that holds something <see cref="Read"/> cannot read is not one.</summary>
+    public static bool IsEmptySlot(ReadOnlySpan<byte> bytes) =>
+        bytes.Length < HeaderSize || BinaryPrimitives.ReadUInt64LittleEndian(bytes[SeedOffset..]) == 0;
+
     public static HomeEntity? Read(ReadOnlySpan<byte> bytes)
     {
         if (bytes.Length < HeaderSize) return null;

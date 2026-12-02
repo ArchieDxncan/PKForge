@@ -280,4 +280,16 @@ public sealed class HomeLinkTests
     [InlineData("Box 301", null)]
     [InlineData("dumps", null)]
     public void DumpFolderNamesGiveTheBox(string folder, int? box) => Assert.Equal(box, HomeTracker.BoxFromFolder(folder));
+
+    [Fact]
+    public void AnEmptyHomeSlotIsToldFromOneThatCannotBeRead()
+    {
+        // An empty slot has no seed; a slot whose record PKForge cannot read still holds a Pokémon.
+        Assert.True(HomeEntity.IsEmptySlot(new byte[HomeEntity.SlotSize]));
+        var unknown = new byte[HomeEntity.SlotSize];
+        unknown[0] = 9; // a record version PKForge does not know
+        unknown[2] = 0x5A; // seeded: something is there
+        Assert.False(HomeEntity.IsEmptySlot(unknown));
+        Assert.Null(HomeEntity.Read(unknown));
+    }
 }
