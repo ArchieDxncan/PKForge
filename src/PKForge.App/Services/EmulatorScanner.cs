@@ -178,7 +178,8 @@ public abstract class EmulatorScanner(ISaveEngine engine) : IIncrementalEmulator
                 state.Trace($"PARSER ACCEPTED game={description.GameName} generation={description.Generation} label={guess.Label}");
                 var save = new DetectedSave(documentId, name, guess.Label, EmulatorKind.LinkedFile,
                     RequiresExtraCare: false, modified, description.Generation, description.TrainerName,
-                    description.PlayTime, guess, Language: description.Language, TrainerId: description.TrainerId);
+                    description.PlayTime, guess, Language: description.Language, TrainerId: description.TrainerId,
+                    LastSavedInGame: description.LastSaved);
                 found.Add(save);
                 onSave?.Invoke(save);
             }
@@ -426,7 +427,8 @@ public abstract class EmulatorScanner(ISaveEngine engine) : IIncrementalEmulator
                 EmulatorSaveHeuristics.FolderHint(child.DocId),
                 Language: description.Language,
                 IsCopy: isCopy,
-                TrainerId: description.TrainerId);
+                TrainerId: description.TrainerId,
+                LastSavedInGame: description.LastSaved);
             ScanCache.Store(cacheKey, modifiedTicks, detected);
             return detected;
         }
@@ -454,7 +456,7 @@ public abstract class EmulatorScanner(ISaveEngine engine) : IIncrementalEmulator
     {
         // Detection support can expand between releases. Keep cached negative
         // results versioned so a newly supported save is always retried once.
-        private const string Key = "scan_cache_v7"; // v7: Elite Redux saves are read (v6 cached them as rejected)
+        private const string Key = "scan_cache_v8"; // v8: saves carry their in-game save time (v7 had none)
         private const int MaxEntries = 512;
         private static Dictionary<string, CacheEntry>? _entries;
         private static readonly Lock Gate = new();

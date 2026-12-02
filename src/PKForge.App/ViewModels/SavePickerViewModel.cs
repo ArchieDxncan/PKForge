@@ -89,9 +89,13 @@ public static class SaveDescriptions
         return string.Join(" · ", parts);
     }
 
-    /// <summary>A tile: the latest play date ("Sep 3, 2026"). The emulator is not named on Home.</summary>
+    /// <summary>
+    /// A tile: when the game was last saved in game ("Sep 3, 2026"), by its own clock. Games that
+    /// keep no such time (Gen 1-4 and their hacks) show no date: a file's date says when the
+    /// emulator wrote it, not when it was played. The emulator is not named on Home.
+    /// </summary>
     public static string GroupDetail(IReadOnlyList<DetectedSave> saves) =>
-        saves.Max(s => s.LastModified) is { } latest ? latest.ToLocalTime().ToString("MMM d, yyyy") : "";
+        saves.Max(s => s.LastSavedInGame) is { } latest ? latest.ToString("MMM d, yyyy") : "";
 
     public static string EmulatorName(EmulatorKind kind) => kind switch
     {

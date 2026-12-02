@@ -51,8 +51,11 @@ public sealed record DetectedSave(
     ResolvedSaveIdentity? Identity = null,
     string? Language = null,
     bool IsCopy = false,
-    int? TrainerId = null)
+    int? TrainerId = null,
+    DateTime? LastSavedInGame = null)
 {
+    // LastSavedInGame: when the game itself last saved, by its own clock (null when the game
+    // keeps no such time, Gen 1-4 and the hacks built on them).
     // IsCopy: found in a backup or hidden folder, or named as a backup (see SaveNoise). It
     // starts in Hidden saves rather than on the shelf, until the player shows it.
 

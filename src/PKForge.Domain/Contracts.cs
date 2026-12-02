@@ -81,7 +81,10 @@ public sealed record LayoutRisk(LayoutRiskKind Kind, string Reason)
 }
 
 /// <param name="Language">The cartridge language the save records ("FR"), when it records one reliably.</param>
-public sealed record SaveDescription(string GameName, int Generation, string TrainerName, string PlayTime, string? Language = null, int? TrainerId = null);
+/// <summary>What a save file is. <see cref="LastSaved"/> is when it was last saved in game, by the
+/// game's own clock, for the games that keep it (Black and White onward); null for the rest.</summary>
+public sealed record SaveDescription(string GameName, int Generation, string TrainerName, string PlayTime, string? Language = null, int? TrainerId = null,
+    DateTime? LastSaved = null);
 
 public interface IBackupService
 {

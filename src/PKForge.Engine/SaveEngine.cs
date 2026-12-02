@@ -321,7 +321,7 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
         if (!SaveParser.TryGetSaveFile(raw, out var save) || save is null)
             return null;
         // The trainer ID tells two playthroughs under one name apart (the Saves list groups by it).
-        return Describe(raw, save) with { TrainerId = save.TID16 };
+        return Describe(raw, save) with { TrainerId = save.TID16, LastSaved = LastSavedInGame(save) };
     }
 
     public string? DescribeRejection(ReadOnlyMemory<byte> bytes)
@@ -340,6 +340,39 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
         return (byte)~sum == data[0x3523]
             ? "Game Boy size and a valid Gen 1 checksum, but its party or box list is not a valid list"
             : "Game Boy size, but neither a Gen 1 nor a Gen 2 layout (checksum and lists do not match)";
+    }
+
+    /// <summary>
+    /// When the game last saved, by its own clock, for the games that record it (Black and White
+    /// onward); null for the rest, or when the stored time is not a real date.
+    /// </summary>
+    internal static DateTime? LastSavedInGame(SaveFile save)
+    {
+        try
+        {
+            DateTime? when = save switch
+            {
+                SAV5 five => five.PlayerData.LastSavedDateTime,
+                SAV6 six => six.Played.LastSavedDate,
+                SAV7 seven => seven.Played.LastSavedDate,
+                SAV7b letsGo => letsGo.Played.LastSavedDate,
+                SAV8SWSH swsh => swsh.Played.LastSavedDate,
+                SAV8BS bdsp => bdsp.System.LocalTimestampLatest,
+                SAV8LA arceus => Valid(arceus.LastSaved),
+                SAV9SV sv => Valid(sv.LastSaved),
+                SAV9ZA za => Valid(za.LastSaved),
+                _ => null,
+            };
+            // A cleared or never-set clock reads as a year long gone (or far ahead): no time.
+            return when is { Year: >= 2000 and <= 2100 } ? when : null;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null; // stored fields that make no date
+        }
+
+        static DateTime? Valid(Epoch1900DateTimeValue value) =>
+            DateUtil.IsValidDate(value.Year, value.Month, value.Day) ? value.Timestamp : null;
     }
 
     private static SaveDescription Describe(byte[] raw, SaveFile save)
