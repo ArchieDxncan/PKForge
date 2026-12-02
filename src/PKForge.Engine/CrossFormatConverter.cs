@@ -202,7 +202,14 @@ public static class CrossFormatConverter
                 warnings.Add($"Origin game {VersionLabel(src.Version)} did not exist yet in {Gen}: recorded as {VersionLabel(fallbackVersion)}.");
             }
 
-            // A downgraded mon's met data always describes a newer game (or the transfer
+            // Back to a game of its own era (Sun from HOME, say): from Gen 6 on the games share
+            // one numbering of places, so its met data is still the game's own, kept as it is.
+            // Earlier games number places their own way, and Poké Transfer and Pal Park rewrote
+            // the met data on the way up, so it cannot be put back there.
+            if (originFits && pk is PK6 or PK7 or PK8)
+                return;
+
+            // A downgraded mon's met data otherwise describes a newer game (or the transfer
             // into it: Pal Park, Poké Transfer, Bank), never a place in the target game.
             var trade = LinkTradeLocation(Generation);
             pk.MetLocation = trade;

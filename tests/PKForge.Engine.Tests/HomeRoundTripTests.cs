@@ -218,4 +218,32 @@ public sealed class HomeRoundTripTests
 
         Assert.Empty(HomeDiff.CompareHome(home, game, atLink, HomeMatcher.Baseline(game)));
     }
+
+    [Fact]
+    public void ASunPokemonBackFromHomeKeepsItsMetData()
+    {
+        var sun = BlankSaveFile.Get(GameVersion.SN, "ARCHIE", LanguageID.English);
+        var rowlet = new PK7
+        {
+            Species = (ushort)Species.Rowlet, TID16 = Tid, SID16 = Sid, OriginalTrainerName = "ARCHIE", Version = GameVersion.SN,
+            Language = (int)LanguageID.English, MetLocation = 6, MetLevel = 5, Ball = (byte)Ball.Quick, Move1 = (ushort)Move.Tackle,
+            IV_HP = 31, PID = 0x12345678, EncryptionConstant = 0x9ABCDEF0, MetYear = 17, MetMonth = 3, MetDay = 4,
+        };
+        rowlet.Gender = EntityGender.GetFromPID(rowlet.PID, rowlet.PersonalInfo.Gender);
+        rowlet.ClearNickname();
+        rowlet.CurrentLevel = 30;
+        rowlet.RefreshChecksum();
+        // Up to HOME (Sword/Shield's data), then back down to Sun.
+        var inHome = (PK8)EntityConverter.ConvertToType(rowlet, typeof(PK8), out _)!;
+
+        var back = CrossFormatConverter.Convert(inHome, sun, out var refusal);
+
+        Assert.Null(refusal);
+        var pk = Assert.IsType<PK7>(back!.Entity);
+        Assert.Equal((rowlet.MetLocation, rowlet.MetLevel, rowlet.EggLocation), (pk.MetLocation, pk.MetLevel, pk.EggLocation));
+        Assert.Equal((rowlet.MetYear, rowlet.MetMonth, rowlet.MetDay), (pk.MetYear, pk.MetMonth, pk.MetDay));
+        Assert.Equal((GameVersion.SN, (byte)Ball.Quick), (pk.Version, pk.Ball));
+        Assert.Equal((rowlet.PID, rowlet.EncryptionConstant), (pk.PID, pk.EncryptionConstant));
+        Assert.DoesNotContain(back.Warnings, w => w.Contains("Met location", StringComparison.Ordinal));
+    }
 }
