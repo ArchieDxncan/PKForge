@@ -239,6 +239,32 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
             GameName: $"Gen {entry.Info.Generation}", TrainerName: "", Origin: entry.Info.SourceName, Soul: BankSoul(entry)));
     }
 
+    /// <summary>
+    /// A Pokémon HOME Pokémon (read only, as PKForge keeps HOME) comes to live in the park, as a
+    /// Bank or save Pokémon does. HOME is never written to: the park's daycare and walks treat it as
+    /// a Pokémon whose save is not open.
+    /// </summary>
+    public string AddHomeVisitor(ulong tracker)
+    {
+        var tracking = IPlatformApplication.Current?.Services.GetService<HomeTrackerService>();
+        if (tracking?.Store.Entries().FirstOrDefault(e => e.Tracker == tracker) is not { } info || info.Species <= 0)
+            return "This HOME Pokémon is not in PKForge's copy of HOME.";
+        var copy = tracking.Entity(tracker) is { } home ? Engine.Home.HomeTracking.GameCopy(home) : null;
+        return AddVisitor(new ParkPokemon($"home:{tracker:X16}", info.Species, info.Form, info.Shiny,
+            Name(info.Nickname, info.Species),
+            info.Box is { } box ? $"HOME · Box {box + 1}{(info.Slot is { } slot ? $" · Slot {slot + 1}" : "")}" : "Pokémon HOME",
+            GameName: "Pokémon HOME", TrainerName: info.OriginalTrainer, Origin: "Pokémon HOME",
+            Soul: copy is null ? "" : SoulOf(() => new SlotExport(copy.Data, "", copy.Format))));
+    }
+
+    /// <summary>A HOME resident's Pokémon as its game copy, read only (null when PKForge no longer has it).</summary>
+    private static PKHeX.Core.PKM? HomePokemon(string hex)
+    {
+        if (!ulong.TryParse(hex, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var tracker)) return null;
+        var home = IPlatformApplication.Current?.Services.GetService<HomeTrackerService>()?.Entity(tracker);
+        return home?.ToGameFormat() ?? home?.Pokemon;
+    }
+
     public string AddSaveVisitor(int box, int slot)
     {
         var session = saves.CurrentSession;
@@ -272,6 +298,8 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
             var parts = mon.Id.Split(':');
             if (parts is ["bank", var guid, ..] && Guid.TryParse(guid, out var id) && bank.GetAll().FirstOrDefault(e => e.Id == id) is { } entry)
                 met = PKForge.Engine.EntityBytes.Parse(entry, bank.GetData(id))?.MetDate;
+            else if (parts is ["home", var tracker])
+                met = HomePokemon(tracker)?.MetDate;
             else if (parts is ["save", var document, var boxText, var slotText, ..] && saves.CurrentSession is { } session &&
                      saves.Current?.Document is { } open &&
                      Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(open.DocumentId)))[..16] == document &&
@@ -302,6 +330,8 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
             var parts = mon.Id.Split(':');
             if (parts is ["bank", var guid, ..] && Guid.TryParse(guid, out var id) && bank.GetAll().FirstOrDefault(e => e.Id == id) is { } entry)
                 nature = PKForge.Engine.EntityBytes.Parse(entry, bank.GetData(id)) is { } pk ? (int)pk.Nature : null;
+            else if (parts is ["home", var tracker])
+                nature = HomePokemon(tracker) is { } homePk ? (int)homePk.Nature : null;
             else if (parts is ["save", var document, var boxText, var slotText, ..] && saves.CurrentSession is { } session &&
                      saves.Current?.Document is { } open &&
                      Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(open.DocumentId)))[..16] == document &&

@@ -161,7 +161,7 @@ public sealed class HomeEntity
     /// </summary>
     public PKM? ToGameFormat(Type? preferred = null)
     {
-        if (preferred is not null && PKH.GetType(preferred) is var wanted and not HomeGameDataFormat.None)
+        if (preferred is not null && HomeTracking.SwitchFormat(preferred) is var wanted and not HomeGameDataFormat.None)
         {
             try
             {

@@ -280,13 +280,17 @@ public static class SummaryLoaders
         BankEntry entry, bool analyzeLegality) => Task.Run(() =>
     {
         var data = bank.GetData(entry.Id);
+        var format = entry.Info.Format;
+        // The Bank's own Pokémon are shown in their HOME form; HOME's boxes already are.
+        if (bank is not Services.HomeBankView)
+            (data, format, _) = Services.BankHomeForms.Shown(entry, data);
         var hash = new HashCode();
         hash.AddBytes(data);
         var key = (entry.Id, data.Length, hash.ToHashCode());
         if (BankFull.TryGetValue(key, out var full)) return full;
         if (!analyzeLegality && BankQuick.TryGetValue(key, out var quick)) return quick;
         MonSummary? built;
-        using (var session = engine.OpenEntitySession(data, entry.Info.Nickname, entry.Info.Format))
+        using (var session = engine.OpenEntitySession(data, entry.Info.Nickname, format))
             built = session is null ? null : summaries.Build(session, 0, 0, analyzeLegality);
         var cache = analyzeLegality ? BankFull : BankQuick;
         if (cache.Count > 256) cache.Clear();

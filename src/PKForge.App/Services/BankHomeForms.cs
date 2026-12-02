@@ -1,0 +1,91 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using PKForge.Domain;
+using PKForge.Engine.Home;
+using PKForge.Infrastructure;
+
+namespace PKForge.App.Services;
+
+/// <summary>
+/// The Bank's Pokémon in their HOME form (<see cref="HomeForm"/>): the Bank keeps each one's exact
+/// bytes as they came in, and beside them the form HOME would hold it in, with the play it had
+/// in its game on top. The Bank shows that form, and gives it to Switch games; older games get
+/// the exact bytes. A form is rebuilt when the bytes, the HOME link, HOME's copy or Pokémon
+/// History's setting change, and kept on disk (<c>bank-homeform/</c>) as a cache: it can always be
+/// made again, so archives and the PKForge folder leave it out. Settings › Look and feel turns it off.
+/// </summary>
+public static class BankHomeForms
+{
+    private const string OnKey = "bank.homeform";
+    private static readonly ConcurrentDictionary<Guid, (string Key, HomeGameCopy? Form)> Memory = new();
+    private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    /// <summary>True (the default) when the Bank shows its Pokémon in their HOME form and gives it to Switch games.</summary>
+    public static bool On
+    {
+        get => Preferences.Default.Get(OnKey, true);
+        set => Preferences.Default.Set(OnKey, value);
+    }
+
+    private static string Folder => Path.Combine(FileSystem.AppDataDirectory, "bank-homeform");
+
+    /// <summary>What the Bank shows of <paramref name="entry"/>: its HOME form when that is on and it
+    /// has one, else its own bytes.</summary>
+    public static (byte[] Data, string? Format, bool IsHomeForm) Shown(BankEntry entry, byte[] original) =>
+        On && Get(entry, original) is { } form ? (form.Data, form.Format, true) : (original, entry.Info.Format, false);
+
+    /// <summary>What a game gets of <paramref name="entry"/>: a Switch game its HOME form (its tracker,
+    /// ribbons and marks with it), any other game its own bytes, exactly as they came in.</summary>
+    public static (byte[] Data, string? Format) ForGame(BankEntry entry, byte[] original, int generation, string gameLabel) =>
+        On && ShelfFilter.ConsoleOf(generation, gameLabel) == "Switch" && Get(entry, original) is { } form
+            ? (form.Data, form.Format)
+            : (original, entry.Info.Format);
+
+    /// <summary>True when the entry was last shown in a HOME form different from its own bytes (from
+    /// memory only: a painter asks it on every frame).</summary>
+    public static bool ShownAsHome(Guid id) => On && Memory.TryGetValue(id, out var known) && known.Form is not null;
+
+    /// <summary>The entry's HOME form, built when what it is made from changed; null when its own bytes are it.</summary>
+    public static HomeGameCopy? Get(BankEntry entry, byte[] original)
+    {
+        try
+        {
+            var tracking = IPlatformApplication.Current?.Services.GetService<HomeTrackerService>();
+            var soul = HomeTracking.SoulOf(original, entry.Info.Format);
+            var link = soul is null ? null : tracking?.Store.Links().FirstOrDefault(l => l.DocumentId == HomeLink.BankDocument && l.Soul == soul);
+            var homeHash = link is null ? "" : tracking!.Store.Entries().FirstOrDefault(e => e.Tracker == link.Tracker)?.Hash ?? "";
+            var history = PokemonHistorySetting.Active();
+            var key = $"{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(original))[..24]}|{link?.Tracker:X16}|{homeHash}|{history is not null}";
+
+            if (Memory.TryGetValue(entry.Id, out var known) && known.Key == key) return known.Form;
+            var path = Path.Combine(Folder, entry.Id.ToString("N") + ".json");
+            if (Read(path) is { } kept && kept.Key == key)
+            {
+                var keptForm = kept.Data is null ? null : new HomeGameCopy(Convert.FromBase64String(kept.Data), kept.Format ?? "", entry.Info.Nickname);
+                Memory[entry.Id] = (key, keptForm);
+                return keptForm;
+            }
+
+            var home = link is null ? null : tracking!.Entity(link.Tracker);
+            var form = HomeForm.Build(original, entry.Info.Format, home, history, out _);
+            Memory[entry.Id] = (key, form);
+            Directory.CreateDirectory(Folder);
+            AtomicFile.WriteText(path, JsonSerializer.Serialize(new Kept(key, form?.Format, form is null ? null : Convert.ToBase64String(form.Data)), Json));
+            return form;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or JsonException)
+        {
+            // No HOME form this time: the Bank shows and gives its own bytes, as before.
+            AppLog.Warn("bank", $"{entry.Info.Nickname}'s HOME form could not be made: {error.Message}");
+            return null;
+        }
+    }
+
+    private static Kept? Read(string path)
+    {
+        try { return File.Exists(path) ? JsonSerializer.Deserialize<Kept>(File.ReadAllText(path), Json) : null; }
+        catch (Exception error) when (error is IOException or JsonException) { return null; }
+    }
+
+    private sealed record Kept(string Key, string? Format, string? Data);
+}

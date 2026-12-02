@@ -268,6 +268,7 @@ public static class HomeTrackerMenu
             {
                 new("Copy to a game…", IconPath: "send", Detail: "A copy: HOME keeps its own. PKForge remembers they belong together."),
                 new("Copy to the Bank", IconPath: "bank"),
+                new("Send to Poképark", IconPath: "park", Detail: "It comes to live in the park. HOME is not changed."),
             };
             // Each option that acts on a link remembers it: labels name the game in different places.
             var linkOf = new Dictionary<string, HomeLinkStatus>(StringComparer.Ordinal);
@@ -302,6 +303,8 @@ public static class HomeTrackerMenu
             try
             {
                 if (choice == "Copy to a game…") await CopyToGameAsync(host, entry, status);
+                else if (choice == "Send to Poképark")
+                    status(IPlatformApplication.Current!.Services.GetRequiredService<PokeparkService>().AddHomeVisitor(entry.Tracker));
                 else if (choice == "Copy to the Bank")
                 {
                     var added = service.CopyToBank(entry);

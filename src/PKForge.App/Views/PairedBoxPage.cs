@@ -787,12 +787,14 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     private async Task<string?> SendToGameAsync(IReadOnlyList<BankEntry> entries, IReadOnlyList<(int Box, int Slot)> targets)
     {
         var places = targets.Select(t => t.Box == PairedStorage.PartyBox ? t : GameSide.Engine(t.Box, t.Slot)).ToList();
+        // A Switch game gets each Pokémon's HOME form; an older game its exact bytes.
+        var generation = _services.GetService<ISaveSessionService>()?.Current?.Snapshot.Generation ?? 0;
+        var sent = entries.Select(e => BankHomeForms.ForGame(e, _bank.Bank.GetData(e.Id), generation, _right.Title)).ToList();
         var transfer = _services.GetRequiredService<TransferService>();
         // HOME's moves need no confirmation; a conversion that loses something does.
         for (var i = 0; i < entries.Count; i++)
         {
-            var data = _bank.Bank.GetData(entries[i].Id);
-            var preview = transfer.PreviewIntoConnected(data, entries[i].Info.Nickname, places[i].Box, places[i].Slot, entries[i].Info.Format);
+            var preview = transfer.PreviewIntoConnected(sent[i].Data, entries[i].Info.Nickname, places[i].Box, places[i].Slot, sent[i].Format);
             if (!preview.Success) return preview.Message;
             if (preview.Preview is { } p && (p.Backwards || p.Warnings.Count > 0)
                 && !await TransferPreviewPrompt.ConfirmAsync(_hostGrid, preview, entries[i].Info.Nickname, _right.Title))
@@ -804,7 +806,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             {
                 if (!session.ReadEntity(places[i].Box, places[i].Slot).IsEmpty)
                     return new GenerationOutcome(false, $"{BoxBrowserViewModel.SlotLabel(places[i].Box, places[i].Slot)} is no longer empty.");
-                if (!TransferService.TryImport(session, places[i].Box, places[i].Slot, _bank.Bank.GetData(entries[i].Id), out var refusal, entries[i].Info.Format))
+                if (!TransferService.TryImport(session, places[i].Box, places[i].Slot, sent[i].Data, out var refusal, sent[i].Format))
                     return new GenerationOutcome(false, refusal ?? $"{entries[i].Info.Nickname} cannot go to {_right.Title}.");
             }
             return new GenerationOutcome(true, entries.Count == 1 ? $"{entries[0].Info.Nickname} joined {_right.Title}." : $"{entries.Count} Pokémon joined {_right.Title}.");
@@ -827,8 +829,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         if (_right.Read(gameBox, gameSlot) is not { } gameMon || engine.TryDescribeEntity(gameMon.Data, _right.Title, gameMon.Format) is not { } info)
             return "The game's Pokémon could not be read. Nothing was moved.";
         var transfer = _services.GetRequiredService<TransferService>();
-        var bankData = _bank.Bank.GetData(bankEntry.Id);
-        var preview = transfer.PreviewIntoConnected(bankData, bankEntry.Info.Nickname, gameBox, gameSlot, bankEntry.Info.Format);
+        var generation = _services.GetService<ISaveSessionService>()?.Current?.Snapshot.Generation ?? 0;
+        var (bankData, bankFormat) = BankHomeForms.ForGame(bankEntry, _bank.Bank.GetData(bankEntry.Id), generation, _right.Title);
+        var preview = transfer.PreviewIntoConnected(bankData, bankEntry.Info.Nickname, gameBox, gameSlot, bankFormat);
         if (!preview.Success) return preview.Message;
         if (preview.Preview is { } p && (p.Backwards || p.Warnings.Count > 0)
             && !await TransferPreviewPrompt.ConfirmAsync(_hostGrid, preview, bankEntry.Info.Nickname, _right.Title))
@@ -839,7 +842,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         var ok = await Game.RunMutationAsync(session =>
         {
             session.ReleaseSlot(gameBox, gameSlot);
-            return TransferService.TryImport(session, gameBox, gameSlot, bankData, out var refusal, bankEntry.Info.Format)
+            return TransferService.TryImport(session, gameBox, gameSlot, bankData, out var refusal, bankFormat)
                 ? new GenerationOutcome(true, $"{bankEntry.Info.Nickname} and {gameMon.Nickname} swapped.")
                 : new GenerationOutcome(false, refusal ?? $"{bankEntry.Info.Nickname} cannot go to {_right.Title}.");
         }, gameSlot, changeDescription: $"Swap {gameMon.Nickname} with the Bank's {bankEntry.Info.Nickname}", action: SaveAction.Move);
@@ -871,7 +874,11 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             new("View markings", IconPath: "fashion"),
         };
         if (side.Kind == PairedSideKind.Game) options.Add(new("Edit…", IconPath: "editor", Detail: "In the game's full editor."));
-        if (side.Kind == PairedSideKind.Home) options.Add(new("HOME actions…", IconPath: "storage", Detail: "Copy to a game, compare, links."));
+        if (side.Kind == PairedSideKind.Home)
+        {
+            options.Add(new("HOME actions…", IconPath: "storage", Detail: "Copy to a game, compare, links."));
+            options.Add(new("Send to Poképark", IconPath: "park", Detail: "It comes to live in the park. HOME is not changed."));
+        }
         if (!side.ReadOnly) options.Add(new("Release", IconPath: "release"));
 
         // Below HOME's own: the everyday actions of the classic screens' menus, and the way to
@@ -932,6 +939,12 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                 Say(await CompareFlow.ChooseAsync(_hostGrid, _sprites, () => FullSummary(bankEntry, session, gameBox, gameSlot),
                     $"{side.Title} · {side.BoxName(box)}", ComparePlace(bankEntry, gameBox, gameSlot)));
                 break;
+            case "Send to Poképark" when side is HomeSide homeParkSide:
+            {
+                if (homeParkSide.Entry(box, slot) is { } homeEntry && homeParkSide.View.TrackerOf(homeEntry.Id) is { } homeTracker)
+                    Say(_services.GetRequiredService<PokeparkService>().AddHomeVisitor(homeTracker));
+                break;
+            }
             case "Send to Poképark":
             {
                 var park = _services.GetRequiredService<PokeparkService>();

@@ -17,6 +17,24 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     private HorizontalStackLayout _shelfItems = null!;
     private int _shelfIndex = -1;
     private DsCard[] _cards = [];
+    private DsCard[] _allCards = [];
+    private DsCard[] _optionalCards = [];
+    private Grid _cardRow = new();
+
+    /// <summary>Lays out Home's cards: every one, or without Dex Autopilot and Events when the
+    /// player hid them (Settings › Look and feel). The pad's card cursor walks only those shown.</summary>
+    private void ArrangeCards()
+    {
+        _cards = HomeCards.HideExtras ? [.. _allCards.Except(_optionalCards)] : _allCards;
+        _cardRow.Children.Clear();
+        _cardRow.ColumnDefinitions.Clear();
+        for (var i = 0; i < _cards.Length; i++)
+        {
+            _cardRow.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+            _cardRow.Add(_cards[i], i, 0);
+        }
+        _cardIndex = Math.Clamp(_cardIndex, 0, Math.Max(0, _cards.Length - 1));
+    }
     private DsCard _home = null!;
     private readonly StatusToast _toast = new();
     private int _zone;       // 0 = game shelf, 1 = the destination cards
@@ -96,20 +114,11 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var settings = new DsCard("settings", "Settings") { Tapped = () => _ = ShowSettingsAsync() };
         _home = new DsCard("storage", "HOME") { Tapped = () => _ = ShowHomeTrackerAsync() };
         var home = _home;
-        _cards = [bank, home, saves, autopilot, park, events, settings];
-        foreach (var card in _cards) BlockNativeFocus(card);
-        var cards = new Grid
-        {
-            ColumnSpacing = 10,
-            ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star)],
-            Children = { bank, home, saves, autopilot, park, events, settings },
-        };
-        Grid.SetColumn(home, 1);
-        Grid.SetColumn(saves, 2);
-        Grid.SetColumn(autopilot, 3);
-        Grid.SetColumn(park, 4);
-        Grid.SetColumn(events, 5);
-        Grid.SetColumn(settings, 6);
+        _allCards = [bank, home, saves, autopilot, park, events, settings];
+        _optionalCards = [autopilot, events];
+        foreach (var card in _allCards) BlockNativeFocus(card);
+        var cards = _cardRow = new Grid { ColumnSpacing = 10 };
+        ArrangeCards();
 
         var body = new Grid
         {
@@ -882,8 +891,13 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             Detail: StorageScreens.Classic ? "The original Bank and game screens." : "Like Pokémon HOME: Bank left, game right."), Stay(CycleStorageScreensAsync)),
         (new(SoundEffectsMenu.Summary, IconPath: "music", Detail: "Sounds for moving, choosing, picking up; your own sound files."),
             Stay(() => SoundEffectsMenu.ShowAsync(_hostGrid, text => _viewModel.Status = text))),
+        (new($"Bank in HOME form: {(BankHomeForms.On ? "ON" : "OFF")}", IconPath: "bank",
+            Detail: "The Bank shows its Pokémon as HOME holds them, and gives that to Switch games. Older games always get the original."),
+            Stay(ToggleBankHomeFormAsync)),
         (new($"HOME badges in game and Bank boxes: {(BoxBadges.HomeSync ? "ON" : "OFF")}", IconPath: "storage",
             Detail: "The HOME sync badge on Pokémon linked to HOME, outside HOME's own boxes."), Stay(ToggleHomeBadgesAsync)),
+        (new($"Hide Dex Autopilot and Events: {(HomeCards.HideExtras ? "ON" : "OFF")}", IconPath: "settings",
+            Detail: "Takes the Dex Autopilot and Events cards off Home."), Stay(ToggleHomeCardsAsync)),
         (new($"Held-item icons: {(BoxBadges.HeldItems ? "ON" : "OFF")}", IconPath: "box", Detail: "The badge on a boxed Pokémon holding an item."), Stay(ToggleHeldItemBadgesAsync)),
         (new(SecondScreenMode.UserOff ? "Second screen: OFF" : "Second screen: ON", IconPath: "compact", Detail: "OFF leaves the other screen free, for an emulator."), Stay(ToggleSecondScreenAsync)),
         (new($"Sprite packs (full pack {SpritePackDownloader.SizeHint})", IconPath: "download", Detail: "Download, resume or delete each pack."), Leave(() => DownloadSpritePackAsync(start: false))),
@@ -1771,12 +1785,31 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         await Navigation.PushAsync(screen(services));
     }
 
+    private Task ToggleBankHomeFormAsync()
+    {
+        BankHomeForms.On = !BankHomeForms.On;
+        _viewModel.Status = BankHomeForms.On
+            ? "Bank in HOME form: ON. Its Pokémon show as HOME holds them, and Switch games get that form."
+            : "Bank in HOME form: OFF. The Bank shows and gives each Pokémon exactly as it came in.";
+        return Task.CompletedTask;
+    }
+
     private Task ToggleHomeBadgesAsync()
     {
         BoxBadges.HomeSync = !BoxBadges.HomeSync;
         _viewModel.Status = BoxBadges.HomeSync
             ? "HOME badges: ON. Game and Bank Pokémon linked to HOME show whether they are in sync."
             : "HOME badges: OFF outside HOME's own boxes.";
+        return Task.CompletedTask;
+    }
+
+    private Task ToggleHomeCardsAsync()
+    {
+        HomeCards.HideExtras = !HomeCards.HideExtras;
+        ArrangeCards();
+        _viewModel.Status = HomeCards.HideExtras
+            ? "Dex Autopilot and Events are hidden from Home."
+            : "Dex Autopilot and Events are back on Home.";
         return Task.CompletedTask;
     }
 

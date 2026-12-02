@@ -122,6 +122,8 @@ internal sealed class BankMonPanel(IBankService bank, ISpriteService sprites, IG
             canvas.DrawRoundRect(new SKRect(3, 3, width - 3, height - 3), 25, 25, paint);
         }
         var from = string.IsNullOrWhiteSpace(info.SourceName) ? $"Gen {info.Generation}" : $"From {info.SourceName}";
+        // Shown as HOME holds it (its tracker, met data, ribbons, with its play on top).
+        if (BankHomeForms.ShownAsHome(entry.Id)) from += " · as in HOME";
         EditorPaint.PaintHeader(canvas, new SKRect(0, 0, width, EditorPaint.DesignHeaderHeight),
             new EditorPaint.Header(name, info.Level, info.Shiny, summary?.Gender ?? -1, species, from, accent), face, 1);
 

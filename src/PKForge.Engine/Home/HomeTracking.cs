@@ -154,7 +154,17 @@ public static class HomeTracking
 
     /// <summary>True when the save is a Switch game HOME exchanges with (where an updated copy can go).</summary>
     public static bool IsHomeGame(ISaveEngineSession session) =>
-        session is SaveEngineSession { SaveFile: var save } && PKH.GetType(save.PKMType) != HomeGameDataFormat.None;
+        session is SaveEngineSession { SaveFile: var save } && SwitchFormat(save.PKMType) != HomeGameDataFormat.None;
+
+    /// <summary>
+    /// The HOME game data a Switch format is held as, or None for any other format. PKHeX's own
+    /// <see cref="PKH.GetType(Type)"/> also answers Sword/Shield's for Gen 3's format, which would
+    /// take a Gen 3 save or Pokémon for a Switch one.
+    /// </summary>
+    public static HomeGameDataFormat SwitchFormat(Type type) => type == typeof(PK3) ? HomeGameDataFormat.None : PKH.GetType(type);
+
+    /// <summary>A Pokémon's bytes (party size), format and nickname, as the rest of the app passes them.</summary>
+    public static HomeGameCopy CopyOf(PKM pk) => Copy(pk);
 
     private static HomeGameCopy Copy(PKM pk)
     {

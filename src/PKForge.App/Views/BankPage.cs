@@ -1372,7 +1372,15 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         var picked = await PickDestinationAsync($"{selection.Count} selected → pick the destination");
         if (picked is not { } destinationPick) return;
 
-        var items = selection.Select(e => new PKForge.Engine.TransferItem(_bank.GetData(e.Id), e.Info.Format, e.Info.Nickname)).ToArray();
+        // A Switch game gets each one's HOME form; an older game their exact bytes.
+        var (generation, label) = destinationPick.Other is { } other
+            ? (other.Generation, other.GameLabel)
+            : (_boxViewModel.Save?.Generation ?? 0, _boxViewModel.ConnectedName ?? "");
+        var items = selection.Select(e =>
+        {
+            var (data, format) = Services.BankHomeForms.ForGame(e, _bank.GetData(e.Id), generation, label);
+            return new PKForge.Engine.TransferItem(data, format, e.Info.Nickname);
+        }).ToArray();
         var ids = selection.Select(e => e.Id).ToArray();
         var leaving = PortalSources(selection);
         var subject = selection.Count == 1 ? selection[0].Info.Nickname : $"{selection.Count} Pokémon";
@@ -1967,9 +1975,11 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         var picked = await PickDestinationAsync($"{entry.Info.Nickname} → pick the destination");
         if (picked is not { } destination) return;
 
-        var bytes = _bank.GetData(entry.Id);
         var nickname = entry.Info.Nickname;
-        var format = entry.Info.Format;
+        // A Switch game gets its HOME form; an older game its exact bytes.
+        var (bytes, format) = destination.Other is { } other
+            ? Services.BankHomeForms.ForGame(entry, _bank.GetData(entry.Id), other.Generation, other.GameLabel)
+            : Services.BankHomeForms.ForGame(entry, _bank.GetData(entry.Id), _boxViewModel.Save?.Generation ?? 0, _boxViewModel.ConnectedName ?? "");
         var leaving = PortalSources([entry]);
 
         if (destination.Other is null)

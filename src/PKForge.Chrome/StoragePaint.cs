@@ -367,18 +367,18 @@ public static class StoragePaint
 
     /// <summary>
     /// The HOME sync badge, pixel art in the pointer's style (a dark rim, a drop shadow, a light
-    /// top edge), in the shiny star's corner, or just left of the star on a shiny: a white H for
-    /// HOME in a circle that is green when the game copy and HOME's agree, amber when the game copy
+    /// top edge), in the shiny star's corner, or just left of the star on a shiny: an H for HOME, in
+    /// a very dark shade of its circle's colour, in a circle that is green when the game copy and HOME's agree, amber when the game copy
     /// is newer (HOME is behind), blue when HOME's is newer (the game copy is behind), red when both
     /// changed.
     /// </summary>
     public static void HomeSyncBadge(SKCanvas c, SKRect cell, HomeSync state, float unit, bool shiny = false)
     {
-        var px = 2.5f * unit;
+        var px = 3.4f * unit;
         var size = SyncDisc.Length * px;
-        var right = cell.Right - 9f * unit - (shiny ? 30f * unit : 0f);
+        var right = cell.Right - 6f * unit - (shiny ? 34f * unit : 0f);
         var left = right - size;
-        var top = cell.Top + 5f * unit;
+        var top = cell.Top + 3f * unit;
         var fill = state switch
         {
             HomeSync.InSync => new SKColor(0x3C, 0xC8, 0x6E),
@@ -392,7 +392,7 @@ public static class StoragePaint
         using var body = Fill(fill);
         using var light = Fill(PksmPaint.Mix(fill, SKColors.White, 0.45f));
         using var dark = Fill(PksmPaint.Mix(fill, SKColors.Black, 0.18f));
-        using var ink = Fill(SKColors.White);
+        using var ink = Fill(PksmPaint.Mix(fill, SKColors.Black, 0.72f));
         void Pixel(int x, int y, float dx, float dy, SKPaint paint) =>
             c.DrawRect(SKRect.Create(left + dx + x * px, top + dy + y * px, px, px), paint);
         for (var y = 0; y < SyncDisc.Length; y++)
@@ -433,7 +433,7 @@ public static class StoragePaint
         "00011111000",
     ];
 
-    // The glyph, 7×7, laid on the disc from its third row and column: '1' is white. H for HOME.
+    // The glyph, 7×7, laid on the disc from its third row and column: '1' is the dark ink. H for HOME.
     private static readonly string[] SyncH =
     [
         "0000000",

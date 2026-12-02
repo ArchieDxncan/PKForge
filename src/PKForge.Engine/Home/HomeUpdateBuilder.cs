@@ -18,7 +18,7 @@ public static class HomeUpdateBuilder
         var applied = new List<string>();
         notes = applied;
         refusal = null;
-        if (PKH.GetType(targetType) == HomeGameDataFormat.None)
+        if (HomeTracking.SwitchFormat(targetType) == HomeGameDataFormat.None)
         {
             refusal = "An updated copy can only be made for a Switch game (Let's Go, Sword/Shield, BDSP, Legends, Scarlet/Violet, Z-A).";
             return null;
