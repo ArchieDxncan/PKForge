@@ -93,11 +93,29 @@ public sealed class HomeEntity
     private static HomeEntity? Valid(PKM pk, int version, ulong tracker, Func<HomeGameDataFormat, bool> has, Func<HomeGameDataFormat, PKM?> convert)
     {
         if (pk.Species is 0 || pk.Species >= (ushort)Species.MAX_COUNT) return null;
-        // The record as PKHeX writes it back: the same bytes whether it was read encrypted or not.
+        return new HomeEntity(pk, version, tracker, DecryptedRecord(pk), has, convert);
+    }
+
+    /// <summary>
+    /// The record's decrypted bytes, the same whether it was read encrypted or not: as PKHeX writes
+    /// it back. PKHeX cannot write back a record holding a Champions block (it leaves that block out
+    /// of the record's length and runs past its end), so such a record keeps its bytes exactly as
+    /// they were read: their own header says how long they are.
+    /// </summary>
+    private static byte[] DecryptedRecord(PKM pk)
+    {
         var decrypted = new byte[pk.SIZE_STORED];
-        var written = pk.WriteDecryptedDataStored(decrypted);
-        if (written > 0 && written < decrypted.Length) decrypted = decrypted[..written];
-        return new HomeEntity(pk, version, tracker, decrypted, has, convert);
+        try
+        {
+            var written = pk.WriteDecryptedDataStored(decrypted);
+            return written > 0 && written < decrypted.Length ? decrypted[..written] : decrypted;
+        }
+        catch (Exception error) when (error is IndexOutOfRangeException or ArgumentException)
+        {
+            var read = pk.Data;
+            var length = HeaderSize + BinaryPrimitives.ReadUInt16LittleEndian(read[SizeOffset..]);
+            return read[..Math.Min(length, read.Length)].ToArray();
+        }
     }
 
     private static HomeEntity? FromPkh(PKH pk) => Valid(pk, 4, pk.Tracker, format => format switch
