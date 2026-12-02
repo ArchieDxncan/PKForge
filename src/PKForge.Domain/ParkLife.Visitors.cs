@@ -223,7 +223,7 @@ public sealed partial class ParkLife
     private const int ShinyOdds = 100;
 
     /// <summary>The most residents a park has (the page holds it to this); a wild visitor still fits.</summary>
-    public const int MostResidents = 30;
+    public const int MostResidents = 60;
 
     // Where a place lets the wild lands in: its gates (the end of the pier, the top of the mountain
     // path, the edge of the woods); the home park's arch when it has none.

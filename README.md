@@ -125,7 +125,7 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
   hatch Pokémon, including one egg of every species.
 - **Complete the Pokédex.** Mark everything seen, generate a living dex, and track
   what is missing.
-- **Play with your Pokémon.** The Poképark is a living world where up to 30 of your
+- **Play with your Pokémon.** The Poképark is a living world where up to 60 of your
   Pokémon live by their tempers, friendships and rivalries, act out scenes together and
   have rare events. Feed them, play with them, take photos. The Nuzlocke report tracks
   first encounters and dupes per route, and the encounter browser shows every way to

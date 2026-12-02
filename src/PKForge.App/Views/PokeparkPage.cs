@@ -781,7 +781,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
     // newcomers now, a smaller one only applies the next time auto-fill picks.
     private async Task AutoFillSizeAsync()
     {
-        var sizes = new[] { 3, 6, 9, 12, 15, 18, 24, PokeparkService.MaximumResidents }.Distinct().Where(n => n <= PokeparkService.MaximumResidents).ToArray();
+        var sizes = new[] { 3, 6, 9, 12, 15, 18, 24, 30, 36, 45, PokeparkService.MaximumResidents }.Distinct().Where(n => n <= PokeparkService.MaximumResidents).ToArray();
         var current = _park.Settings.Count;
         var pick = await PadMenu.ShowAsync(_host, "Auto-fill size", $"How many Pokémon auto-fill puts in the park (now {current}, up to {PokeparkService.MaximumResidents}). Nobody already living here is sent away.",
             sizes.Select(n => n == current ? $"{n} residents (current)" : $"{n} residents").ToArray());
