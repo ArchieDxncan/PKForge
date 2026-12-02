@@ -87,4 +87,28 @@ public sealed class ParkDaycareServiceTests
         Assert.Equal(100, ParkDaycareService.Preview(old, uint.MaxValue / 2).LevelAfter);
         Assert.Equal(0u, ParkDaycareService.Preview(Make(9, 25, 10), 5000).ExpGained);
     }
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(9)]
+    public void Park_friendship_is_added_capped_and_stays_legal(int generation)
+    {
+        var pikachu = Make(generation, 25, 10);
+        pikachu.CurrentFriendship = 250;
+        var data = new byte[pikachu.SIZE_PARTY];
+        pikachu.WriteDecryptedDataParty(data);
+        var befriended = ParkDaycareService.BefriendBytes(data, EntityBytes.FormatOf(pikachu), 12);
+        Assert.NotNull(befriended);
+        Assert.Equal(5, befriended!.Value.Added);
+        var after = EntityBytes.Parse(befriended.Value.Data, EntityBytes.FormatOf(pikachu))!;
+        Assert.Equal(255, after.CurrentFriendship);
+        Assert.True(new LegalityAnalysis(after).Valid, new LegalityAnalysis(after).Report());
+        Assert.Null(ParkDaycareService.BefriendBytes(befriended.Value.Data, EntityBytes.FormatOf(pikachu), 12));
+    }
+
+    [Fact]
+    public void Gen_1_has_no_friendship_to_give()
+    {
+        Assert.Equal(0, ParkDaycareService.BefriendPreview(Make(1, 25, 10), 10));
+    }
 }

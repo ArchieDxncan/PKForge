@@ -69,6 +69,45 @@ public static class ParkDaycareService
         return (Bytes(pk), growth);
     }
 
+    /// <summary>The friendship <paramref name="amount"/> would really add: none for eggs or Gen 1
+    /// (which has none), and never past 255.</summary>
+    public static int BefriendPreview(PKM pk, int amount) =>
+        pk.IsEgg || pk.Context == EntityContext.Gen1 || amount <= 0 ? 0 : Math.Min(amount, 255 - pk.CurrentFriendship);
+
+    public static int BefriendPreview(byte[] data, string? format, int amount) =>
+        EntityBytes.Parse(data, format) is { } pk ? BefriendPreview(pk, amount) : 0;
+
+    /// <summary>Adds Poképark friendship to a save slot, surgically. Returns what was added.</summary>
+    public static int BefriendSlot(ISaveEngineSession session, int box, int slot, int amount)
+    {
+        if (session is not SaveEngineSession engine) throw new NotSupportedException("The park can only write to PKHeX-backed saves.");
+        var pk = engine.GetEntity(box, slot);
+        if (pk.Species == 0) return 0;
+        var added = Befriend(pk, amount);
+        if (added == 0) return 0;
+        pk.RefreshChecksum();
+        if (box == -1) engine.SaveFile.SetPartySlotAtIndex(pk, slot, EntityImportSettings.None);
+        else engine.SaveFile.SetBoxSlotAtIndex(pk, box, slot, EntityImportSettings.None);
+        return added;
+    }
+
+    /// <summary>Adds Poképark friendship to a Bank Pokémon's bytes; null when nothing changes.</summary>
+    public static (byte[] Data, int Added)? BefriendBytes(byte[] data, string? format, int amount)
+    {
+        if (EntityBytes.Parse(data, format) is not { } pk) return null;
+        var added = Befriend(pk, amount);
+        if (added == 0) return null;
+        pk.RefreshChecksum();
+        return (Bytes(pk), added);
+    }
+
+    private static int Befriend(PKM pk, int amount)
+    {
+        var added = BefriendPreview(pk, amount);
+        if (added > 0) pk.CurrentFriendship = (byte)(pk.CurrentFriendship + added);
+        return added;
+    }
+
     private static byte[] Bytes(PKM pk)
     {
         var data = new byte[pk.SIZE_PARTY];

@@ -479,6 +479,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         App.Resumed -= Resume; App.Suspended -= Suspend;
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Remove(this);
         _walking.Unpin(nameof(PokeparkPage));
+        _ = _daycare.WriteFriendshipAsync(_scene.Residents.ToArray());
         if (WidgetDirty) _ = PublishWidgetAsync();
         IPlatformApplication.Current?.Services.GetService<PokeparkJournalState>()?.Clear();
         _secondClaim?.Release();
@@ -835,6 +836,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
     private void Deed(ParkDeed deed, string id)
     {
         if (_scene.Residents.Count == 0) return;
+        _daycare.Befriend(id, deed);
         var state = ParkGoals.Record(Goals(), deed, id, out var done);
         foreach (var goal in done) _scene.Notify($"Goal done: {goal.Text}");
         if (state.AllDone && !state.Rewarded)
@@ -1053,7 +1055,33 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
             rows.Add(new(habit, meaning));
         if (ParkLore.TouchWarning(resident.Species, resident.Types, resident.Temperament) is { } touch) rows.Add(new("Touch", touch));
         if (care.SparCount > 0) rows.Add(new("Training", $"your best: {care.SparBest} of {ParkLife.SparRounds} blocked over {care.SparCount} sessions"));
+        rows.AddRange(StoryRows(mon));
         return rows;
+    }
+
+    // Its own story in the park: who it is closest to and at odds with, what time with you has done
+    // for it, and what happened to it lately.
+    private IEnumerable<ParkCardPaint.AboutRow> StoryRows(ParkPokemon mon)
+    {
+        var bonds = BondRows(mon);
+        if (bonds.Where(b => b.Friendship > 0).MaxBy(b => b.Friendship) is { } friend)
+            yield return new("Best friend", $"{friend.Name} · friendship {friend.Friendship}");
+        if (bonds.Where(b => b.Rivalry > 0).MaxBy(b => b.Rivalry) is { } rival)
+            yield return new("Rival", $"{rival.Name} · rivalry {rival.Rivalry}");
+        if (PokeparkDaycareService.CanBefriend(mon.Id))
+        {
+            var ledger = _daycare.Friendship;
+            var waiting = ledger.PendingFor(mon.Id);
+            var today = ledger.Day == DateOnly.FromDateTime(DateTime.Now) ? ledger.Today.GetValueOrDefault(mon.Id) : 0;
+            var room = today >= ParkFriendship.DailyCap ? " It has made all the friends it can with you today." : "";
+            if (waiting > 0)
+                yield return new("Friendship", (PokeparkDaycareService.WritesBack(_park.Settings)
+                    ? $"+{waiting} from the park, going back to its {(mon.Id.StartsWith("bank:", StringComparison.Ordinal) ? "Bank entry" : "save")} when you leave."
+                    : $"+{waiting} from the park, kept here while writing back is off.") + room);
+            else yield return new("Friendship", "Pats, berries, games and brushing with you make it friendlier in its own game." + room);
+        }
+        foreach (var moment in _social.Journal(100).Where(e => e.PokemonIds.Contains(mon.Id)).Take(3))
+            yield return new(moment.OccurredAt.LocalDateTime.ToString("d MMM"), moment.Text);
     }
 
     // Takes the player to the resident's own slot: in the Bank, or in the boxes of the save it came
