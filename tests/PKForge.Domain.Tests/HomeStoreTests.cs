@@ -11,6 +11,34 @@ public sealed class HomeStoreTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "pkforge-home-" + Guid.NewGuid().ToString("N"));
 
+    [Fact]
+    public void ADumpPuttingAPokemonInAnotherBoxKeepsNoStaleSlot()
+    {
+        var store = new HomeStore(_root);
+        // A live read found it in box 3, slot 7.
+        store.Import([(Entry(1, "A") with { Box = 2, Slot = 6 }, [1])], wholeHome: false);
+        // A dump without positions keeps that place.
+        store.Import([(Entry(1, "A"), [1])], wholeHome: false);
+        Assert.Equal((2, 6), (store.Entries()[0].Box, store.Entries()[0].Slot));
+        // A dump that puts it in box 5 (its folder) does not keep slot 7 of box 3.
+        store.Import([(Entry(1, "A") with { Box = 4 }, [1])], wholeHome: false);
+        Assert.Equal((4, (int?)null), (store.Entries()[0].Box, store.Entries()[0].Slot));
+    }
+
+    [Fact]
+    public void ADumpOfAllOfHomeMarksWhatLeftAndAPartOneDoesNot()
+    {
+        var store = new HomeStore(_root);
+        store.Import([(Entry(1, "A"), [1]), (Entry(2, "B"), [2])], wholeHome: true);
+        store.Import([(Entry(1, "A"), [1])], wholeHome: false);
+        Assert.All(store.Entries(), e => Assert.True(e.InLatestImport));
+        store.Import([(Entry(1, "A"), [1])], wholeHome: true);
+        Assert.False(store.Entries().Single(e => e.Tracker == 2).InLatestImport);
+        // Back in the next dump: in HOME again.
+        store.Import([(Entry(1, "A"), [1]), (Entry(2, "B"), [2])], wholeHome: true);
+        Assert.True(store.Entries().Single(e => e.Tracker == 2).InLatestImport);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);

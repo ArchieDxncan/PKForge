@@ -66,17 +66,21 @@ public sealed class HomeTrackerService(
     }
 
     /// <summary>
-    /// Reads every HOME file in the dump folder and its box folders. A dump folder keeps files of
-    /// Pokémon since moved out of HOME, so it never marks anything gone: only a whole read off the
-    /// Switch can. Returns (read, new or changed, unreadable).
+    /// Reads every HOME file in the dump folder and its box folders. Returns (read, new or changed,
+    /// unreadable). With <paramref name="wholeHome"/> (the player says the folder is a
+    /// dump of all of HOME), a HOME Pokémon not in it is marked as no longer in HOME, as a full read off
+    /// the Switch does; never when some file could not be read. The same Pokémon dumped more than once
+    /// (an older dump left in the folder) is taken from its newest file.
     /// </summary>
-    public async Task<(int Read, int Changed, int Unreadable)> ImportDumpFolderAsync(IProgress<string>? progress = null, CancellationToken cancellationToken = default)
+    public async Task<(int Read, int Changed, int Unreadable)> ImportDumpFolderAsync(bool wholeHome, IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         var tree = Preferences.Default.Get(DumpTreeKey, "");
         if (tree.Length == 0) throw new InvalidOperationException("Link the HOME dump folder first.");
         if (files is not IFolderTreeAccess access) throw new NotSupportedException("This device cannot read a whole folder.");
         var listing = await access.ListTreeAsync(tree, cancellationToken).ConfigureAwait(false);
-        var dumps = listing.Where(f => HomeTracker.IsDumpFile(f.Path)).ToArray();
+        // Newest first: the store keeps the first copy of a Pokémon it reads in one import.
+        var dumps = listing.Where(f => HomeTracker.IsDumpFile(f.Path)).OrderByDescending(f => f.Modified).ToArray();
         var read = new List<(HomeEntryInfo, byte[])>();
         var unreadable = 0;
         var now = DateTimeOffset.UtcNow;
@@ -91,8 +95,9 @@ public sealed class HomeTrackerService(
             var box = parts.Length > 1 ? HomeTracker.BoxFromFolder(parts[^2]) : null;
             read.Add((home.Describe(box, null, HomeSource.Dump, now), home.Decrypted));
         }
-        var changed = await Task.Run(() => store.Import(read, wholeHome: false), cancellationToken).ConfigureAwait(false);
-        AppLog.Info("home", $"Imported {read.Count} HOME dumps ({changed} new or changed, {unreadable} unreadable)");
+        var whole = wholeHome && unreadable == 0;
+        var changed = await Task.Run(() => store.Import(read, whole), cancellationToken).ConfigureAwait(false);
+        AppLog.Info("home", $"Imported {read.Count} HOME dumps ({changed} new or changed, {unreadable} unreadable{(whole ? ", as all of HOME" : "")})");
         return (read.Count, changed, unreadable);
     }
 

@@ -73,11 +73,13 @@ public sealed class HomeStore(string root)
                     AtomicFile.Write(RecordPath(info.Tracker), record);
                     changed++;
                 }
-                // A dump without positions keeps the box and slot a live read found.
+                // A dump without positions keeps the box and slot a live read found; one that puts it
+                // in another box than that read found keeps no slot (the old one is somewhere else now).
+                var box = info.Box ?? known?.Box;
                 index[info.Tracker] = info with
                 {
-                    Box = info.Box ?? known?.Box,
-                    Slot = info.Slot ?? known?.Slot,
+                    Box = box,
+                    Slot = info.Slot ?? (box == known?.Box ? known?.Slot : null),
                     InLatestImport = true,
                 };
             }

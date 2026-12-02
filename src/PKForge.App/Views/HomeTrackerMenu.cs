@@ -22,7 +22,8 @@ public static class HomeTrackerMenu
         while (true)
         {
             var service = Service;
-            var entries = service.Store.Entries();
+            // HOME as it is now: Pokémon that left it are kept only for their links.
+            var entries = service.Store.Entries().Where(e => e.InLatestImport).ToList();
             var statuses = service.Statuses;
             var changed = statuses.Count(s => s.State == HomeLinkState.ChangedInGame);
             var homeNewer = statuses.Count(s => s.State == HomeLinkState.HomeAhead);
@@ -519,13 +520,26 @@ public static class HomeTrackerMenu
         finally { overlay.Close(); }
     }
 
+    private const string WholeDumpKey = "home.dump.whole";
+
     private static async Task ImportAsync(Grid host, Action<string> status)
     {
+        // All of HOME or some boxes: only a dump of all of HOME can say which Pokémon left it.
+        var remembered = Preferences.Default.Get(WholeDumpKey, true);
+        PadOption whole = new("All of HOME", IconPath: "storage", Detail: "A dump of every box: a HOME Pokémon not in it has left HOME.");
+        PadOption some = new("Some boxes", IconPath: "box", Detail: "Only adds and updates: nothing is marked as gone from HOME.");
+        var choice = await PadMenu.ShowAsync(host, "What does the dump hold?", "Old dump files left in the folder count too: clear them out before dumping again.",
+            remembered ? [whole, some] : [some, whole]);
+        if (choice is null) return;
+        var wholeHome = choice == whole.Label;
+        Preferences.Default.Set(WholeDumpKey, wholeHome);
         var overlay = LoadingOverlay.Show(host, "Reading HOME dumps", "The files HOME-Live-Plugin wrote.");
         try
         {
-            var (read, changed, unreadable) = await Service.ImportDumpFolderAsync(new Progress<string>(text => overlay.Report(text, 0.5)), overlay.Cancellation.Token);
-            status($"{read} HOME Pokémon read, {changed} new or changed" + (unreadable > 0 ? $", {unreadable} files unreadable." : "."));
+            var (read, changed, unreadable) = await Service.ImportDumpFolderAsync(wholeHome, new Progress<string>(text => overlay.Report(text, 0.5)), overlay.Cancellation.Token);
+            status($"{read} HOME Pokémon read, {changed} new or changed" + (unreadable > 0
+                ? $", {unreadable} files unreadable{(wholeHome ? ", so none were marked as gone from HOME" : "")}."
+                : "."));
         }
         catch (OperationCanceledException) { status("Import stopped."); }
         catch (Exception error)

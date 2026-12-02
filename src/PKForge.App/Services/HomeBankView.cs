@@ -31,7 +31,9 @@ public sealed class HomeBankView : IBankService
     {
         var entries = new List<BankEntry>();
         _trackers.Clear();
-        var known = _home.Store.Entries();
+        // HOME as it is now: a Pokémon the last full read did not find has left HOME, so it is not
+        // in its boxes (PKForge keeps its record only for its links to say so).
+        var known = _home.Store.Entries().Where(e => e.InLatestImport).ToList();
         var placed = new HashSet<(int, int)>();
         // Known places first, then the rest from the first box after HOME's last used one.
         var sorted = known.OrderBy(e => e.Box is null).ThenBy(e => e.Box ?? 0).ThenBy(e => e.Slot ?? 99).ThenBy(e => e.Species).ToList();
