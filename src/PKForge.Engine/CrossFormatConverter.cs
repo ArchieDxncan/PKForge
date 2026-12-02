@@ -397,9 +397,12 @@ public static class CrossFormatConverter
             // A hidden ability (slot 3) is not in the PID: it is never swapped for a PID's slot.
             if (abilitySlot == 2 || originalBits == abilityBits || !PidFits(original, gen34, nature, gender, originalBits))
                 return false;
+            var before = pk.Ability;
             pk.PID = original;
             pk.RefreshAbility(originalBits == 0 ? 0 : 1);
-            warnings.Add($"Its original PID is back, so it has the ability it had in {Gen} (now {AbilityLabel(pk.Ability)}).");
+            // A species with one ability in both slots keeps it: nothing to say.
+            if (pk.Ability != before)
+                warnings.Add($"Its original PID is back, so it has the ability it had in {Gen} (now {AbilityLabel(pk.Ability)}).");
             return true;
         }
 

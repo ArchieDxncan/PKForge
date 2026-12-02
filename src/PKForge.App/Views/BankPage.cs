@@ -210,9 +210,13 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         UpdateStatus();
     }
 
+    /// <summary>A HOME check or one Pokémon's refresh finished: the sync badges follow.</summary>
+    private void OnHomeSyncChanged() => MainThread.BeginInvokeOnMainThread(RepaintGrid);
+
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        if (IPlatformApplication.Current?.Services.GetService<HomeTrackerService>() is { } tracking) tracking.Changed += OnHomeSyncChanged;
         MusicMenu.Enter(MusicPlace.Bank);
         _home?.Reload();
         UpdatePageLabel();
@@ -238,6 +242,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
 
     protected override void OnDisappearing()
     {
+        if (IPlatformApplication.Current?.Services.GetService<HomeTrackerService>() is { } tracking) tracking.Changed -= OnHomeSyncChanged;
         PerfTrace.Mark("home");
         PortalOverlay.Stop();
         EvolutionOverlay.Stop();

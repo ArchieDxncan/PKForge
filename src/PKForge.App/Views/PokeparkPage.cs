@@ -681,6 +681,8 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
             {
                 PokeparkSource.Save => "Save only",
                 PokeparkSource.Bank => "Bank only",
+                PokeparkSource.Home => "HOME only",
+                PokeparkSource.All => "Save + Bank + HOME",
                 PokeparkSource.Disabled => "Disabled",
                 _ => "Save + Bank"
             };
@@ -715,11 +717,14 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
             if (choice == "Auto-fill mode")
             {
                 var mode = await PadMenu.ShowAsync(_host, "Auto-fill park", "Choose where automatic residents may come from. Manual invites remain available in every mode.",
-                    "Save + Bank", "Save only", "Bank only", "Disabled");
+                    "Save + Bank", "Save + Bank + HOME", "Save only", "Bank only", "HOME only", "Disabled");
+                if (mode is null) return;
                 var source = mode switch
                 {
                     "Save only" => PokeparkSource.Save,
                     "Bank only" => PokeparkSource.Bank,
+                    "HOME only" => PokeparkSource.Home,
+                    "Save + Bank + HOME" => PokeparkSource.All,
                     "Disabled" => PokeparkSource.Disabled,
                     _ => PokeparkSource.Both
                 };

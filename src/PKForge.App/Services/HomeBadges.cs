@@ -19,8 +19,9 @@ public static class HomeBadges
 
     /// <summary>
     /// What a Pokémon's links say together: both sides changed (or one copy is behind while another
-    /// is ahead) first, then HOME behind, then a game copy behind, then in sync. Null when no link
-    /// says (still to confirm, its copy gone, not in HOME).
+    /// is ahead) first, then HOME behind, then a game copy behind, then in sync; a link that could
+    /// not be compared (still to confirm, its copy not found, waiting for HOME, gone from HOME) is
+    /// still a link: grey. Null only with no link at all.
     /// </summary>
     public static HomeSync? Combine(IEnumerable<HomeLinkState> states)
     {
@@ -30,7 +31,8 @@ public static class HomeBadges
         if (all.Contains(HomeLinkState.Diverged) || (homeBehind && gameBehind)) return HomeSync.Diverged;
         if (homeBehind) return HomeSync.HomeBehind;
         if (gameBehind) return HomeSync.GameBehind;
-        return all.Contains(HomeLinkState.UpToDate) ? HomeSync.InSync : null;
+        if (all.Contains(HomeLinkState.UpToDate)) return HomeSync.InSync;
+        return all.Count > 0 ? HomeSync.Linked : null;
     }
 
     /// <summary>

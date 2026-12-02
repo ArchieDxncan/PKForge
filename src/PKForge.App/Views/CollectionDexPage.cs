@@ -11,7 +11,8 @@ namespace PKForge.App.Views;
 
 /// <summary>
 /// The living-dex tracker, HOME-style: every species of the national dex as a sprite
-/// cell, colored by what your collection actually contains (bank plus open save), not
+/// cell, colored by what your collection actually contains (bank, HOME, the open save and the
+/// other games on the shelf), not
 /// by dex flags. Normal living dex and shiny living dex each get their own view;
 /// per-generation scopes show how far each era is, and the "this game" scope matches
 /// the open save. A missing species can jump straight into "How to get" to plan the
@@ -135,7 +136,7 @@ public sealed class CollectionDexPage : IPadPagingHandler
         Kit.AnimateIn(window);
 
         var loader = LoadingOverlay.Show(_host, "Counting your collection…",
-            "Reading the bank and every game on your shelf.");
+            "Reading the bank, HOME and every game on your shelf.");
         _ = Task.Run(async () =>
         {
             var collection = await CollectAsync(_session);
@@ -161,7 +162,7 @@ public sealed class CollectionDexPage : IPadPagingHandler
         });
     }
 
-    /// <summary>Gathers every mon the collection actually holds: bank entries, the
+    /// <summary>Gathers every mon the collection actually holds: bank entries, HOME's, the
     /// open save (live, including unsaved generated/imported mons), and every other
     /// save on the shelf. Dex flags are ignored by design — a caught-then-released
     /// species is not something you can rebuild a living dex from.</summary>
@@ -173,6 +174,10 @@ public sealed class CollectionDexPage : IPadPagingHandler
         if (bank is not null)
             foreach (var entry in bank.GetAll())
                 if (entry.Info.Species > 0) collection.Add((entry.Info.Species, entry.Info.Form, entry.Info.Shiny));
+        // HOME's Pokémon, as PKForge last read them: they are yours wherever they live.
+        if (services?.GetService<HomeTrackerService>() is { } home)
+            foreach (var entry in home.Store.Entries())
+                if (entry.InLatestImport && entry.Species > 0) collection.Add((entry.Species, entry.Form, entry.Shiny));
         if (open is not null)
             foreach (var slot in open.Snapshot.Slots)
                 if (slot.Species is > 0 && !slot.IsEgg) collection.Add((slot.Species.Value, slot.Form, slot.IsShiny));

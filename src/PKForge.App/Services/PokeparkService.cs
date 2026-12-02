@@ -14,7 +14,9 @@ public sealed record ParkPokemon(string Id, int Species, int Form, bool Shiny, s
     [System.Text.Json.Serialization.JsonIgnore]
     public string Identity => Soul.Length > 0 ? Soul : Id;
 }
-public enum PokeparkSource { Both, Bank, Save, Disabled }
+/// <summary>Where auto-fill may take residents from. <see cref="Both"/> is the save and the Bank;
+/// <see cref="All"/> adds Pokémon HOME. Stored by value: new ones go at the end.</summary>
+public enum PokeparkSource { Both, Bank, Save, Disabled, Home, All }
 public sealed record PokeparkSettings
 {
     public PokeparkSource Source { get; init; } = PokeparkSource.Both;
@@ -33,7 +35,33 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
     private const string RosterKey = "pkforge.pokepark.roster.v1";
     public PokeparkSettings Settings => Normalize(Read<PokeparkSettings>(SettingsKey) ?? new());
 
+    /// <summary>True when auto-fill from <paramref name="source"/> may take the resident with this id.</summary>
+    private static bool Allows(PokeparkSource source, string id) => source switch
+    {
+        PokeparkSource.All => true,
+        PokeparkSource.Both => id.StartsWith("bank:", StringComparison.Ordinal) || id.StartsWith("save:", StringComparison.Ordinal),
+        PokeparkSource.Bank => id.StartsWith("bank:", StringComparison.Ordinal),
+        PokeparkSource.Save => id.StartsWith("save:", StringComparison.Ordinal),
+        PokeparkSource.Home => id.StartsWith("home:", StringComparison.Ordinal),
+        _ => false,
+    };
+
+    /// <summary>Every Pokémon auto-fill or an invite may choose: the Bank, the open save, and HOME's
+    /// Pokémon as PKForge last read them (read only).</summary>
     public IReadOnlyList<ParkPokemon> GetCandidates()
+    {
+        var withHome = BankAndSave();
+        if (IPlatformApplication.Current?.Services.GetService<HomeTrackerService>() is { } tracking)
+            foreach (var info in tracking.Store.Entries().Where(e => e.InLatestImport && e.Species > 0))
+                withHome.Add(new ParkPokemon($"home:{info.Tracker:X16}", info.Species, info.Form, info.Shiny,
+                    Name(info.Nickname, info.Species),
+                    info.Box is { } box ? $"HOME · Box {box + 1}{(info.Slot is { } slot ? $" · Slot {slot + 1}" : "")}" : "Pokémon HOME",
+                    GameName: "Pokémon HOME", TrainerName: info.OriginalTrainer, Origin: "Pokémon HOME",
+                    Soul: $"home:{info.Tracker:X16}"));
+        return withHome;
+    }
+
+    private List<ParkPokemon> BankAndSave()
     {
         var result = bank.GetAll().Where(e => e.Info.Species > 0).Select(e =>
             new ParkPokemon($"bank:{e.Id:N}", e.Info.Species, e.Info.Form, e.Info.Shiny,
@@ -117,8 +145,7 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
             var roster = LoadRoster();
             if (roster.Count == 0 && Settings.Source != PokeparkSource.Disabled)
             {
-                var candidates = GetCandidates().Where(p => Settings.Source == PokeparkSource.Both ||
-                    p.Id.StartsWith(Settings.Source == PokeparkSource.Bank ? "bank:" : "save:"));
+                var candidates = GetCandidates().Where(p => Allows(Settings.Source, p.Id));
                 roster = ParkSelection.Select(candidates, p => p.Identity, true, Settings.Count, []);
             }
             SaveRoster(roster);
@@ -143,8 +170,7 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         if (Read<bool>(AutoFillSuppressedKey)) return 0;
         var settings = Settings;
         if (settings.Source == PokeparkSource.Disabled) return 0;
-        var candidates = GetCandidates().Where(p => settings.Source == PokeparkSource.Both ||
-            p.Id.StartsWith(settings.Source == PokeparkSource.Bank ? "bank:" : "save:"));
+        var candidates = GetCandidates().Where(p => Allows(settings.Source, p.Id));
         var available = candidates.ToArray();
         if (available.Length == 0) return 0;
         var fresh = available.Where(p => !previous.Any(old => old.Identity == p.Identity)).ToArray();
@@ -153,10 +179,8 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         // Automatic filling is independent from the old manual-selection
         // list. In combined mode, guarantee representation from both Save and
         // Bank whenever both are available and the requested count allows it.
-        var roster = settings.Source == PokeparkSource.Both
-            ? ParkSelection.SelectBalanced(available, p => p.Identity,
-                p => p.Id.StartsWith("save:", StringComparison.Ordinal) ? "save" : "bank",
-                settings.Count)
+        var roster = settings.Source is PokeparkSource.Both or PokeparkSource.All
+            ? ParkSelection.SelectBalanced(available, p => p.Identity, p => p.Id[..p.Id.IndexOf(':')], settings.Count)
             : ParkSelection.Select(available, p => p.Identity, true, settings.Count, []);
         if (roster.Count == 0) return 0;
         SaveRoster(roster);
@@ -170,8 +194,7 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         var settings = Settings;
         if (settings.Source == PokeparkSource.Disabled) return 0;
         var roster = LoadRoster();
-        var candidates = GetCandidates().Where(p => settings.Source == PokeparkSource.Both ||
-            p.Id.StartsWith(settings.Source == PokeparkSource.Bank ? "bank:" : "save:"));
+        var candidates = GetCandidates().Where(p => Allows(settings.Source, p.Id));
         var filled = ParkSelection.TopUp(roster, candidates, p => p.Identity, settings.Count);
         if (filled.Count == roster.Count) return 0;
         Write(AutoFillSuppressedKey, false);
@@ -249,12 +272,12 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         var tracking = IPlatformApplication.Current?.Services.GetService<HomeTrackerService>();
         if (tracking?.Store.Entries().FirstOrDefault(e => e.Tracker == tracker) is not { } info || info.Species <= 0)
             return "This HOME Pokémon is not in PKForge's copy of HOME.";
-        var copy = tracking.Entity(tracker) is { } home ? Engine.Home.HomeTracking.GameCopy(home) : null;
         return AddVisitor(new ParkPokemon($"home:{tracker:X16}", info.Species, info.Form, info.Shiny,
             Name(info.Nickname, info.Species),
             info.Box is { } box ? $"HOME · Box {box + 1}{(info.Slot is { } slot ? $" · Slot {slot + 1}" : "")}" : "Pokémon HOME",
             GameName: "Pokémon HOME", TrainerName: info.OriginalTrainer, Origin: "Pokémon HOME",
-            Soul: copy is null ? "" : SoulOf(() => new SlotExport(copy.Data, "", copy.Format))));
+            // Its tracker is who it is, as auto-fill knows it: one HOME Pokémon is one resident.
+            Soul: $"home:{tracker:X16}"));
     }
 
     /// <summary>A HOME resident's Pokémon as its game copy, read only (null when PKForge no longer has it).</summary>

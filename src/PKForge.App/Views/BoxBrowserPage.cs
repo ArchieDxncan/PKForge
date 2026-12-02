@@ -4717,9 +4717,13 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     }
 
     /// <summary>The Thor's second screen mirrors the box automatically while this page is open.</summary>
+    /// <summary>A HOME check or one Pokémon's refresh finished: the sync badges follow.</summary>
+    private void OnHomeSyncChanged() => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface);
+
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        if (IPlatformApplication.Current?.Services.GetService<HomeTrackerService>() is { } tracking) tracking.Changed += OnHomeSyncChanged;
         AttachToViewModel();
         MusicMenu.Enter(MusicPlace.Boxes);
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Push(this);
@@ -4747,6 +4751,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
 
     protected override void OnDisappearing()
     {
+        if (IPlatformApplication.Current?.Services.GetService<HomeTrackerService>() is { } tracking) tracking.Changed -= OnHomeSyncChanged;
         PerfTrace.Mark("home");
         if (_boxManageMode) ExitBoxManageMode();
         if (_selectHeld) { _selectHeld = false; _viewModel.CommitRectangle(); }

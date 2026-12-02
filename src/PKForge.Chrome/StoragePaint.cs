@@ -370,7 +370,7 @@ public static class StoragePaint
     /// top edge), in the shiny star's corner, or just left of the star on a shiny: an H for HOME, in
     /// a very dark shade of its circle's colour, in a circle that is green when the game copy and HOME's agree, amber when the game copy
     /// is newer (HOME is behind), blue when HOME's is newer (the game copy is behind), red when both
-    /// changed.
+    /// changed, grey when linked but not compared (its HOME card says why).
     /// </summary>
     public static void HomeSyncBadge(SKCanvas c, SKRect cell, HomeSync state, float unit, bool shiny = false)
     {
@@ -384,6 +384,7 @@ public static class StoragePaint
             HomeSync.InSync => new SKColor(0x3C, 0xC8, 0x6E),
             HomeSync.HomeBehind => new SKColor(0xF2, 0xA6, 0x26),
             HomeSync.GameBehind => new SKColor(0x3A, 0x8C, 0xF5),
+            HomeSync.Linked => new SKColor(0x9A, 0xA4, 0xB8),
             _ => new SKColor(0xE8, 0x3A, 0x48),
         };
         var glyph = SyncH;
@@ -498,4 +499,7 @@ public enum HomeSync
     GameBehind,
     /// <summary>Both changed since they last agreed.</summary>
     Diverged,
+    /// <summary>Linked, but the last check could not say how it stands (a link to confirm, its copy
+    /// not found then, an update waiting for HOME): its HOME card says why.</summary>
+    Linked,
 }
