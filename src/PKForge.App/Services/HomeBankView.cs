@@ -57,7 +57,11 @@ public sealed class HomeBankView : IBankService
         }
         _entries = entries;
         _boxCount = Math.Max(1, entries.Select(e => e.Box).DefaultIfEmpty(0).Max() + 1);
+        if (Changed is { } changed) ThreadPool.QueueUserWorkItem(_ => changed());
     }
+
+    /// <summary>Raised after HOME's entries were read again (nothing is ever written here), on a pool thread.</summary>
+    public event Action? Changed;
 
     private static int? FirstFree(int box, HashSet<(int, int)> placed)
     {
