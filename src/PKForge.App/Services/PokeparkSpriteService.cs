@@ -18,16 +18,14 @@ public sealed record ParkSpriteClip(SKBitmap Bitmap, SKRectI[] Sources, SKPoint[
 public sealed class PokeparkSpriteService
 {
     private const string Root = "https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/";
-    // Every resident of a full park, pinned while it is open, and room for the rest of the app.
-    private const int Capacity = ParkLife.MostResidents + 36;
-    // Sheets on disk are small: keep many more than in memory, so reopening is quick.
-    private const int DiskCapacity = Capacity * 3;
+    private const int Capacity = 64;
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(12) };
     private readonly SemaphoreSlim _network = new(2);
     private readonly object _gate = new();
     private readonly Dictionary<string, Sheet?> _sheets = new();
     private readonly Dictionary<string, List<Action>> _pending = new();
-    private readonly ParkSpriteCache _cache = new(Capacity);
+    private readonly Dictionary<string, DateTime> _retryAfter = new();
+    private readonly Queue<string> _order = new();
     private readonly Dictionary<string, SKBitmap?> _portraits = new();
     private readonly HashSet<string> _portraitLoads = new();
 
@@ -70,15 +68,11 @@ public sealed class PokeparkSpriteService
     public ParkSpriteFrame? GetFrame(int species, int form, bool shiny, ParkPose pose, int direction, long elapsedMs)
     {
         var key = Key(species, form, shiny);
-        if (key is null) return null;
         Animation? animation = null;
         var name = "";
         lock (_gate)
         {
-            // Not loaded (never asked, thrown out, or failed and due again): ask now, so a Pokémon
-            // never stays a still picture because a load was missed.
-            if (!_sheets.TryGetValue(key, out var sheet) || sheet is null) { RequestLocked(key, null); return null; }
-            _cache.Touch(key, Environment.TickCount64);
+            if (key is null || !_sheets.TryGetValue(key, out var sheet) || sheet is null) return null;
             foreach (var candidate in ParkPoses.Animations(pose))
             {
                 if (!sheet.Definitions.ContainsKey(candidate)) continue;
@@ -115,13 +109,11 @@ public sealed class PokeparkSpriteService
     public ParkSpriteClip? GetClip(int species, int form, bool shiny, ParkPose pose, int direction)
     {
         var key = Key(species, form, shiny);
-        if (key is null) return null;
         Animation? animation = null;
         var pending = false;
         lock (_gate)
         {
-            if (!_sheets.TryGetValue(key, out var sheet) || sheet is null) { RequestLocked(key, null); return null; }
-            _cache.Touch(key, Environment.TickCount64);
+            if (key is null || !_sheets.TryGetValue(key, out var sheet) || sheet is null) return null;
             foreach (var candidate in ParkPoses.Animations(pose))
             {
                 if (!sheet.Definitions.ContainsKey(candidate)) continue;
@@ -204,41 +196,18 @@ public sealed class PokeparkSpriteService
     {
         var key = Key(species, form, shiny);
         if (key is null) return;
-        lock (_gate) RequestLocked(key, onLoaded);
-    }
-
-    /// <summary>
-    /// Keeps these Pokémon's sheets in memory for <paramref name="owner"/> (the open park, the
-    /// widget) until <see cref="Unpin"/>: a resident is never thrown out for other screens' sprites.
-    /// </summary>
-    public void Pin(string owner, IEnumerable<(int Species, int Form, bool Shiny)> looks)
-    {
-        var keys = looks.Select(l => Key(l.Species, l.Form, l.Shiny)).OfType<string>().ToArray();
-        lock (_gate) _cache.Pin(owner, keys);
-    }
-
-    public void Unpin(string owner)
-    {
-        lock (_gate) _cache.Unpin(owner);
-    }
-
-    // Under _gate. Every request is queued (the network gate paces them two at a time): none is
-    // dropped, and a failed sheet is asked for again once its wait is over.
-    private void RequestLocked(string key, Action? onLoaded)
-    {
-        var now = Environment.TickCount64;
-        if (_sheets.TryGetValue(key, out var known) && known is not null) { _cache.Touch(key, now); return; }
-        if (_pending.TryGetValue(key, out var listeners))
+        lock (_gate)
         {
-            if (onLoaded is not null && listeners.Count < 16 && !listeners.Contains(onLoaded)) listeners.Add(onLoaded);
-            return;
+            if (_sheets.TryGetValue(key, out var known) && (known is not null || _retryAfter.GetValueOrDefault(key) > DateTime.UtcNow)) return;
+            if (_pending.TryGetValue(key, out var listeners))
+            {
+                if (listeners.Count < 16 && !listeners.Contains(onLoaded)) listeners.Add(onLoaded);
+                return;
+            }
+            if (_pending.Count >= 24) return;
+            _pending[key] = [onLoaded];
         }
-        if (!_cache.MayLoad(key, now)) return;
-        var waiting = new List<Action>();
-        if (onLoaded is not null) waiting.Add(onLoaded);
-        _pending[key] = waiting;
-        // Off this thread: a painter may be asking, under the lock, and the load reads files.
-        _ = Task.Run(() => LoadSheetAsync(key));
+        _ = LoadSheetAsync(key);
     }
 
     private static string CacheFolder(string key) => Path.Combine(FileSystem.CacheDirectory, "pokepark-pmd-v1", key.Replace('/', '_'));
@@ -251,8 +220,6 @@ public sealed class PokeparkSpriteService
         {
             var directory = CacheFolder(key);
             Directory.CreateDirectory(directory);
-            // Used now: the disk trim keeps the most recently used.
-            try { Directory.SetLastWriteTimeUtc(directory, DateTime.UtcNow); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             var xml = await ReadAsync("sprite/" + key, directory, "AnimData.xml", 256 * 1024).ConfigureAwait(false);
             var document = XDocument.Parse(Encoding.UTF8.GetString(xml));
             var elements = document.Root?.Element("Anims")?.Elements("Anim").ToArray() ?? [];
@@ -285,18 +252,20 @@ public sealed class PokeparkSpriteService
         }
         finally
         {
-            HashSet<string> keep;
-            lock (_gate) keep = _sheets.Keys.Where(_cache.IsPinned).Append(key).Select(k => k.Replace('/', '_')).ToHashSet(StringComparer.Ordinal);
-            TrimDiskCache(keep);
+            TrimDiskCache();
             _network.Release();
             List<Action> listeners;
             lock (_gate)
             {
+                if (!_sheets.ContainsKey(key)) _order.Enqueue(key);
                 _sheets[key] = sheet;
-                _cache.Finished(key, sheet is not null, Environment.TickCount64);
-                // Frames can still be in use by a painter; SKBitmap's finalizer owns disposal.
-                foreach (var old in _cache.Evict(_sheets.Where(s => s.Value is not null).Select(s => s.Key).ToList()))
-                    _sheets.Remove(old);
+                _retryAfter[key] = DateTime.UtcNow.AddMinutes(5);
+                while (_sheets.Count > Capacity && _order.TryDequeue(out var oldest))
+                {
+                    // Frames can still be in use by a painter; SKBitmap's finalizer owns disposal.
+                    _sheets.Remove(oldest);
+                    _retryAfter.Remove(oldest);
+                }
                 listeners = _pending[key];
                 _pending.Remove(key);
             }
@@ -403,13 +372,13 @@ public sealed class PokeparkSpriteService
         return float.IsFinite(left) ? new(left, top, right, bottom) : new(-width / 2f, -height / 2f, width / 2f, height / 2f);
     }
 
-    private static void TrimDiskCache(IReadOnlySet<string> keep)
+    private static void TrimDiskCache()
     {
         try
         {
             var root = new DirectoryInfo(Path.Combine(FileSystem.CacheDirectory, "pokepark-pmd-v1"));
             if (!root.Exists) return;
-            foreach (var folder in root.GetDirectories().Where(d => !keep.Contains(d.Name)).OrderByDescending(d => d.LastWriteTimeUtc).Skip(DiskCapacity))
+            foreach (var folder in root.GetDirectories().OrderByDescending(d => d.LastWriteTimeUtc).Skip(Capacity))
                 try { folder.Delete(true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
         catch (IOException) { }

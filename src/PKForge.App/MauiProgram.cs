@@ -18,10 +18,6 @@ public static class MauiProgram
     {
         // First thing: every crash from here on leaves a report the player can share.
         Services.AppLog.Install();
-#if WINDOWS
-        // Before anything reads a setting: the settings store that never writes on the caller's thread.
-        Platforms.Windows.WindowsPreferences.Install();
-#endif
         Services.PerfTrace.SinceProcessStart("start.maui-program");
         var buildWatch = System.Diagnostics.Stopwatch.StartNew();
         var builder = MauiApp.CreateBuilder();
@@ -152,8 +148,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<IEmulatorDetectionService, Platforms.Windows.WindowsEmulatorScanner>();
         Platforms.Windows.WindowsScaler.Register();
         builder.ConfigureLifecycleEvents(events => events.AddWindows(windows => windows
-            .OnWindowCreated(Platforms.Windows.WindowsShell.OnWindowCreated)
-            .OnClosed((_, _) => Platforms.Windows.WindowsPreferences.FlushNow())));
+            .OnWindowCreated(Platforms.Windows.WindowsShell.OnWindowCreated)));
 #endif
         builder.Services.AddSingleton<IWatchedRootStore, PreferencesWatchedRootStore>();
         builder.Services.AddSingleton<BoxBrowserViewModel>();

@@ -223,7 +223,7 @@ public sealed partial class ParkLife
     private const int ShinyOdds = 100;
 
     /// <summary>The most residents a park has (the page holds it to this); a wild visitor still fits.</summary>
-    public const int MostResidents = 60;
+    public const int MostResidents = 30;
 
     // Where a place lets the wild lands in: its gates (the end of the pier, the top of the mountain
     // path, the edge of the woods); the home park's arch when it has none.
@@ -258,38 +258,6 @@ public sealed partial class ParkLife
         _actors[resident.Id] = visitor;
         if (flies) TakeOff(visitor, gateway, now);
         return visitor;
-    }
-
-    /// <summary>
-    /// A Pokémon invited while the park is running comes in through the gate of the place it will
-    /// call home (flying in over the trees if it flies), looks around and settles in; one of its
-    /// own kind already living here comes over to greet it. Null when it cannot
-    /// come in on foot that way (it then just appears, as before).
-    /// </summary>
-    private ParkActor? MoveIn(ParkLifeResident resident, long now)
-    {
-        var home = HomePlace(resident);
-        if (Arrive(resident, 0, home.Id, now) is not { } actor) return null;
-        actor.Gateway = null; actor.Place = null; // a resident, not a visitor: it stays
-        var settle = FreePoint(actor.Navigator, actor.Random, actor, place: home);
-        actor.Plan.Enqueue(new Label("Just moved in", "Curious"));
-        actor.Plan.Enqueue(new Act(ParkPose.LookUp, 1500, 0, ParkEmote.Exclaim));
-        if (settle is { } spot) actor.Plan.Enqueue(new GoTo(spot));
-        actor.Plan.Enqueue(new Act(ParkPose.Hop, 1000, null, ParkEmote.Heart));
-        actor.Plan.Enqueue(new Journal($"{resident.Name} moved into the park, coming in through {(home.Name.Length > 0 ? home.Name : "the gate")}."));
-        Highlight(actor, $"{resident.Name} is moving in!", 2, 30_000);
-        var greeter = _actors.Values
-            .Where(a => a != actor && !a.Busy && !IsVisitor(a.Resident.Id) && a.Resident.Species == resident.Species)
-            .MinBy(a => Math.Abs(a.X - actor.X) + Math.Abs(a.Y - actor.Y));
-        if (greeter is not null && settle is { } meet && greeter.Navigator.CanStand(meet.X, meet.Y))
-        {
-            ClearPlan(greeter);
-            greeter.Plan.Enqueue(new Label($"Welcoming {resident.Name}", "Joyful"));
-            greeter.Plan.Enqueue(new GoTo(meet, 1.4f));
-            greeter.Plan.Enqueue(new Act(ParkPose.Hop, 1200, null, ParkEmote.Heart));
-            greeter.Plan.Enqueue(new Journal($"{greeter.Resident.Name} welcomed {resident.Name}, another of its kind, to the park.", resident.Id, ParkSocialEventKind.Bond));
-        }
-        return actor;
     }
 
     // Just beyond the nearest edge of the map, level with a point.

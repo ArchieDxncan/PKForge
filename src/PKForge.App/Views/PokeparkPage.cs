@@ -8,7 +8,7 @@ using SkiaSharp.Views.Maui;
 
 namespace PKForge.App.Views;
 
-public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, IPadReleaseHandler
+public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
 {
     private readonly PokeparkService _park;
     private readonly ISpriteService _sprites;
@@ -82,8 +82,8 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
             ("A", "Meet Pokémon", () => _ = DetailsAsync()),
             // L and R fly the camera from one place of the park to the next.
             ("LR", "Places", () => FlyToPlace(1)),
-            // The D-pad and left stick move a pointer over the park; the right stick zooms.
-            ("↑↓", "Point", null),
+            // Up and Down zoom, for players without a touch screen.
+            ("↑↓", "Zoom", () => _scene.Viewport.Zoom(1)),
             ("X", "Photo", () => _ = TakePhotoAsync()),
             ("+", "Options", () => _ = OptionsAsync()),
             // − lets the camera follow whatever is happening in the park.
@@ -144,8 +144,6 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
                 AchievementService.Current?.ParkTick(ParkRealWeather.RealSkyShown(_scene.WeatherOverride, _scene.RealWeather, DateTimeOffset.Now));
             }
             CheckLongPress(_clock.ElapsedMilliseconds);
-            StepPointer((float)elapsed);
-            CheckPadHold(_clock.ElapsedMilliseconds);
             CheckScreensaver();
             // 60 frames a second while the camera moves or a finger is down, 30 otherwise: the PMD
             // animations and the park's life look the same at 30, and it halves the drawing. As a
@@ -434,7 +432,6 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         // The persisted roster is cheap and gives the first paint immediately.
         // Initialization only scans on first use and refreshes this view afterwards.
         Reload();
-        AppLog.Info("pokepark", $"Opened with {_scene.Residents.Count} residents");
         _ = LoadParkAsync();
         UpdateMusic();
         // A park can be opened from the widget/deep link without passing through
@@ -487,7 +484,6 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
     {
         WakeUp();
         SaveCare();
-        _social.Flush();
         _offlineJournal.MarkCurrent();
         _active = false; _timer.Stop(); _clock.Stop();
         AchievementService.Current?.ParkHidden();
@@ -496,8 +492,6 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         _secondaryShowCts = null;
         App.Resumed -= Resume; App.Suspended -= Suspend;
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Remove(this);
-        _walking.Unpin(nameof(PokeparkPage));
-        _ = _daycare.WriteFriendshipAsync(_scene.Residents.ToArray());
         if (WidgetDirty) _ = PublishWidgetAsync();
         IPlatformApplication.Current?.Services.GetService<PokeparkJournalState>()?.Clear();
         _secondClaim?.Release();
@@ -509,7 +503,6 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
     {
         WakeUp();
         SaveCare();
-        _social.Flush();
         _offlineJournal.MarkCurrent();
         _timer.Stop(); _clock.Stop(); if (WidgetDirty) _ = PublishWidgetAsync();
         if (_active) AchievementService.Current?.ParkHidden();
@@ -582,7 +575,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         }
         catch (Exception ex)
         {
-            AppLog.Warn("pokepark", $"Loading the park failed: {ex}");
+            Debug.WriteLine($"Poképark load: {ex.Message}");
         }
         finally { _loading = false; }
     }
@@ -617,8 +610,6 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         SelectResident(Math.Min(_selected, _scene.Residents.Count - 1));
         UpdateStatus();
         UpdateJournal();
-        // The residents' sheets stay in memory while the park is open, whatever else loads.
-        _walking.Pin(nameof(PokeparkPage), _scene.Residents.Select(mon => (mon.Species, mon.Form, mon.Shiny)));
         foreach (var mon in _scene.Residents)
         {
             _sprites.Warm(mon.Species, mon.Form, mon.Shiny, AssetsLoaded);
@@ -666,7 +657,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
             return;
         }
         var mon = _scene.Residents[_selected]; var p = Personality(mon);
-        var card = CardFor(mon, full: false);
+        var card = CardFor(mon);
         journal.Resident = mon; journal.Mood = card.Mood; journal.Activity = card.Activity; journal.Trait = p.Trait; journal.Likes = p.Likes; journal.Story = MemoryOf(mon, p.Story);
         journal.Personality = p.Trait; journal.Needs = card.Needs; journal.Hearts = card.Hearts;
         journal.Taste = ParkTaste.Describe(ParkTaste.NatureOrGuess(_park.NatureOf(mon), mon.Id), _scene.Life[mon.Id]?.Care.TasteKnown ?? 0);
@@ -715,8 +706,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
             var options = new List<string> { "Today's goals", "Photo album", "Daycare", "Pokéwalker", "Home-screen widgets", "How to play", "Park journal", "Time and weather", "Music", "Treasures",
                 ScreensaverMinutes == 0 ? "Screensaver: Off" : $"Screensaver: {ScreensaverMinutes} min",
                 "Auto-fill mode", $"Auto-fill size: {_park.Settings.Count}", "Invite Pokémon", "Empty park", "Credits", _scene.ShowCaptions ? "Captions: On" : "Captions: Off",
-                ParkCanvas.UsesGpu ? "Drawing: GPU" : "Drawing: CPU",
-                AskBeforeLeaving ? "Ask before leaving (B): On" : "Ask before leaving (B): Off" };
+                ParkCanvas.UsesGpu ? "Drawing: GPU" : "Drawing: CPU" };
             if (!PlatformFeatures.HomeWidgets) options.Remove("Home-screen widgets");
 #if DIAGNOSTIC
             // Frame times over the park, for measuring on a device.
@@ -736,7 +726,6 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
                 _scene.ShowCaptions = choice == "Captions: Off";
                 Preferences.Default.Set(CaptionsKey, _scene.ShowCaptions);
             }
-            if (choice is "Ask before leaving (B): On" or "Ask before leaving (B): Off") AskBeforeLeaving = !AskBeforeLeaving;
             if (choice is "Show performance" or "Hide performance") _scene.ShowPerformance = choice == "Show performance";
             if (choice == "Park journal")
                 await ShowJournalAsync();
@@ -744,7 +733,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
                 await PokeparkAlbumOverlay.ShowAsync(_host);
             if (choice == "Auto-fill mode")
             {
-                var mode = await PadMenu.ShowAsync(_host, "Auto-fill park", "Choose where automatic residents may come from. Manual invites remain available in every mode.",
+                var mode = await PadMenu.ShowAsync(_host, "Auto-fill park", "You can still invite Pokémon yourself.",
                     "Save + Bank", "Save + Bank + HOME", "Save only", "Bank only", "HOME only", "Disabled");
                 if (mode is null) return;
                 var source = mode switch
@@ -856,7 +845,6 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
     private void Deed(ParkDeed deed, string id)
     {
         if (_scene.Residents.Count == 0) return;
-        _daycare.Befriend(id, deed);
         var state = ParkGoals.Record(Goals(), deed, id, out var done);
         foreach (var goal in done) _scene.Notify($"Goal done: {goal.Text}");
         if (state.AllDone && !state.Rewarded)
@@ -1039,9 +1027,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         RefreshRecent();
     }
 
-    // full false: only what the journal shows (mood, activity, needs), without the bonds and the
-    // About page, for the four-times-a-second journal update.
-    private ParkCardPaint.Card CardFor(ParkPokemon mon, bool full = true)
+    private ParkCardPaint.Card CardFor(ParkPokemon mon)
     {
         var actor = _scene.Life[mon.Id];
         var care = actor?.Care ?? new ParkCareState(mon.Id);
@@ -1049,7 +1035,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         var activity = actor is null ? "Exploring another area" : actor.Indoors ? "Sleeping in the cabin" : actor.Activity;
         var types = HabitatCatalog.TypesFor(mon.Species, mon.Form);
         return new ParkCardPaint.Card(mon.Name, mon.Shiny, personality.Trait, actor?.Mood ?? "Content", activity, personality.Likes,
-            [care.Hunger, care.Energy, care.Fun, care.Social], care.Hearts(), types.Contains(ParkType.Fighting), full ? BondRows(mon) : null, full ? AboutRows(mon, actor, care) : null);
+            [care.Hunger, care.Energy, care.Fun, care.Social], care.Hearts(), types.Contains(ParkType.Fighting), BondRows(mon), AboutRows(mon, actor, care));
     }
 
     // How it gets on with every other resident, strongest bonds first.
@@ -1078,35 +1064,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
             rows.Add(new(habit, meaning));
         if (ParkLore.TouchWarning(resident.Species, resident.Types, resident.Temperament) is { } touch) rows.Add(new("Touch", touch));
         if (care.SparCount > 0) rows.Add(new("Training", $"your best: {care.SparBest} of {ParkLife.SparRounds} blocked over {care.SparCount} sessions"));
-        rows.AddRange(StoryRows(mon));
         return rows;
-    }
-
-    // Its own story in the park: who it is closest to and at odds with, what time with you has done
-    // for it, and what happened to it lately.
-    private IEnumerable<ParkCardPaint.AboutRow> StoryRows(ParkPokemon mon)
-    {
-        var bonds = BondRows(mon);
-        if (bonds.Where(b => b.Friendship > 0).MaxBy(b => b.Friendship) is { } friend)
-            yield return new("Best friend", $"{friend.Name} · friendship {friend.Friendship}");
-        if (bonds.Where(b => b.Rivalry > 0).MaxBy(b => b.Rivalry) is { } rival)
-            yield return new("Rival", $"{rival.Name} · rivalry {rival.Rivalry}");
-        if (PokeparkDaycareService.CanBefriend(mon.Id))
-        {
-            var ledger = _daycare.Friendship;
-            var waiting = ledger.PendingFor(mon.Id);
-            var today = ledger.Day == DateOnly.FromDateTime(DateTime.Now) ? ledger.Today.GetValueOrDefault(mon.Id) : 0;
-            var room = today >= ParkFriendship.DailyCap ? " It has made all the friends it can with you today." : "";
-            if (waiting > 0)
-                yield return new("Friendship", (PokeparkDaycareService.WritesBack(_park.Settings)
-                    ? $"+{waiting} from the park, going back to its {(mon.Id.StartsWith("bank:", StringComparison.Ordinal) ? "Bank entry" : "save")} when you leave."
-                    : $"+{waiting} from the park, kept here while writing back is off.") + room);
-            else yield return new("Friendship", "Pats, berries, games and brushing with you make it friendlier in its own game." + room);
-        }
-        // The journal the page already holds (refreshed as moments happen): the card is rebuilt a few
-        // times a second, and reading the whole social history each time froze the park.
-        foreach (var moment in _journalLines.Where(e => e.PokemonIds.Contains(mon.Id)).Take(3))
-            yield return new(moment.OccurredAt.LocalDateTime.ToString("d MMM"), moment.Text);
     }
 
     // Takes the player to the resident's own slot: in the Bank, or in the boxes of the save it came
@@ -1392,7 +1350,6 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         {
             case SKTouchAction.Pressed:
                 _touches[e.Id] = e.Location;
-                if (_pointing) HidePointer();
                 // A finger on the park takes the camera back.
                 if (!(Offering && e.Location.Y < _canvas.CanvasSize.Height * .16f)) StopSpectating();
                 if (_touches.Count == 1)
@@ -1510,20 +1467,19 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
     {
         string[] pages =
         [
-            "Tap a Pokémon to open its card. Hold your finger on it to pat it. Drag to look around, pinch to zoom; double-tap the grass to follow a Pokémon again. With a controller, the D-pad jumps a pointer to the nearest Pokémon (or the statue, the snowman, Blissey) that way and the left stick moves it freely: A does what a tap would, hold A to pat, B puts the pointer away. The right stick or ZL and ZR zoom; L and R fly to another place.",
-            "When something worth seeing starts somewhere in the park, it shows at the top: press X or tap it to go and see. Press − to spectate: the camera follows what happens by itself, until you take it back.",
-            "Some moments need you. Talk to a Snorlax asleep across the bridge to play the Poké Flute; talk to a Psyduck in trouble in the water to pull it out; a berry means a lot to someone who just found the bush bare.",
-            "Press X to take a photo of the park, captioned with what is happening. Your photos are in Options, Photo album.",
-            "Hold your finger on the grass to call the Pokémon you picked. One that trusts you comes running; an aloof one may pretend it did not hear.",
-            "The card has three pages, Care, Bonds and About: switch with the tabs or L and R. Care shows its needs and what it is doing; Bonds, how it gets on with every other resident; About, its temperament, habits and what touching it may do.",
-            "Talk, Snack and Relax build your bond, five hearts at most, a little each day. Snack lets you pick a berry: its nature decides whether it loves it or pulls a face. Tastes show as ??? until you find them.",
-            "Play opens the games: throw the ball, hide and seek, races, digging for treasure, brushing, and for Fighting types, training. Whether it plays depends on its temperament and on your bond.",
-            "Every resident has needs that fall with time: food, energy, fun and friends. They look after themselves while you are away, but not perfectly. At night they sleep, some in the cabin.",
-            "One left hungry and worn out for too long falls unwell: it drags its feet and sweats, and the healers come to check on it. A berry from your hand puts it back on its feet.",
-            "On dry evenings a Fire type may light a campfire, and the others come to sit round it until it dies down. Rain puts it out.",
-            "Options, Today's goals: three small things to do each day. Do all three and the park throws a party, and you find something rare.",
-            $"They have their own lives: friends, lovers, sworn rivals, troublemakers who steal and trip, and someone who stands up to them. The journal tells what happened; {DualScreenLayout.SecondScreenName(IPlatformApplication.Current?.Services.GetService<ISecondaryDisplayHost>()?.Arrangement ?? ScreenArrangement.MainOnTop)} follows the one you picked.",
-            "Options: Time and weather keeps the real clock and the day's weather, or lets you pick your own. Treasures lists what was dug up. Wild Pokémon wander in now and then: tap one to say hello, or to befriend it and bring it to your Bank. Options, Screensaver lets the park run on its own when you leave it be.",
+            "Tap a Pokémon to open its card, hold it to pat it. Drag or use the left stick to look around. Pinch or use the right stick to zoom. L and R go to another place. Press Left or Right to follow a Pokémon.",
+            "When something happens in the park, it shows at the top. Press X or tap it to go there. Press − to let the camera follow events by itself.",
+            "Some Pokémon need you. Talk to a Snorlax asleep on the bridge to play the Poké Flute, or to a Psyduck in trouble in the water to pull it out.",
+            "Press X to take a photo. Find them in Options, Photo album.",
+            "Hold your finger on the grass to call the Pokémon you picked. It comes if it trusts you.",
+            "L and R turn the card's three pages. Care shows its needs, Bonds its relations with the others, About its temperament.",
+            "Talk, Snack and Relax raise your bond a little each day, up to five hearts. Its nature decides which berries it likes.",
+            "Play opens the games. Whether it plays depends on its temperament and your bond.",
+            "Food, energy, fun and friends fall with time. Residents partly look after themselves while you are away.",
+            "A resident left hungry and tired too long falls unwell. A berry from you cures it.",
+            "Options, Today's goals gives three things to do each day. Do all three to find something rare.",
+            $"The journal tells what happened while you were away. {DualScreenLayout.SecondScreenName(IPlatformApplication.Current?.Services.GetService<ISecondaryDisplayHost>()?.Arrangement ?? ScreenArrangement.MainOnTop)} follows the one you picked.",
+            "Wild Pokémon visit now and then. Tap one to say hello, or to befriend it and bring it to your Bank.",
         ];
         for (var i = 0; i < pages.Length; i++)
             await PokeparkCardOverlay.ShowDialogueAsync(_host, $"How to play  {i + 1}/{pages.Length}", pages[i]);
@@ -1950,10 +1906,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         static float Curve(float value) => value * MathF.Abs(value);
         if ((leftX != 0 || leftY != 0 || rightX != 0 || rightY != 0) && WakeUp()) return;
         if (leftX != 0 || leftY != 0 || rightY != 0) StopSpectating();
-        // The left stick moves the pointer (the camera follows it); the right one zooms.
-        _stickX = Curve(leftX); _stickY = Curve(leftY);
-        if (_stickX != 0 || _stickY != 0) ShowPointer();
-        _scene.Viewport.Stick(0, 0, Curve(rightY));
+        _scene.Viewport.Stick(Curve(leftX), Curve(leftY), Curve(rightY));
     }
 
     public bool OnPadButton(PadButton button)
@@ -1962,199 +1915,26 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         switch (button)
         {
             case PadButton.B when _throwFor is not null || _digFor is not null: _throwFor = _digFor = null; UpdateStatus(); return true;
-            // With the pointer out, it is the aim; without, the ball flies ahead of the Pokémon.
-            case PadButton.A when _throwFor is not null: Throw(_pointing ? _pointer : null); return true;
-            case PadButton.A when _digFor is not null: Dig(_pointing ? _pointer : null); return true;
+            case PadButton.A when _throwFor is not null: Throw(null); return true;
+            case PadButton.A when _digFor is not null: Dig(null); return true;
             case PadButton.B when _scene.Life.Game is not null: QuitGame(); return true;
             case PadButton.A when _scene.Life.Game is not null: PlayPad(); return true;
             case PadButton.Left when _scene.Life.Game is { Kind: ParkGameKind.HideAndSeek }: MoveSeekCursor(-1); return true;
             case PadButton.Right when _scene.Life.Game is { Kind: ParkGameKind.HideAndSeek }: MoveSeekCursor(1); return true;
-            case PadButton.B when _pointing: HidePointer(); UpdateStatus(); return true;
-            case PadButton.B: _ = LeaveAsync(); return true;
+            case PadButton.B: _ = Navigation.PopAsync(); return true;
             case PadButton.X when Offering: GoSee(_offered!); return true;
-            case PadButton.Select: HidePointer(); ToggleSpectate(); return true;
+            case PadButton.Select: ToggleSpectate(); return true;
             case PadButton.X: _ = TakePhotoAsync(); return true;
-            // A acts on release, so that holding it can pat instead.
-            case PadButton.A when _pointing: _aDownAt = _clock.ElapsedMilliseconds; _aHeld = false; return true;
             case PadButton.A: _ = DetailsAsync(); return true;
             case PadButton.Y: _ = PicnicAsync(); return true;
-            case PadButton.L: StopSpectating(); HidePointer(); FlyToPlace(-1); return true;
-            case PadButton.R: StopSpectating(); HidePointer(); FlyToPlace(1); return true;
-            case PadButton.ZL: _scene.Viewport.Zoom(-1); return true;
-            case PadButton.ZR: _scene.Viewport.Zoom(1); return true;
-            case PadButton.Up: MovePointer(0, -1); return true;
-            case PadButton.Down: MovePointer(0, 1); return true;
-            case PadButton.Left: MovePointer(-1, 0); return true;
-            case PadButton.Right: MovePointer(1, 0); return true;
+            case PadButton.L: StopSpectating(); FlyToPlace(-1); return true;
+            case PadButton.R: StopSpectating(); FlyToPlace(1); return true;
+            case PadButton.Up: _scene.Viewport.Zoom(1); return true;
+            case PadButton.Down: _scene.Viewport.Zoom(-1); return true;
+            case PadButton.Left: StopSpectating(); SelectResident(_selected - 1); return true;
+            case PadButton.Right: StopSpectating(); SelectResident(_selected + 1); return true;
             case PadButton.Start: _ = OptionsAsync(); return true;
             default: return true;
         }
-    }
-
-    // ── The pad's pointer ────────────────────────────────────────────────────
-    // With a controller, a pointer stands in for the finger: the D-pad jumps it to the nearest thing
-    // that way, the left stick moves it freely, and the camera follows it. A does what a tap there
-    // would (meet, greet a wild one, the daycare, the statue, aim a throw…); held, it pats or calls.
-    // Touch puts it away, and the park is exactly as it was.
-    private const string AskLeaveKey = "pkforge.pokepark.askleave";
-    private const float PointerSpeed = 150; // art pixels a second at full tilt
-    private bool _pointing, _aHeld;
-    private ParkPoint _pointer;
-    private string? _pointerOn;
-    private float _stickX, _stickY;
-    private long _aDownAt = -1;
-
-    private static bool AskBeforeLeaving
-    {
-        get => Preferences.Default.Get(AskLeaveKey, true);
-        set => Preferences.Default.Set(AskLeaveKey, value);
-    }
-
-    private IReadOnlyList<ParkPointerTarget> PointerTargets() =>
-    [
-        .. _scene.PointerTargets(),
-        new("statue", StatueArea.MidX, StatueArea.MidY),
-        new("snowman", SnowmanArea.MidX, SnowmanArea.MidY),
-    ];
-
-    private void ShowPointer()
-    {
-        if (_pointing) return;
-        _pointing = true;
-        StopSpectating();
-        // It starts on the selected Pokémon, else in the middle of the view.
-        var selected = _selected >= 0 && _selected < _scene.Residents.Count ? _scene.Life[_scene.Residents[_selected].Id] : null;
-        _pointer = selected is not null ? new(selected.X, selected.Y - selected.Altitude - 10) : new(_scene.Viewport.CenterX, _scene.Viewport.CenterY);
-        _scene.Viewport.Resume();
-        _scene.PadCursor = _pointer;
-        PointAt(selected is null ? null : PointerTargets().FirstOrDefault(t => t.Id == selected.Resident.Id));
-    }
-
-    private void HidePointer()
-    {
-        if (!_pointing) return;
-        _pointing = false; _pointerOn = null; _stickX = _stickY = 0; _aDownAt = -1;
-        _scene.PadCursor = null;
-        _scene.Viewport.Resume();
-    }
-
-    // The D-pad: the nearest thing that way, or a step that way when there is none.
-    private void MovePointer(int dx, int dy)
-    {
-        StopSpectating();
-        if (!_pointing) { ShowPointer(); return; }
-        var targets = PointerTargets();
-        if (ParkPointer.Next(_pointer.X, _pointer.Y, dx, dy, targets, _pointerOn) is { } next)
-        {
-            _pointer = new(next.X, next.Y);
-            PointAt(next);
-        }
-        else
-        {
-            _pointer = Clamp(new(_pointer.X + dx * 24, _pointer.Y + dy * 24));
-            PointAt(ParkPointer.Under(_pointer.X, _pointer.Y, targets));
-        }
-        _scene.PadCursor = _pointer;
-    }
-
-    // Every frame: the stick moves it; resting on a Pokémon, it goes where the Pokémon goes.
-    private void StepPointer(float elapsedMs)
-    {
-        if (!_pointing) return;
-        var targets = PointerTargets();
-        if (_stickX != 0 || _stickY != 0)
-        {
-            var step = PointerSpeed * Math.Min(elapsedMs, 100) / 1000f;
-            _pointer = Clamp(new(_pointer.X + _stickX * step, _pointer.Y + _stickY * step));
-            var under = ParkPointer.Under(_pointer.X, _pointer.Y, targets);
-            if (under?.Id != _pointerOn) PointAt(under);
-        }
-        else if (_pointerOn is { } id)
-        {
-            if (targets.FirstOrDefault(t => t.Id == id) is { } held) _pointer = new(held.X, held.Y);
-            else PointAt(null); // it went indoors, or out of the park
-        }
-        _scene.PadCursor = _pointer;
-    }
-
-    private static ParkPoint Clamp(ParkPoint point) =>
-        new(Math.Clamp(point.X, 0, ParkMap.Park.Width - 1), Math.Clamp(point.Y, 0, ParkMap.Park.Height - 1));
-
-    // What the pointer rests on: a resident becomes the selected one, and the status says what A does.
-    private void PointAt(ParkPointerTarget? target)
-    {
-        _pointerOn = target?.Id;
-        if (target is null)
-        {
-            _status.Text = _selected >= 0 && _selected < _scene.Residents.Count
-                ? $"Hold A to call {_scene.Residents[_selected].Name} here  ·  B puts the pointer away"
-                : "B puts the pointer away";
-            return;
-        }
-        var index = -1;
-        for (var i = 0; i < _scene.Residents.Count; i++) if (_scene.Residents[i].Id == target.Id) { index = i; break; }
-        if (index >= 0 && index != _selected) { SelectResident(index); _scene.Viewport.Resume(); }
-        var name = _scene.Life[target.Id]?.Resident.Name ?? "";
-        _status.Text = target.Id switch
-        {
-            "statue" => "A: who made the park",
-            "snowman" => "A: the snowman",
-            _ when index >= 0 => $"{name}  ·  A meet  ·  hold A pat",
-            _ when ParkLife.IsKeeper(target.Id) => $"{name}  ·  A the daycare",
-            _ => $"A wild {name}  ·  A say hello",
-        };
-    }
-
-    private (float X, float Y) PointerOnScreen()
-    {
-        var (x, y) = _scene.MapToScreen(_pointer);
-        return (x * _canvas.CanvasSize.Width, y * _canvas.CanvasSize.Height);
-    }
-
-    public void OnPadReleased(PadButton button)
-    {
-        if (button != PadButton.A || _aDownAt < 0) return;
-        var held = _aHeld;
-        _aDownAt = -1;
-        if (held || !_pointing || _menuOpen) return;
-        // A short press: what a tap on the pointer would do.
-        var (x, y) = PointerOnScreen();
-        Tap(new SKPoint(x, y), _clock.ElapsedMilliseconds);
-    }
-
-    // A held: pat the Pokémon under the pointer, or call the selected one to it (a finger held still).
-    private void CheckPadHold(long now)
-    {
-        if (_aDownAt < 0 || _aHeld || !_pointing || _menuOpen || now - _aDownAt < LongPress) return;
-        _aHeld = true;
-        var (x, y) = PointerOnScreen();
-        var index = _scene.HitTest(x / _canvas.CanvasSize.Width, y / _canvas.CanvasSize.Height, now);
-        if (index >= 0)
-        {
-            SelectResident(index);
-            var id = _scene.Residents[index].Id;
-            var pat = _scene.Life.Pet(id);
-            if (pat.Accepted) Deed(ParkDeed.Pat, id);
-            Say(id, pat);
-            return;
-        }
-        if (_selected < 0 || _selected >= _scene.Residents.Count) return;
-        var mon = _scene.Residents[_selected];
-        var call = _scene.Life.Call(mon.Id, _pointer);
-        if (call.Accepted) Deed(ParkDeed.Called, mon.Id);
-        Say(mon.Id, call);
-    }
-
-    // B with nothing else to back out of: leave, after asking (unless told not to).
-    private async Task LeaveAsync()
-    {
-        if (_menuOpen) return;
-        if (!AskBeforeLeaving) { await Navigation.PopAsync(); return; }
-        _menuOpen = true;
-        string? choice;
-        try { choice = await PadMenu.ShowAsync(_host, "Leave the park?", null, "Leave", "Leave, don't ask again", "Stay"); }
-        finally { _menuOpen = false; }
-        if (choice == "Leave, don't ask again") AskBeforeLeaving = false;
-        if (choice is "Leave" or "Leave, don't ask again") await Navigation.PopAsync();
     }
 }

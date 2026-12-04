@@ -91,17 +91,17 @@ public sealed class ParkIdentityTests
     }
 
     [Fact]
-    public void Auto_fill_can_bring_up_to_sixty()
+    public void Auto_fill_can_bring_up_to_thirty()
     {
-        Assert.Equal(60, ParkLife.MostResidents);
-        var candidates = Enumerable.Range(0, 80).Select(i => new Mon($"bank:{i}", $"soul:{i}")).ToArray();
-        Assert.Equal(60, ParkSelection.Select(candidates, m => m.Soul, true, 60, [], new Random(1)).Count);
-        Assert.Equal(60, ParkSelection.SelectBalanced(candidates, m => m.Soul, m => "bank", 99, new Random(1)).Count);
-        Assert.Equal(60, ParkSelection.TopUp([], candidates, m => m.Soul, 60, new Random(1)).Count);
+        Assert.Equal(30, ParkLife.MostResidents);
+        var candidates = Enumerable.Range(0, 50).Select(i => new Mon($"bank:{i}", $"soul:{i}")).ToArray();
+        Assert.Equal(30, ParkSelection.Select(candidates, m => m.Soul, true, 30, [], new Random(1)).Count);
+        Assert.Equal(30, ParkSelection.SelectBalanced(candidates, m => m.Soul, m => "bank", 99, new Random(1)).Count);
+        Assert.Equal(30, ParkSelection.TopUp([], candidates, m => m.Soul, 30, new Random(1)).Count);
     }
 
     [Fact]
-    public void A_full_park_lives_without_trouble()
+    public void A_full_park_of_thirty_lives_without_trouble()
     {
         var roster = Enumerable.Range(0, ParkLife.MostResidents).Select(i => new ParkLifeResident($"r{i}", $"Mon{i}", 1 + i * 13,
             [ParkType.Normal], (ParkPersonality)(i % 10), i % 25)).ToList();

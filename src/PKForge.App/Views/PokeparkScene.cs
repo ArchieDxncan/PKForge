@@ -30,10 +30,6 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
     /// <summary>Hide and seek with the pad: the place the player is about to look.</summary>
     public ParkPoint? SeekCursor { get; set; }
 
-    /// <summary>The pad's pointer on the map (art pixels), while the pad is in use: drawn as a small
-    /// arrow, and the camera follows it instead of the selected Pokémon. Null with touch.</summary>
-    public ParkPoint? PadCursor { get; set; }
-
     /// <summary>Screen pixels hidden at the bottom by the card: the camera keeps the selected Pokémon above them.</summary>
     public float CoveredBottom { get; set; }
 
@@ -224,8 +220,6 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
             Viewport.Resize(width, height);
             Viewport.Step(elapsed);
             if (_life.Game is { Kind: ParkGameKind.HideAndSeek or ParkGameKind.Race, Stage: not ParkGameStage.Over }) { }
-            else if (PadCursor is { } pointer)
-                Viewport.Track(pointer.X, pointer.Y + CoveredBottom / 2 / Viewport.Scale, elapsed);
             else if (actors.FirstOrDefault(a => a.Resident.Id == selectedId) is { } selected)
                 Viewport.Track(selected.X, selected.Y - selected.Altitude - 12 + CoveredBottom / 2 / Viewport.Scale, elapsed);
             _camera = camera = ParkCamera.Of(Viewport);
@@ -262,8 +256,7 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
         DrawBall(c, p, time);
         p.ColorFilter = null;
         foreach (var effect in _life.Effects) ParkEffects.Draw(c, p, effect, time);
-        var pointed = SeekCursor is { } seek && _life.Game is { Kind: ParkGameKind.HideAndSeek } ? seek : PadCursor;
-        if (pointed is { } look)
+        if (SeekCursor is { } look && _life.Game is { Kind: ParkGameKind.HideAndSeek })
         {
             // A small pointer over the place the pad will look.
             var bob = MathF.Round(MathF.Sin(time / 180f) * 1.5f);
@@ -568,16 +561,6 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
         var height = t < 1 ? MathF.Sin(t * MathF.PI) * 34 : MathF.Abs(MathF.Sin((time - ball.ThrownAt - ParkBall.FlightMilliseconds) / 120f)) * 4 * MathF.Max(0, 1 - (time - ball.ThrownAt - ParkBall.FlightMilliseconds) / 500f);
         ParkProps.DrawBall(c, p, x, y, height);
     }
-
-    /// <summary>A point of the map (art pixels) on the screen, as 0–1 of the view.</summary>
-    public (float X, float Y) MapToScreen(ParkPoint point) =>
-        (((point.X - _camera.Left) * _camera.Scale) / Math.Max(1, _drawWidth), ((point.Y - _camera.Top) * _camera.Scale) / Math.Max(1, _drawHeight));
-
-    /// <summary>What the pad's pointer can rest on: every Pokémon in sight (residents and visitors),
-    /// at the middle of its body.</summary>
-    public IReadOnlyList<ParkPointerTarget> PointerTargets() => [.. _life.Actors
-        .Where(a => !a.Indoors && !a.Hidden && !a.InShadow && !a.Submerged)
-        .Select(a => new ParkPointerTarget(a.Resident.Id, a.X, a.Y - a.Altitude - 10))];
 
     /// <summary>A point on the screen (0–1 of the view) in art pixels.</summary>
     public ParkPoint ScreenToMap(float normalizedX, float normalizedY)

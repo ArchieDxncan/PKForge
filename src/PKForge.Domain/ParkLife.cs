@@ -336,20 +336,12 @@ public sealed partial class ParkLife
         {
             actor.PartnerId = null; ClearPlan(actor);
         }
-        // Before the park runs, everyone is simply there; once it does, a newcomer walks in (a few
-        // at a time: a whole new roster at once would queue at the gates, so the rest are just there).
-        var walking = 0;
-        foreach (var resident in list.Where(r => !_actors.ContainsKey(r.Id)))
-            if (_time is not { } now || walking >= MostWalkingIn || MoveIn(resident, now) is null) Add(resident);
-            else walking++;
+        foreach (var resident in list.Where(r => !_actors.ContainsKey(r.Id))) Add(resident);
         // A game whose players left is over.
         if (Game is { } game && game.Players.Any(id => !_actors.ContainsKey(id))) EndGame();
         // A ball thrown for (or carried by) someone who left goes with them.
         if (Ball is { } ball && (!_actors.ContainsKey(ball.OwnerId) || ball.HolderId is { } holder && !_actors.ContainsKey(holder))) Ball = null;
     }
-
-    /// <summary>The most newcomers that walk in at once; any more are simply there.</summary>
-    public const int MostWalkingIn = 6;
 
     private void Add(ParkLifeResident resident)
     {

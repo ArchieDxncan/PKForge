@@ -109,19 +109,16 @@ public sealed class ParkNavigator
         for (var ring = 0; ring < Math.Max(_columns, _rows); ring++)
         {
             var best = -1; var bestDistance = float.MaxValue;
-            void Consider(int dx, int dy)
+            for (var dy = -ring; dy <= ring; dy++)
+            for (var dx = -ring; dx <= ring; dx++)
             {
+                if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != ring) continue;
                 int nx = cx + dx, ny = cy + dy;
-                if (nx < 0 || ny < 0 || nx >= _columns || ny >= _rows || !_open[ny * _columns + nx]) return;
+                if (nx < 0 || ny < 0 || nx >= _columns || ny >= _rows || !_open[ny * _columns + nx]) continue;
                 var c = Center(ny * _columns + nx);
                 var d = (c.X - x) * (c.X - x) + (c.Y - y) * (c.Y - y);
                 if (d < bestDistance) { bestDistance = d; best = ny * _columns + nx; }
             }
-            // Only the ring's own cells, in row order (top row, the sides, bottom row): a whole square
-            // per ring made a far search cost the cube of its distance, a stutter in a full park.
-            for (var dx = -ring; dx <= ring; dx++) Consider(dx, -ring);
-            for (var dy = -ring + 1; dy < ring; dy++) { Consider(-ring, dy); Consider(ring, dy); }
-            if (ring > 0) for (var dx = -ring; dx <= ring; dx++) Consider(dx, ring);
             if (best >= 0) return best;
         }
         return -1;
