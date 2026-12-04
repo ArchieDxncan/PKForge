@@ -100,7 +100,7 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
             slots.Add(SummaryOf(box, slot));
         for (var slot = 0; slot < 6; slot++)
             slots.Add(SummaryOf(-1, slot));
-        return new SaveSnapshot("ORIGINHG", 4, _originalBytes.ToArray(), slots, _displayName);
+        return new SaveSnapshot(SnapshotTag, 4, _originalBytes.ToArray(), slots, _displayName);
 
         SlotSummary SummaryOf(int box, int slot)
         {
@@ -220,11 +220,11 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
     {
         var refusal = box == -1 ? _partyRefusal : _storageRefusal;
         if (refusal is not null)
-            throw new NotSupportedException($"This Pokémon Origin HeartGold save is read-only here: {refusal}. The file was not touched.");
+            throw new NotSupportedException($"This Pokémon Origin HeartGold save is read-only here: {refusal}.");
     }
 
     private static NotSupportedException ReadOnly(string what, string? why = null) =>
-        new($"{what} cannot be changed in a Pokémon Origin HeartGold save{(why is null ? "" : $": {why}")}. Nothing was changed.");
+        new($"{what} cannot be changed in a Pokémon Origin HeartGold save{(why is null ? "" : $": {why}")}.");
 
     private static NotSupportedException NotYet(string what) =>
         new($"{what} is not available for Pokémon Origin HeartGold.");
@@ -238,7 +238,7 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
             return;
         if (fromBox == -1 || toBox == -1)
             throw new NotSupportedException("Moving Pokémon in or out of the party is not available for Pokémon Origin HeartGold: " +
-                "a party Pokémon carries stats the game computes from the hack's own base stats. Do it in the game's PC. Nothing was changed.");
+                "a party Pokémon carries stats the game computes from the hack's own base stats. Do it in the game's PC.");
         RequireWritable(toBox);
         if (TryMon(fromBox, fromSlot) is not { } source || source.IsEmpty)
             throw new InvalidOperationException("The source slot is empty.");
@@ -271,7 +271,7 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (box == -1)
-            throw new NotSupportedException("Releasing a party Pokémon is not available for Pokémon Origin HeartGold. Release it in the game. Nothing was changed.");
+            throw new NotSupportedException("Releasing a party Pokémon is not available for Pokémon Origin HeartGold. Release it in the game.");
         RequireWritable(box);
         if (TryMon(box, slot) is not { IsEmpty: false })
             return;
@@ -288,6 +288,7 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
             ReleaseSlot(box, slot);
     }
 
+    public bool CanArrangeBoxes => false;
     public void SwapBoxes(int a, int b) => throw NotYet("Box reordering");
     public void DeleteBox(int box) => throw NotYet("Box deletion");
 
@@ -451,7 +452,7 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
 
     // ── Import / export: the hack's own record, verbatim ──
 
-    internal const string EntityFormat = "pk4ohg";
+    internal const string SnapshotTag = "ORIGINHG";
 
     public SlotExport ExportSlot(int box, int slot)
     {
@@ -460,12 +461,12 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
             throw new InvalidOperationException("That slot is empty.");
         // The decrypted 136-byte record. Its own format name keeps it out of retail games:
         // its species, moves, items and ability field mean something else there.
-        return new SlotExport(mon.Plain()[..StoredSize], $"{OriginHeartGoldData.SpeciesName(mon.Species)}.{EntityFormat}", EntityFormat);
+        return new SlotExport(mon.Plain()[..StoredSize], $"{OriginHeartGoldData.SpeciesName(mon.Species)}.pk4ohg", OriginHeartGoldEntity.Format);
     }
 
     public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null)
     {
-        if (format != EntityFormat || fileBytes.Length != StoredSize || box == -1)
+        if (HackEntity.Recognize(format, fileBytes) != OriginHeartGoldEntity.Format || box == -1)
             return false;
         RequireWritable(box);
         if (TryMon(box, slot) is not { IsEmpty: true })

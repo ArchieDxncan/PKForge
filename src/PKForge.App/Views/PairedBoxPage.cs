@@ -948,7 +948,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             case "Send to Poképark":
             {
                 var park = _services.GetRequiredService<PokeparkService>();
-                Say(bankEntry is not null ? park.AddBankVisitor(bankEntry.Id) : park.AddSaveVisitor(gameBox, gameSlot));
+                Say((bankEntry is not null ? park.AddBankVisitors([bankEntry.Id]) : park.AddSaveVisitors([(gameBox, gameSlot)])).Message);
                 break;
             }
             case "Duplicate" when bankEntry is not null:

@@ -179,7 +179,7 @@ public abstract class EmulatorScanner(ISaveEngine engine) : IIncrementalEmulator
                 var save = new DetectedSave(documentId, name, guess.Label, EmulatorKind.LinkedFile,
                     RequiresExtraCare: false, modified, description.Generation, description.TrainerName,
                     description.PlayTime, guess, Language: description.Language, TrainerId: description.TrainerId,
-                    LastSavedInGame: description.LastSaved);
+                    LastSavedInGame: description.LastSaved, Dex: description.Dex);
                 found.Add(save);
                 onSave?.Invoke(save);
             }
@@ -428,7 +428,7 @@ public abstract class EmulatorScanner(ISaveEngine engine) : IIncrementalEmulator
                 Language: description.Language,
                 IsCopy: isCopy,
                 TrainerId: description.TrainerId,
-                LastSavedInGame: description.LastSaved);
+                LastSavedInGame: description.LastSaved, Dex: description.Dex);
             ScanCache.Store(cacheKey, modifiedTicks, detected);
             return detected;
         }
@@ -456,7 +456,7 @@ public abstract class EmulatorScanner(ISaveEngine engine) : IIncrementalEmulator
     {
         // Detection support can expand between releases. Keep cached negative
         // results versioned so a newly supported save is always retried once.
-        private const string Key = "scan_cache_v8"; // v8: saves carry their in-game save time (v7 had none)
+        private const string Key = "scan_cache_v9"; // v9: each save carries its Pokédex for the National Pokédex (v8 entries had none)
         private const int MaxEntries = 512;
         private static Dictionary<string, CacheEntry>? _entries;
         private static readonly Lock Gate = new();

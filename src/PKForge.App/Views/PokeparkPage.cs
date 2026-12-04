@@ -52,6 +52,8 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         _narrativeMemory = narrativeMemory; _social = social; _offlineJournal = offlineJournal; _care = care; _treasures = treasures;
         _daycare = daycare; _wilds = wilds; _weather = weather;
         _scene = new(sprites, walking) { NatureOf = park.NatureOf, ShowCaptions = Preferences.Default.Get(CaptionsKey, true) };
+        // A legend witnessed in the park is an achievement (one started by hand is not credited).
+        _scene.Life.LegendPlayed = (legend, credit) => AchievementService.Current?.RecordLegend(legend, credit);
         LoadSky();
         Title = "Poképark";
         NavigationPage.SetHasNavigationBar(this, false);
@@ -135,7 +137,12 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
                 UpdateMusic();
                 if (_clock.ElapsedMilliseconds - _lastWeatherCheck >= 600_000) { _lastWeatherCheck = _clock.ElapsedMilliseconds; _ = RefreshWeatherAsync(); }
             }
-            if (_clock.ElapsedMilliseconds - _lastCareSave >= 30_000) SaveCare();
+            if (_clock.ElapsedMilliseconds - _lastCareSave >= 30_000)
+            {
+                SaveCare();
+                // The park is in front: tonight's time, and the real sky it shows (never a picked one).
+                AchievementService.Current?.ParkTick(ParkRealWeather.RealSkyShown(_scene.WeatherOverride, _scene.RealWeather, DateTimeOffset.Now));
+            }
             CheckLongPress(_clock.ElapsedMilliseconds);
             StepPointer((float)elapsed);
             CheckPadHold(_clock.ElapsedMilliseconds);
@@ -320,8 +327,8 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         var choices = ParkScreensaver.Choices.Select(m => new PadOption(m == 0 ? "Off" : $"After {m} minutes",
             Detail: m == ScreensaverMinutes ? "Current" : null)).ToArray();
         var choice = await PadMenu.ShowAsync(_host, "Screensaver",
-            "With no touch or button for a while, the park hides its menus and runs on its own, following what happens. " +
-            "The screen stays on only then, and it draws fewer frames to spare the battery. Any touch or button wakes it.", choices);
+            "The park hides its menus and follows what happens.  " +
+            "Any touch or button wakes it.", choices);
         if (choice is null) return;
         var index = Array.FindIndex(choices, c => c.Label == choice);
         if (index < 0) return;
@@ -421,6 +428,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Push(this);
         App.Resumed += Resume; App.Suspended += Suspend;
         _clock.Start(); _timer.Start();
+        AchievementService.Current?.ParkShown();
         _lastInput = _clock.ElapsedMilliseconds;
         _ = RefreshWeatherAsync();
         // The persisted roster is cheap and gives the first paint immediately.
@@ -451,13 +459,20 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
     /// <summary>Opens one of the park's screens on behalf of a widget or a shortcut.</summary>
     public async Task OpenScreenAsync(string screen)
     {
-        if (screen != "walker") return;
+        if (screen is not ("walker" or "walkerhome")) return;
+        var home = screen == "walkerhome";
+        // The Pokéwalker already open: it asks about coming home where it is.
+        if (WalkerScreen.Offer(home)) return;
         // The park tells its "while you were away" stories first; the Pokéwalker opens after them.
         await Task.Delay(1500);
-        for (var i = 0; i < 600 && _menuOpen && _active; i++) await Task.Delay(200);
+        for (var i = 0; i < 600 && _menuOpen && _active; i++)
+        {
+            if (WalkerScreen.Offer(home)) return;
+            await Task.Delay(200);
+        }
         if (!_active || _menuOpen) return;
         _menuOpen = true;
-        try { await WalkerScreen.ShowAsync(_host, [.. await Task.Run(_park.LoadRoster)]); }
+        try { await WalkerScreen.ShowAsync(_host, [.. await Task.Run(_park.LoadRoster)], home); }
         finally { _menuOpen = false; }
     }
 
@@ -473,6 +488,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         SaveCare();
         _offlineJournal.MarkCurrent();
         _active = false; _timer.Stop(); _clock.Stop();
+        AchievementService.Current?.ParkHidden();
         _secondaryShowCts?.Cancel();
         _secondaryShowCts?.Dispose();
         _secondaryShowCts = null;
@@ -486,13 +502,14 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         Music?.EnterPlace(MusicPlace.Menus);
         base.OnDisappearing();
     }
-    private void Resume() { if (_active) { _clock.Start(); _timer.Start(); } }
+    private void Resume() { if (_active) { _clock.Start(); _timer.Start(); AchievementService.Current?.ParkShown(); } }
     private void Suspend()
     {
         WakeUp();
         SaveCare();
         _offlineJournal.MarkCurrent();
         _timer.Stop(); _clock.Stop(); if (WidgetDirty) _ = PublishWidgetAsync();
+        if (_active) AchievementService.Current?.ParkHidden();
     }
 
     // The story of the time away, and today's anniversaries, told once the park is showing.
@@ -702,14 +719,14 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
             // Frame times over the park, for measuring on a device.
             options.Add(_scene.ShowPerformance ? "Hide performance" : "Show performance");
 #endif
-            var choice = await PadMenu.ShowAsync(_host, "Poképark options", $"Auto-fill: {current}. Existing residents are never moved or replaced.", [.. options]);
+            var choice = await PadMenu.ShowAsync(_host, "Poképark options", $"Auto-fill: {current}", [.. options]);
             if (choice is "Drawing: GPU" or "Drawing: CPU")
             {
                 var gpu = choice == "Drawing: CPU";
                 Preferences.Default.Set(ParkCanvas.RendererKey, gpu ? "gpu" : "cpu");
                 await PokeparkCardOverlay.ShowDialogueAsync(_host, "Drawing", gpu
-                    ? "The park will be drawn by the GPU next time you open it: lighter and smoother."
-                    : "The park will be drawn by the CPU next time you open it, in case the GPU drawing shows a problem on this device.");
+                    ? "The GPU draws the park from the next time you open it."
+                    : "The CPU draws the park from the next time you open it.");
             }
             if (choice is "Captions: On" or "Captions: Off")
             {
@@ -745,9 +762,9 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
                 Reload();
             }
             if (choice?.StartsWith("Auto-fill size", StringComparison.Ordinal) == true) await AutoFillSizeAsync();
-            if (choice == "Invite Pokémon") await PokeparkCardOverlay.ShowDialogueAsync(_host, "Park guide", "Open a Pokémon’s action menu in your save boxes or Bank, then choose Send to Poképark. Its original stays right where it is.");
+            if (choice == "Invite Pokémon") await PokeparkCardOverlay.ShowDialogueAsync(_host, "Park guide", "In a box or the Bank, press A on a Pokémon, then Send to Poképark.");
             else if (choice == "Empty park" && _scene.Residents.Count > 0 &&
-                     await PadMenu.ConfirmAsync(_host, "Empty the park?", $"Remove all {_scene.Residents.Count} residents from Poképark? Their original Pokémon stay in their save or Bank.", "Empty park"))
+                     await PadMenu.ConfirmAsync(_host, "Empty the park?", $"{_scene.Residents.Count} residents leave. The originals stay in their save or Bank.", "Empty park"))
             {
                 _park.RemoveAllVisitors();
                 Reload();
@@ -771,7 +788,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
             {
                 var found = _treasures.Load().OrderByDescending(t => t.Value).Select(t => $"{t.Key} ×{t.Value}").ToArray();
                 await PokeparkCardOverlay.ShowDialogueAsync(_host, "Treasures", found.Length == 0
-                    ? "Nothing dug up yet. Ask a Pokémon to dig from its card: Play, then Dig. Ground and Rock types have the best noses for it."
+                    ? "Nothing dug up yet. On a Pokémon's card, choose Play, then Dig. Ground and Rock types find the most."
                     : "Dug up so far: " + string.Join(", ", found) + ".");
             }
         }
@@ -784,7 +801,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
     {
         var sizes = new[] { 3, 6, 9, 12, 15, 18, 24, 30, 36, 45, PokeparkService.MaximumResidents }.Distinct().Where(n => n <= PokeparkService.MaximumResidents).ToArray();
         var current = _park.Settings.Count;
-        var pick = await PadMenu.ShowAsync(_host, "Auto-fill size", $"How many Pokémon auto-fill puts in the park (now {current}, up to {PokeparkService.MaximumResidents}). Nobody already living here is sent away.",
+        var pick = await PadMenu.ShowAsync(_host, "Auto-fill size", $"Now {current}, up to {PokeparkService.MaximumResidents}. Nobody already here leaves.",
             sizes.Select(n => n == current ? $"{n} residents (current)" : $"{n} residents").ToArray());
         if (pick is null || !int.TryParse(pick.Split(' ')[0], out var count) || count == current) return;
         _park.SaveSettings(_park.Settings with { Count = count });
@@ -815,7 +832,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
     }
 
     private void UpdateStatus() => _status.Text = _scene.Residents.Count == 0
-        ? "Your meadow is waiting. Select a Pokémon in a box or the Bank, then Send to Poképark."
+        ? "In a box or the Bank, press A on a Pokémon, then Send to Poképark."
         : $"{_scene.Region.Name}  ·  {_scene.Residents.Count}/{PokeparkService.MaximumResidents} residents  ·  Today's goals {Goals().Progress.Where((_, i) => Goals().Done(i)).Count()}/{Goals().Goals.Count}  ·  Tap a Pokémon to meet it, hold to pat it";
 
     // Today's three goals, kept until midnight.
@@ -845,7 +862,8 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
             state = state with { Rewarded = true };
             _treasures.Add(reward);
             _scene.Life.Rejoice();
-            _scene.Notify($"All of today's goals done! The park celebrates, and you find {reward.Name}.");
+            _scene.Notify($"All of today's goals done! You find {reward.Name}.");
+            AchievementService.Current?.RecordParkDay(state.Day);
         }
         _goals = state;
         Preferences.Default.Set(GoalsKey, ParkGoals.Save(state));
@@ -878,9 +896,9 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
                 if (guests.Length < PokeparkDaycareService.Capacity && _scene.Residents.Count > guests.Length)
                     options.Add(new PadOption("Leave a Pokémon here", IconPath: "park", Detail: $"{guests.Length} of {PokeparkDaycareService.Capacity} places taken."));
                 options.Add(new PadOption($"Write back to saves: {(writes ? "On" : "Off")}", IconPath: "settings",
-                    Detail: writes ? "EXP and eggs go back to your saves and Bank, where the game allows it." : "Everything that happens here stays in the park."));
+                    Detail: writes ? "EXP and eggs go to your saves and Bank." : "Everything that happens here stays in the park."));
                 options.Add(new PadOption("How the daycare works", IconPath: "info"));
-                var note = guests.Length == 0 ? "Blissey keeps the daycare by the cabin, and Audino helps." : $"Looking after {string.Join(", ", guests.Select(g => g.Name))}.";
+                var note = guests.Length == 0 ? "" : $"Looking after {string.Join(", ", guests.Select(g => g.Name))}.";
                 var choice = await PadMenu.ShowAsync(_host, "Blissey's daycare", note, options.ToArray());
                 if (choice is null) return;
                 if (choice == "Take the egg" && egg is { } taken)
@@ -912,7 +930,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
                     _park.SaveSettings(_park.Settings with { DaycareWritesBack = !writes });
                 else if (choice == "How the daycare works")
                     await PokeparkCardOverlay.ShowDialogueAsync(_host, "Blissey's daycare",
-                        "Leave up to four Pokémon with Blissey. Each one follows its own game's daycare: up to Sun and Moon they gain EXP for every hour they stay; the Nurseries of Sword and Shield, Brilliant Diamond and Shining Pearl, and Scarlet and Violet don't train but can give eggs; Let's Go and Legends have no daycare. Two guests who could breed in their game may leave an egg, which Blissey keeps until you come for it. With writing back on, the EXP goes to the real Pokémon on pick-up and the egg goes to your Bank. The save gets a restore point first, and nothing is written if the Pokémon was changed since you left it.",
+                        "Leave up to four Pokémon with Blissey. Those from Sun and Moon or earlier gain EXP every hour. Two that can breed may leave an egg. With writing back on, the EXP goes to the real Pokémon when you pick it up, unless you changed it since, and the egg goes to your Bank.",
                         () => _walking.GetPortrait(242, 0, false, "Normal"));
             }
         }
@@ -934,7 +952,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
     {
         var goals = Goals();
         var lines = goals.Goals.Select((goal, i) => goals.Done(i) ? $"{goal.Text}: done!" : goal.Count > 1 ? $"{goal.Text}: {goals.Progress[i]} of {goal.Count}." : $"{goal.Text}.");
-        var end = goals.Rewarded ? " All done for today. New goals tomorrow." : $" Finish all three for a party and a rare find: today it is {ParkGoals.RewardFor(goals.Day).Name}.";
+        var end = goals.Rewarded ? " All done for today. New goals tomorrow." : $" Finish all three to get {ParkGoals.RewardFor(goals.Day).Name}.";
         return PokeparkCardOverlay.ShowDialogueAsync(_host, "Today's goals", string.Join(" ", lines) + end);
     }
 
@@ -1139,11 +1157,13 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         {
             if (_scene.Residents.Count == 0)
             {
-                await PokeparkCardOverlay.ShowDialogueAsync(_host, "An empty meadow", "Invite a Pokémon from its save-box or Bank action menu with Send to Poképark. Then tap it here to spend some time together.");
+                await PokeparkCardOverlay.ShowDialogueAsync(_host, "An empty meadow", "In a box or the Bank, press A on a Pokémon, then Send to Poképark.");
                 return;
             }
             var mon = _scene.Residents[_selected];
             _scene.CoveredBottom = PokeparkCardOverlay.CoveredHeight(_canvas.CanvasSize.Width);
+            // It answers with its cry as its card opens.
+            IPlatformApplication.Current?.Services.GetService<CryService>()?.Play(mon.Species, mon.Form, 0);
             var action = await PokeparkCardOverlay.ShowCardAsync(_host, () => CardFor(mon), () => PortraitFor(mon));
             if (action is null) return;
             if (action == "find")
@@ -1154,7 +1174,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
             }
             if (action == "leave")
             {
-                if (await PadMenu.ConfirmAsync(_host, "Leave the park?", $"Remove {mon.Name} from this meadow? Its original stays in its box. You can invite it again anytime.", "Leave park"))
+                if (await PadMenu.ConfirmAsync(_host, "Leave the park?", $"{mon.Name} leaves the park. The original stays in its box.", "Leave park"))
                 { _park.RemoveVisitor(mon.Id); _care.Remove(mon.Id); _daycare.Forget(mon.Id); Reload(); }
                 return;
             }
@@ -1226,7 +1246,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         {
             if (_scene.Residents.Count == 0)
             {
-                await PokeparkCardOverlay.ShowDialogueAsync(_host, "Picnic time", "A picnic is better with company! Invite a Pokémon from your boxes or Bank first.");
+                await PokeparkCardOverlay.ShowDialogueAsync(_host, "Picnic time", "Invite a Pokémon from your boxes or Bank first.");
                 return;
             }
             for (var i = 0; i < _scene.Residents.Count; i++)
@@ -1284,13 +1304,13 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         if (entries.Length == 0)
         {
             await PokeparkCardOverlay.ShowDialogueAsync(_host, "Park journal",
-                "The first pages are still blank. Leave your Pokémon to enjoy the park, then check back later.");
+                "Nothing yet. Check back later.");
             return;
         }
         var labels = entries.Select((entry, i) =>
             $"{i + 1}. {entry.At.ToLocalTime():ddd HH:mm} · {Shorten(entry.Text, 46)}").ToArray();
         var choice = await PadMenu.ShowAsync(_host, "Park journal",
-            "A record of discoveries, friendships, disagreements, and quiet moments while you were away.",
+            null,
             labels.Concat(["Close"]).ToArray());
         var index = Array.IndexOf(labels, choice);
         if (index >= 0)
@@ -1328,8 +1348,10 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
                     new("PKHeX", "Kaphotics and all its contributors: the engine everything runs on, and its sprites"),
                     new("PKHeX-Plugins", "santacrab2 and contributors: Auto Legality Mod, the offline legalizer"),
                     new("PKSM", "FlagBrew: the pixel chrome the app's look builds on"),
-                    new("Pokémon Showdown", "Smogon and the artists of its sprite projects: sprites and box icons"),
-                    new("PokeAPI", "item art and the evolution lines"),
+                    new("Pokémon Showdown", "Smogon and the artists of its sprite projects: sprites and box icons; Guangcong Luo and contributors: tiers and random battle sets (MIT)"),
+                    new("Smogon usage statistics", "the monthly numbers behind the battle helper's common sets, speeds and threats (through data.pkmn.cc)"),
+                    new("PokeAPI", "item art, the cries and the evolution lines"),
+                    new("Open-Meteo", "the real weather (CC BY 4.0)"),
                     new("SteamGridDB", "its community: the game library's art"),
                     new("game-icons.net", "Lorc, Delapouite, Guard13007, Carl Olsen and others: symbols"),
                     new("Bulbagarden Archives", "the Pokérus sprites"),
@@ -1517,27 +1539,24 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
     private async Task SkyAsync()
     {
         var phase = await PadMenu.ShowAsync(_host, "Time of day",
-            "Automatic follows this device's clock: mornings, evenings and nights come as they do outside. Nothing is sent anywhere. Or pick one and the park stays there.",
+            "Automatic follows this device's clock.",
             "Automatic", "Morning", "Day", "Evening", "Night");
         if (phase is null) return;
         var city = _weather.City;
         var weather = await PadMenu.ShowAsync(_host, "Weather",
-            "Automatic changes the sky a few times a day; nothing is sent anywhere. Real weather (optional) follows a city you type: only that name, " +
-            "then the city's coordinates, go to Open-Meteo, once an hour at most. Never your location. Or pick a sky and it stays.",
-            new PadOption("Automatic", Detail: "The park's own sky."),
-            new PadOption(city is null ? "Real weather: Off" : $"Real weather: {city}", Detail: "Sends only a city name."),
+            "Real weather sends the town you pick, or this device's rough location," +
+            " to Open-Meteo.",
+            new PadOption("Automatic", Detail: "Changes a few times a day."),
+            new PadOption(city is null ? "Real weather: Off" : $"Real weather: {city}"),
             new PadOption("Sunny"), new PadOption("Cloudy"), new PadOption("Rain"), new PadOption("Storm"));
         if (weather is null) return;
         var real = weather.StartsWith("Real weather", StringComparison.Ordinal);
         if (real)
         {
-            var typed = await TextPopup.ShowLineAsync(_host, "Real weather",
-                "City, e.g. Lyon (only this is sent)", city ?? "", confirm: "OK");
-            if (typed is null) return;
-            _weather.City = typed;
+            if (!await PickWeatherPlaceAsync()) return;
             real = _weather.City is not null;
         }
-        else _weather.City = null;
+        else _weather.TurnOff();
         Preferences.Default.Set(SkyKey, $"{(phase == "Automatic" ? "auto" : phase)}|{(weather == "Automatic" || real ? "auto" : weather)}");
         LoadSky();
         if (real)
@@ -1547,6 +1566,70 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
                 ? $"Could not read the weather in {_weather.City} right now: the park keeps its own sky"
                 : $"Real weather in {_weather.City}: {reading.Weather}");
         }
+    }
+
+    /// <summary>
+    /// Where the real weather comes from: a town searched by name (several towns with that name:
+    /// the player picks theirs from the list), or the device's rough location, whose permission is
+    /// asked for only on that tap. B anywhere goes back a step; false when nothing was picked.
+    /// </summary>
+    private async Task<bool> PickWeatherPlaceAsync()
+    {
+        const string Search = "Search for a town", Device = "Use my device location";
+        while (true)
+        {
+            var city = _weather.City;
+            var options = new List<PadOption>
+            {
+                new(Search, IconPath: "search"),
+                new(Device, IconPath: "map", Detail: "About a kilometre."),
+            };
+            if (city is not null)
+                options.Insert(0, new PadOption($"Keep: {city}", IconPath: "check",
+                    Detail: _weather.Place is { } place ? place.Coordinates : "Search again to pick the exact town."));
+            var choice = await PadMenu.ShowAsync(_host, "Real weather",
+                "Only the place is sent, to Open-Meteo.",
+                [.. options]);
+            if (choice is null) return false;
+            if (choice.StartsWith("Keep: ", StringComparison.Ordinal)) return true;
+            if (choice == Device)
+            {
+                var here = await PokeparkWeatherService.LocateAsync();
+                if (here is null)
+                {
+                    _scene.Notify("Could not find this device's location: allow it, or search for your town instead");
+                    continue;
+                }
+                _weather.SetPlace(here);
+                return true;
+            }
+            var typed = await TextPopup.ShowLineAsync(_host, "Real weather", "Town, like Lyon",
+                _weather.Place is { Name: not ParkRealWeather.DeviceLocationName } kept ? kept.Name : city ?? "", confirm: "Search");
+            if (string.IsNullOrWhiteSpace(typed)) continue;
+            var places = await _weather.SearchAsync(typed);
+            if (places is null) { _scene.Notify("Could not search right now: are you online?"); continue; }
+            if (places.Count == 0) { _scene.Notify($"No town called {typed.Trim()} was found"); continue; }
+            var picked = places.Count == 1 ? places[0] : await PickPlaceAsync(typed.Trim(), places);
+            if (picked is null) continue;
+            _weather.SetPlace(picked);
+            return true;
+        }
+    }
+
+    /// <summary>The towns a name may mean, told apart by region and country (then county).</summary>
+    private async Task<ParkPlace?> PickPlaceAsync(string typed, IReadOnlyList<ParkPlace> places)
+    {
+        var labels = ParkRealWeather.PlaceLabels(places);
+        var options = places.Select((p, i) => new PadOption(labels[i], IconPath: "park",
+            Detail: string.Join("  ·  ", new[]
+            {
+                p.District,
+                p.Population is long people and > 0 ? $"{people:N0} people" : null,
+                p.Coordinates,
+            }.Where(s => !string.IsNullOrEmpty(s))))).ToArray();
+        var choice = await PadMenu.ShowAsync(_host, $"Which {typed}?", $"{places.Count} places share this name. Pick yours.", options);
+        var index = choice is null ? -1 : Array.IndexOf(labels.ToArray(), choice);
+        return index >= 0 ? places[index] : null;
     }
 
     // The real weather, when it is on: read again at most once an hour; offline, silently nothing.
@@ -1727,6 +1810,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
             var reply = _scene.Life.Befriend(wild);
             if (reply.Gift is { } gift) _treasures.Add(gift);
             var friend = _scene.Life.OldFriendOf(wild);
+            if (reply.Accepted && friend is null) AchievementService.Current?.RecordBefriend(_scene.Life[wild]?.Resident.Shiny == true);
             if (reply.Line is { } line && !_menuOpen)
             {
                 _menuOpen = true;
@@ -1766,13 +1850,14 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         try
         {
             var choice = await PadMenu.ShowAsync(_host, $"A wild {target.Name}{(target.Shiny ? " (shiny!)" : "")}", $"Level {target.Level}. {target.Hint}",
-                new PadOption("Say hello", IconPath: "park", Detail: "It may leave you a little gift, or run off."),
-                new PadOption("Try to befriend it", IconPath: "ball", Detail: $"Win it over and it comes with you, to your Bank as a legal Pokémon. {ParkCatch.Tries} tries at most."),
+                new PadOption("Say hello", IconPath: "park", Detail: "It may leave a gift, or run off."),
+                new PadOption("Try to befriend it", IconPath: "ball", Detail: $"It goes to your Bank. {ParkCatch.Tries} tries."),
                 new PadOption("Leave it be"));
             if (choice == "Say hello")
             {
                 var reply = _scene.Life.Befriend(id);
                 if (reply.Gift is { } gift) _treasures.Add(gift);
+                if (reply.Accepted) AchievementService.Current?.RecordBefriend(target.Shiny);
                 if (reply.Line is { } line) await PokeparkCardOverlay.ShowDialogueAsync(_host, target.Name, line);
                 return;
             }
@@ -1792,6 +1877,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
                 await PokeparkCardOverlay.ShowDialogueAsync(_host, now.Name, result.Line);
                 if (result.Outcome == ParkCatchOutcome.Caught && result.Target is { } caught)
                 {
+                    AchievementService.Current?.RecordBefriend(caught.Shiny);
                     var outcome = await SendCaughtAsync(caught);
                     await PokeparkCardOverlay.ShowDialogueAsync(_host, caught.Name, outcome);
                     return;
@@ -1810,17 +1896,17 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         if (HardcoreMode.Blocks(SaveAction.CreateMon, out _))
         {
             _treasures.Add(keepsake);
-            return $"Hardcore mode is on, so no Pokémon is made outside the games. The {caught.Name} leaves you a keepsake and goes back to the wild.";
+            return $"Hardcore mode makes no new Pokémon. The {caught.Name} leaves you a keepsake.";
         }
         var services = IPlatformApplication.Current!.Services;
         var open = services.GetService<ISaveSessionService>()?.CurrentSession;
         var eras = new[] { "Generation I", "Generation II", "Generation III", "Generation IV", "Generation V", "Generation VI", "Generation VII", "Generation VIII", "Generation IX" };
         var options = new List<PadOption>();
         var openName = open is null ? null : $"For {open.GameNames.FirstOrDefault() ?? "the open save"}";
-        if (openName is not null) options.Add(new PadOption(openName, IconPath: "game", Detail: "Made legal for your open save's game, with your trainer's details."));
-        options.AddRange(eras.Select(e => new PadOption(e, Detail: "A placeholder trainer (PKForge), editable later.")));
+        if (openName is not null) options.Add(new PadOption(openName, IconPath: "game", Detail: "Your open save's trainer."));
+        options.AddRange(eras.Select(e => new PadOption(e, Detail: "Trainer PKForge, editable later.")));
         var game = await PadMenu.ShowAsync(_host, $"Where does {caught.Name} come from?",
-            "It goes to your Bank as a legal Pokémon of the game you pick, caught in a Poké Ball. If it cannot be legal there, it stays a keepsake.", [.. options]);
+            "It goes to your Bank as a Pokémon of this game.", [.. options]);
         if (game is null)
         {
             _treasures.Add(keepsake);
@@ -1829,7 +1915,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         var engine = services.GetRequiredService<ISaveEngine>();
         var session = game == openName ? open! : engine.OpenBlankSession(Array.IndexOf(eras, game) + 1);
         var legalizer = services.GetRequiredService<ILegalizerService>();
-        var overlay = LoadingOverlay.Show(_host, $"Welcoming {caught.Name}…", "The offline legalizer is at work.");
+        var overlay = LoadingOverlay.Show(_host, $"Welcoming {caught.Name}…");
         GeneratedEntity? made;
         try
         {

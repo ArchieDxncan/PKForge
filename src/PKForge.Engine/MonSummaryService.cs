@@ -18,7 +18,7 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
     {
         ArgumentNullException.ThrowIfNull(session);
         var d = session.ReadEntity(box, slot);
-        if (d.IsEmpty || d.Species <= 0) return null;
+        if (d.IsEmpty) return null;
         var generation = session.Generation;
 
         var entity = session is SaveEngineSession engine ? engine.GetEntity(box, slot) : null;
@@ -43,7 +43,7 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
         var personality = rng is null ? (uint?)null : generation >= 6 && rng.EncryptionConstant is { } ec ? ec : rng.Pid;
         var potential = Try(() => session.GetPotential(box, slot));
         var ribbons = Try(() => session.GetRibbons(box, slot)) ?? [];
-        var owned = ribbons.Where(r => r.Value > 0).ToList();
+        var owned = ribbons.Where(r => r.Value > 0 && !r.IsReadOnly).ToList(); // Gen 3's derived totals would count twice
         var pokerus = Try(() => session.GetPokerus(box, slot));
         var cosmetics = Try(() => session.GetCosmetics(box, slot));
         var isEgg = met?.IsEgg ?? session.Snapshot.Slots.Any(s => s.Box == box && s.Slot == slot && s.IsEgg);
@@ -100,6 +100,8 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
             HistoryKey = entity is not null && PokemonHistoryService.Covers(entity) ? PokemonHistoryService.Soul(entity) : null,
             LegalityError = legalityError,
             LegalityUnsupported = !session.SupportsLegalityAnalysis,
+            // Matchups, tier, speed and coverage; null on ROM hacks and the Legends games.
+            Battle = isEgg ? null : Try(() => StrategyService.Describe(session, box, slot)),
         };
     }
 

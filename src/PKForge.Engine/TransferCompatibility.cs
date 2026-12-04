@@ -21,18 +21,39 @@ public static class TransferCompatibility
     {
         ArgumentNullException.ThrowIfNull(entityBytes);
         var context = Enum.TryParse<EntityContext>(targetFormat, out var parsed) ? parsed : EntityContext.None;
-        var entity = EntityBytes.Parse(entityBytes, format, context);
-        if ((entity is null || entity.Species == 0) && RadicalRed.CfruEntity.Recognize(format) is { } cfru)
-            return $"{nickname} cannot go to {targetLabel}. " + (RadicalRed.CfruEntity.Pk3Refusal(entityBytes, cfru) is { } why
-                ? $"{why} Only {RadicalRed.CfruEntity.GameName(cfru)} can take it."
-                : $"It is a {RadicalRed.CfruEntity.GameName(cfru)} Pokémon with no Generation 3 counterpart, so only {RadicalRed.CfruEntity.GameName(cfru)} can take it.");
+        var hack = HackEntity.Recognize(format, entityBytes);
+        if (hack is not null && HackEntity.Describe(entityBytes, hack, nickname) is null)
+            return $"{nickname} is not a readable Pokémon file.";
+        if (HackEntity.TakesOnlyItsOwn(targetFormat) is { } game)
+        {
+            var why = hack == HackEntity.FormatOfSnapshot(targetFormat)
+                ? HackEntity.HomeRefusal(entityBytes, hack!)
+                : $"PKForge can only bring {game}'s own Pokémon into that game.";
+            return why is null ? null : $"{nickname} cannot go to {targetLabel}. {why}";
+        }
+        // Between two CFRU games the record crosses as it is, so only the target's own tables can refuse it.
+        if (hack is not null && RadicalRed.CfruEntity.FormatOfSnapshot(targetFormat) is { } other && HackEntity.Crosses(hack, other))
+        {
+            if (RadicalRed.CfruEntity.Arrive(entityBytes, hack, other, out var lacks) is not null) return null;
+            return lacks is null ? $"{nickname} is not a readable Pokémon file." : $"{nickname} cannot go to {targetLabel}. {lacks}";
+        }
+        var target = TargetFor(context, targetGeneration);
+        PKM? entity;
+        if (hack is not null && target is not null)
+        {
+            entity = HackEntity.For(entityBytes, hack, target, out var lost)?.Entity;
+            if (lost is not null) return $"{nickname} cannot go to {targetLabel}. {lost}";
+        }
+        else
+        {
+            entity = EntityBytes.Parse(entityBytes, format, context);
+        }
         if (entity is null || entity.Species == 0)
             return $"{nickname} is not a readable Pokémon file.";
         // A CFRU game takes a Pokémon only when every id has a twin in its own tables.
         if (RadicalRed.CfruEntity.ImportRefusal(entity, targetFormat) is { } hackRefusal)
             return $"{nickname} cannot go to {targetLabel}. {hackRefusal}";
 
-        var target = TargetFor(context, targetGeneration);
         if (target is null)
             return null;
         return CrossFormatConverter.ExplainImpossible(entity, target) is { } reason

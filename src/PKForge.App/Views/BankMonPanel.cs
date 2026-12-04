@@ -29,6 +29,49 @@ internal sealed class BankMonPanel(IBankService bank, ISpriteService sprites, IG
     private Guid? _for;
     private CancellationTokenSource? _cancel;
 
+    // The cry chip under the render (in canvas pixels, empty when none shows) and its waves.
+    private SKRect _cryChip;
+    private Guid _wavesFor;
+    private long _wavesUntil;
+
+    /// <summary>A press on the panel at <paramref name="location"/> (canvas pixels) hits the cry chip.</summary>
+    public bool HitsCry(SKPoint location)
+    {
+        if (_cryChip.IsEmpty) return false;
+        // A little slack around the chip.
+        var slack = _cryChip.Height * 0.3f;
+        return SKRect.Inflate(_cryChip, slack, slack).Contains(location);
+    }
+
+    /// <summary>
+    /// The cry button (the panel's chip, R3 or its hint): <paramref name="entry"/> cries now,
+    /// restarting a cry already playing; the chip shows its waves for a moment. False when it has
+    /// no cry or its summary is not in yet.
+    /// </summary>
+    public bool PlayCry(BankEntry? entry, Func<Guid?> shown, Action<string> notice)
+    {
+        if (entry is null || _for != entry.Id || _summary is not { } summary) return false;
+        var info = entry.Info;
+        var gigantamax = info.Traits?.Gigantamax == true;
+        if (!CryButton.Shows(info.Species, info.Form, info.Generation, gigantamax, summary.IsEgg)) return false;
+        _ = PlayCryAsync(entry.Id, info, gigantamax, summary.IsEgg, shown, notice);
+        return true;
+    }
+
+    private async Task PlayCryAsync(Guid id, BankEntryInfo info, bool gigantamax, bool egg, Func<Guid?> shown, Action<string> notice)
+    {
+        // A download that fails after the cursor moved on says nothing about the Pokémon now shown.
+        var waves = await CryButton.PlayAsync(info.Species, info.Form, info.Generation, gigantamax, egg, line =>
+        {
+            if (shown() == id) notice(line);
+        });
+        if (!waves || shown() != id) return;
+        _wavesFor = id;
+        _wavesUntil = Environment.TickCount64 + CryButton.WavesMs;
+        _invalidate();
+        _ = Task.Delay(CryButton.WavesMs + 16).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(_invalidate), TaskScheduler.Default);
+    }
+
     /// <summary>Drops the summary so the next request decodes the entry again (after an in-place edit).</summary>
     public void Forget()
     {
@@ -136,14 +179,26 @@ internal sealed class BankMonPanel(IBankService bank, ISpriteService sprites, IG
         // The HOME render in a lit card on the left; the facts on the right.
         var top = EditorPaint.DesignHeaderHeight + 18;
         var bottom = (dexLines.Count > 0 ? dexTop : height) - 18;
-        var portrait = new SKRect(24, top, 280, Math.Min(bottom, top + 330));
+        // The cry chip stands under the render once the entry is read (an egg has none).
+        var cry = summary is { } known && CryButton.Shows(info.Species, info.Form, info.Generation, info.Traits?.Gigantamax == true, known.IsEgg);
+        var portrait = new SKRect(24, top, 280, Math.Min(bottom - (cry ? 62 : 0), top + 330));
         PaintPortrait(canvas, portrait, info.Look, accent);
+        _cryChip = SKRect.Empty;
+        if (cry)
+        {
+            var font = CryButton.Font(CryButton.TextSize);
+            var chip = CryChipPaint.Layout(0, portrait.Bottom + 14, 44, font);
+            chip.Offset(MathF.Round(portrait.MidX - chip.MidX), 0);
+            var playing = _wavesFor == entry.Id && Environment.TickCount64 < _wavesUntil;
+            CryChipPaint.Draw(canvas, chip, CryButton.Icon(playing), font, playing);
+            _cryChip = new SKRect(chip.Left * unit, chip.Top * unit, chip.Right * unit, chip.Bottom * unit);
+        }
 
         var rows = new List<(string Label, Action<float> Value)>();
         const float labelX = 304, valueX = 440;
         void Text(string label, string? value) => rows.Add((label, cy =>
             SummaryInk.Draw(canvas, SummaryInk.Fit(value ?? "None", text, width - valueX - 24), valueX, SummaryInk.Center(cy, text), text, EditorPaint.Value)));
-        Text($"No.{info.Species:000}", DexFacts.Default.Genus(info.Species) ?? species);
+        if (info.Species > 0) Text($"No.{info.Species:000}", DexFacts.Default.Genus(info.Species) ?? species);
         if (summary is not null)
         {
             if (summary.Types.Count > 0)
@@ -159,7 +214,7 @@ internal sealed class BankMonPanel(IBankService bank, ISpriteService sprites, IG
             Text("Nature", summary.NatureName);
             Text("Ability", summary.AbilityName);
             Text("Item", summary.HeldItem > 0 ? summary.HeldItemName : "None");
-            Text("OT", summary.TrainerId is { } tid ? $"{summary.OriginalTrainer} · {tid:00000}" : summary.OriginalTrainer);
+            Text("OT", summary is { TrainerId: not null, Met.Ids: var ids } ? $"{summary.OriginalTrainer} · {ids.TidText}" : summary.OriginalTrainer);
             rows.Add(("Ball", cy =>
             {
                 var x = valueX;

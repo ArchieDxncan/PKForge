@@ -1,8 +1,9 @@
 namespace PKForge.App.Services;
 
 /// <summary>The pad's buttons. ZL/ZR are the triggers (LT/RT on an Xbox-style pad such as the
-/// ROG Ally's, L2/R2 on Android handhelds); a screen that does not use them gets L/R instead.</summary>
-public enum PadButton { A, B, X, Y, Start, L, R, Up, Down, Left, Right, Select, ZL, ZR }
+/// ROG Ally's, L2/R2 on Android handhelds); a screen that does not use them gets L/R instead.
+/// R3 is a press on the right stick (the cry button where every face button is taken).</summary>
+public enum PadButton { A, B, X, Y, Start, L, R, Up, Down, Left, Right, Select, ZL, ZR, R3 }
 
 /// <summary>A screen that owns the gamepad while visible. Return false to let the system handle the press.</summary>
 public interface IPadHandler

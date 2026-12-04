@@ -105,6 +105,9 @@ public sealed record MonSummary(
     /// <summary>The HOME page: whether it is as HOME has it, or what changed (null: not looked up).</summary>
     public HomeSyncView? Home { get; init; }
 
+    /// <summary>The battle helper's sections (matchups, tier, speed, coverage), or null where it stays silent.</summary>
+    public Strategy.MonBattleInfo? Battle { get; init; }
+
     public int IvTotal => IVs.Sum();
     public int EvTotal => EVs.Sum();
     public int BaseTotal => BaseStats.Sum();
