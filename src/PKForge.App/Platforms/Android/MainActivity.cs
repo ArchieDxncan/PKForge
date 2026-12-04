@@ -529,6 +529,7 @@ public sealed class MainActivity : MauiAppCompatActivity
         Keycode.ButtonL2 or Keycode.Button7 => Services.PadButton.ZL,
         Keycode.ButtonR2 or Keycode.Button8 => Services.PadButton.ZR,
         Keycode.ButtonThumbr => Services.PadButton.R3,
+        Keycode.ButtonThumbl => Services.PadButton.L3,
         Keycode.DpadUp => Services.PadButton.Up,
         Keycode.DpadDown => Services.PadButton.Down,
         Keycode.DpadLeft => Services.PadButton.Left,

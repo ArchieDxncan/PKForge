@@ -59,6 +59,10 @@
     <PackageReference Include="SkiaSharp.Views.Maui.Controls" Version="3.116.1" />
     <PackageReference Include="ZXing.Net" Version="0.16.10" />
   </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">
+    <!-- PokeAPI's legacy cries are Ogg Vorbis, which Windows plays only with an optional codec. -->
+    <PackageReference Include="NVorbis" Version="0.10.5" />
+  </ItemGroup>
   <ItemGroup>
     <AndroidLinkDescription Include="Platforms/Android/linker.xml" Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'" />
     <MauiIcon Include="Resources/AppIcon/pkforge.png" Color="#14121D" />

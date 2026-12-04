@@ -2,8 +2,9 @@ namespace PKForge.App.Services;
 
 /// <summary>The pad's buttons. ZL/ZR are the triggers (LT/RT on an Xbox-style pad such as the
 /// ROG Ally's, L2/R2 on Android handhelds); a screen that does not use them gets L/R instead.
-/// R3 is a press on the right stick (the cry button where every face button is taken).</summary>
-public enum PadButton { A, B, X, Y, Start, L, R, Up, Down, Left, Right, Select, ZL, ZR, R3 }
+/// L3/R3 are presses on the left/right stick; R3 is the cry button where every face button is
+/// taken, and L3 does what R3 does on a screen that has no use of its own for it.</summary>
+public enum PadButton { A, B, X, Y, Start, L, R, Up, Down, Left, Right, Select, ZL, ZR, R3, L3 }
 
 /// <summary>A screen that owns the gamepad while visible. Return false to let the system handle the press.</summary>
 public interface IPadHandler
@@ -88,8 +89,8 @@ public sealed class GamepadRouter
             return true;
         }
         // The triggers were the shoulders before ZL/ZR existed: a screen that does not use
-        // them still pages with them.
-        var shoulder = button switch { PadButton.ZL => PadButton.L, PadButton.ZR => PadButton.R, _ => (PadButton?)null };
+        // them still pages with them. Either stick's press is the cry button.
+        var shoulder = button switch { PadButton.ZL => PadButton.L, PadButton.ZR => PadButton.R, PadButton.L3 => PadButton.R3, _ => (PadButton?)null };
         if (shoulder is not { } paging || !top.OnPadButton(paging)) return false;
         Sound(top, paging);
         return true;

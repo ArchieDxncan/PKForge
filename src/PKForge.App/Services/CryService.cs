@@ -153,8 +153,10 @@ public sealed class CryService
             if (!File.Exists(path) && !await FetchAsync(cry, path)) return CryOutcome.Unavailable;
             if (sequence != _sequence) return CryOutcome.Superseded;
             try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            // What the platform plays (Windows: a cry decoded once to a format it reads), off the UI thread.
+            var playable = await Task.Run(() => Playable(path));
             return await MainThread.InvokeOnMainThreadAsync(() =>
-                sequence != _sequence ? CryOutcome.Superseded : StartPlayer(path, cry) ? CryOutcome.Played : CryOutcome.Broken);
+                sequence != _sequence ? CryOutcome.Superseded : StartPlayer(playable, cry) ? CryOutcome.Played : CryOutcome.Broken);
         }
         catch (Exception error)
         {
@@ -250,6 +252,9 @@ public sealed class CryService
         SetKept(true, false);
         try { if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AppLog.Warn("cries", $"Could not clear the cache: {error.Message}"); }
+#if WINDOWS
+        Platforms.Windows.WindowsCryFiles.Clear();
+#endif
     }
 
 #if ANDROID
@@ -306,8 +311,56 @@ public sealed class CryService
         try { player.Stop(); } catch (Java.Lang.IllegalStateException) { }
         player.Release();
     }
+    private static string Playable(string path) => path;
+#elif WINDOWS
+    private AudioVoice? _player;
+
+    // Windows gives an app no simple read of the system volume; a muted PC plays nothing anyway.
+    private static bool IsMuted() => false;
+
+    private static string Playable(string path) => Platforms.Windows.WindowsCryFiles.Playable(path);
+
+    private bool StartPlayer(string path, CryFile cry)
+    {
+        StopPlayer();
+        AudioVoice player;
+        try { player = AudioVoice.Open(path, music: false); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            AppLog.Warn("cries", $"Could not play {cry.CachePath}: {error.Message}");
+            return false;
+        }
+        player.SetVolume(MusicPlaces.Gain(Volume));
+        player.Completed += () =>
+        {
+            if (_player != player) return;
+            _player = null;
+            player.Release();
+        };
+        player.Failed += message =>
+        {
+            AppLog.Warn("cries", $"Could not play {cry.CachePath}: {message}");
+            if (_player != player) return;
+            _player = null;
+            player.Release();
+        };
+        _player = player;
+        player.Start();
+        (_lastCry, _lastCryAt) = (cry.CachePath, DateTime.UtcNow);
+        AppLog.Info("cries", $"Cry {cry.CachePath}");
+        return true;
+    }
+
+    private void StopPlayer()
+    {
+        if (_player is not { } player) return;
+        _player = null;
+        player.Stop();
+        player.Release();
+    }
 #else
     private static bool IsMuted() => true;
+    private static string Playable(string path) => path;
     private bool StartPlayer(string path, CryFile cry) => false;
     private void StopPlayer() { }
 #endif

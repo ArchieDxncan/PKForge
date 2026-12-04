@@ -176,6 +176,9 @@ internal static class WindowsInput
             Map(GamepadButtons.View, PadButton.Select);
             Map(GamepadButtons.LeftShoulder, PadButton.L);
             Map(GamepadButtons.RightShoulder, PadButton.R);
+            // A press on either stick: R3 is the cry button, L3 does the same where nothing else uses it.
+            Map(GamepadButtons.LeftThumbstick, PadButton.L3);
+            Map(GamepadButtons.RightThumbstick, PadButton.R3);
             // LT/RT (the ROG Ally's, any XInput pad's) are ZL/ZR; a screen without them pages with them.
             if (reading.LeftTrigger > TriggerPress) pressed.Add(PadButton.ZL);
             if (reading.RightTrigger > TriggerPress) pressed.Add(PadButton.ZR);
