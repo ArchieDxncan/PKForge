@@ -279,25 +279,66 @@ public static class SummaryLoaders
     public static Task<MonSummary?> FromBank(IBankService bank, ISaveEngine engine, IMonSummaryService summaries,
         BankEntry entry, bool analyzeLegality) => Task.Run(() =>
     {
-        var data = bank.GetData(entry.Id);
-        var format = entry.Info.Format;
+        var original = bank.GetData(entry.Id);
+        var (data, format) = (original, entry.Info.Format);
         // The Bank's own Pokémon are shown in their HOME form; HOME's boxes already are.
         if (bank is not Services.HomeBankView)
-            (data, format, _) = Services.BankHomeForms.Shown(entry, data);
+            (data, format, _) = Services.BankHomeForms.Shown(entry, original);
         var hash = new HashCode();
         hash.AddBytes(data);
         var key = (entry.Id, data.Length, hash.ToHashCode());
-        if (BankFull.TryGetValue(key, out var full)) return full;
-        if (!analyzeLegality && BankQuick.TryGetValue(key, out var quick)) return quick;
+        // The HOME page is looked up fresh every time: a HOME check may have run since.
+        MonSummary? WithHome(MonSummary? summary) => summary is null ? null : summary with
+        {
+            Home = bank is Services.HomeBankView view
+                ? HomeOf(link => view.TrackerOf(entry.Id) is { } tracker && link.Tracker == tracker)
+                : PKForge.Engine.Home.HomeTracking.SoulOf(original, entry.Info.Format) is { } soul
+                    ? HomeOf(link => link.DocumentId == HomeLink.BankDocument && link.Soul == soul)
+                    : HomeSyncView.NotLinked,
+        };
+        if (BankFull.TryGetValue(key, out var full)) return WithHome(full);
+        if (!analyzeLegality && BankQuick.TryGetValue(key, out var quick)) return WithHome(quick);
         MonSummary? built;
         using (var session = engine.OpenEntitySession(data, entry.Info.Nickname, format))
-            built = session is null ? null : summaries.Build(session, 0, 0, analyzeLegality);
+            built = Logged(session is null ? null : summaries.Build(session, 0, 0, analyzeLegality));
         var cache = analyzeLegality ? BankFull : BankQuick;
         if (cache.Count > 256) cache.Clear();
         cache[key] = built;
-        return built;
+        return WithHome(built);
     });
 
     public static Task<MonSummary?> FromSlot(ISaveEngineSession session, IMonSummaryService summaries,
-        int box, int slot, bool analyzeLegality) => Task.Run(() => summaries.Build(session, box, slot, analyzeLegality));
+        int box, int slot, bool analyzeLegality) => Task.Run(() =>
+    {
+        var built = Logged(summaries.Build(session, box, slot, analyzeLegality));
+        if (built is null) return null;
+        string? soul = null;
+        try
+        {
+            var export = session.ExportSlot(box, slot);
+            soul = PKForge.Engine.Home.HomeTracking.SoulOf(export.Data, export.Format);
+        }
+        catch (Exception)
+        {
+            // A Pokémon PKHeX cannot read (a ROM hack's) is never in HOME.
+        }
+        return built with
+        {
+            Home = soul is null ? HomeSyncView.NotLinked : HomeOf(link => link.DocumentId != HomeLink.BankDocument && link.Soul == soul),
+        };
+    });
+
+    // What the last HOME check said about the links that pass the test.
+    private static HomeSyncView HomeOf(Func<HomeLink, bool> mine)
+    {
+        var tracker = IPlatformApplication.Current?.Services.GetService<Services.HomeTrackerService>();
+        return tracker is null ? HomeSyncView.NotLinked : HomeSyncView.From([.. tracker.Statuses.Where(s => mine(s.Link))]);
+    }
+
+    // A legality check that failed goes in the log, for a shared crash/log report.
+    private static MonSummary? Logged(MonSummary? summary)
+    {
+        if (summary?.LegalityError is { } error) Services.AppLog.Warn("legality", $"{summary.SpeciesName}: {error}");
+        return summary;
+    }
 }

@@ -1,7 +1,7 @@
 namespace PKForge.Domain;
 
 /// <summary>The pages of the Pokémon summary, in the order the tabs and page buttons walk them.</summary>
-public enum SummaryPage { Info, Stats, Moves, Origin, Legality }
+public enum SummaryPage { Info, Stats, Moves, Origin, Legality, Home }
 
 /// <summary>One move slot as the summary's MOVES page shows it: in-game type and category, numbers, PP.</summary>
 public sealed record SummaryMove(
@@ -93,6 +93,13 @@ public sealed record MonSummary(
 
     /// <summary>The identity Pokémon History knows this Pokémon by, or null when history cannot follow it.</summary>
     public string? HistoryKey { get; init; }
+
+    /// <summary>Why the legality check could not run (it failed, rather than the game having no
+    /// legality data); null when it ran or was not asked for.</summary>
+    public string? LegalityError { get; init; }
+
+    /// <summary>The HOME page: whether it is as HOME has it, or what changed (null: not looked up).</summary>
+    public HomeSyncView? Home { get; init; }
 
     public int IvTotal => IVs.Sum();
     public int EvTotal => EVs.Sum();

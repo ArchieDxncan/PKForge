@@ -75,6 +75,7 @@ public static class Pksm
     public static readonly SKColor BandMoves = new(0xB8, 0x74, 0x34);     // Moves amber
     public static readonly SKColor BandOrigin = new(0x26, 0x86, 0x88);    // Origin teal
     public static readonly SKColor BandLegal = new(0x38, 0x8A, 0x58);     // Legality green
+    public static readonly SKColor BandHome = new(0x3A, 0x74, 0xC0);      // HOME blue
     public static readonly SKColor RibbonGold = new(0xE2, 0xB6, 0x4A);
 
     // ---- Events (mystery-gift pink): the gift world keeps its own colors in every theme ----

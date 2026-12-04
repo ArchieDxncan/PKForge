@@ -177,6 +177,7 @@ internal static class SummaryChrome
         SummaryPage.Stats => Pksm.BandStats,
         SummaryPage.Moves => Pksm.BandMoves,
         SummaryPage.Origin => Pksm.BandOrigin,
+        SummaryPage.Home => Pksm.BandHome,
         _ => Pksm.BandLegal,
     };
 

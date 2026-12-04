@@ -17,7 +17,7 @@ namespace PKForge.App.Services;
 public static class BankHomeForms
 {
     private const string OnKey = "bank.homeform";
-    private static readonly ConcurrentDictionary<Guid, (string Key, HomeGameCopy? Form)> Memory = new();
+    private static readonly ConcurrentDictionary<Guid, (string Key, HomeGameCopy? Form, bool Synced)> Memory = new();
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     /// <summary>True (the default) when the Bank shows its Pokémon in their HOME form and gives it to Switch games.</summary>
@@ -41,9 +41,10 @@ public static class BankHomeForms
             ? (form.Data, form.Format)
             : (original, entry.Info.Format);
 
-    /// <summary>True when the entry was last shown in a HOME form different from its own bytes (from
-    /// memory only: a painter asks it on every frame).</summary>
-    public static bool ShownAsHome(Guid id) => On && Memory.TryGetValue(id, out var known) && known.Form is not null;
+    /// <summary>True when the entry is synced with HOME and was last shown in that HOME form, different
+    /// from its own bytes (from memory only: a painter asks it on every frame). A Pokémon not in
+    /// HOME is never labelled, even when the Bank shows it in a Switch-ready form.</summary>
+    public static bool ShownAsHome(Guid id) => On && Memory.TryGetValue(id, out var known) && known.Form is not null && known.Synced;
 
     /// <summary>The entry's HOME form, built when what it is made from changed; null when its own bytes are it.</summary>
     public static HomeGameCopy? Get(BankEntry entry, byte[] original)
@@ -62,13 +63,13 @@ public static class BankHomeForms
             if (Read(path) is { } kept && kept.Key == key)
             {
                 var keptForm = kept.Data is null ? null : new HomeGameCopy(Convert.FromBase64String(kept.Data), kept.Format ?? "", entry.Info.Nickname);
-                Memory[entry.Id] = (key, keptForm);
+                Memory[entry.Id] = (key, keptForm, link is not null);
                 return keptForm;
             }
 
             var home = link is null ? null : tracking!.Entity(link.Tracker);
             var form = HomeForm.Build(original, entry.Info.Format, home, history, out _);
-            Memory[entry.Id] = (key, form);
+            Memory[entry.Id] = (key, form, link is not null);
             Directory.CreateDirectory(Folder);
             AtomicFile.WriteText(path, JsonSerializer.Serialize(new Kept(key, form?.Format, form is null ? null : Convert.ToBase64String(form.Data)), Json));
             return form;

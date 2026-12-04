@@ -51,10 +51,21 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
         var legal = (bool?)null;
         IReadOnlyList<string> lines = [];
         IReadOnlyList<LegalityCheck>? checks = null;
+        string? legalityError = null;
         if (analyzeLegality && session.SupportsLegalityAnalysis)
         {
-            var report = Try(() => legality.Analyze(session, box, slot));
-            if (report is not null) (legal, lines, checks) = (report.Valid, report.Lines, report.Checks);
+            // Never silently: a check that fails says why, instead of looking like a game with no
+            // legality data.
+            try
+            {
+                var report = legality.Analyze(session, box, slot);
+                (legal, lines, checks) = (report.Valid, report.Lines, report.Checks);
+            }
+            catch (Exception error)
+            {
+                legalityError = $"{error.GetType().Name}: {error.Message}";
+                System.Diagnostics.Trace.TraceWarning($"Legality check failed: {error}");
+            }
         }
 
         return new MonSummary(
@@ -87,6 +98,7 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
             // The MOVES page marks each move legal / not legal with the engine's reason.
             MoveVerdicts = legal is null || entity is null ? null : Try(() => LegalityAssistService.GetMoveLegality(entity)),
             HistoryKey = entity is not null && PokemonHistoryService.Covers(entity) ? PokemonHistoryService.Soul(entity) : null,
+            LegalityError = legalityError,
         };
     }
 

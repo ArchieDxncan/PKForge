@@ -61,8 +61,9 @@ public sealed class SummaryNavigationTests
     public void PagesTurnInOrderAndWrap()
     {
         Assert.Equal(SummaryPage.Stats, SummaryNavigation.Turn(SummaryPage.Info, 1));
-        Assert.Equal(SummaryPage.Legality, SummaryNavigation.Turn(SummaryPage.Info, -1));
-        Assert.Equal(SummaryPage.Info, SummaryNavigation.Turn(SummaryPage.Legality, 1));
+        Assert.Equal(SummaryPage.Home, SummaryNavigation.Turn(SummaryPage.Info, -1));
+        Assert.Equal(SummaryPage.Home, SummaryNavigation.Turn(SummaryPage.Legality, 1));
+        Assert.Equal(SummaryPage.Info, SummaryNavigation.Turn(SummaryPage.Home, 1));
         Assert.Equal(SummaryPage.Origin, SummaryNavigation.Turn(SummaryPage.Legality, -1));
     }
 

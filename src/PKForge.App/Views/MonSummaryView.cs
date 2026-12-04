@@ -37,7 +37,7 @@ public sealed class MonSummaryView : ContentView
     private static readonly string[] MarkingGlyphs = ["●", "▲", "■", "♥", "★", "◆"];
     // The games' hexagon: HP on top, then clockwise Atk, Def, Spe, SpD, SpA.
     private static readonly int[] RadarOrder = [0, 1, 2, 5, 4, 3];
-    private static readonly string[] TabIcons = ["tab_info", "tab_stats", "tab_moves", "tab_origin", "tab_legality"];
+    private static readonly string[] TabIcons = ["tab_info", "tab_stats", "tab_moves", "tab_origin", "tab_legality", "tab_home"];
 
     private static SKColor PanelFill => ColorTheme.Current.PanelFill;
     private static SKColor LabelColumn => ColorTheme.Current.LabelColumn;
@@ -309,7 +309,7 @@ public sealed class MonSummaryView : ContentView
 
     // ── Tabs ─────────────────────────────────────────────────────────────────
 
-    private const float TabWidth = 132, TabSlant = 28, TabTop = 28, TabLeft = 12, TabStep = TabWidth - TabSlant;
+    private const float TabWidth = 112, TabSlant = 24, TabTop = 28, TabLeft = 12, TabStep = TabWidth - TabSlant;
 
     private static readonly Dictionary<string, SKImage?> Icons = new();
 
@@ -332,14 +332,14 @@ public sealed class MonSummaryView : ContentView
         var c = args.Surface.Canvas;
         BeginDesign(c, args.Info, _tabs);
         var bottom = TabsHeight;
-        var right = TabLeft + TabStep * 4 + TabWidth;
+        var right = TabLeft + TabStep * (TabIcons.Length - 1) + TabWidth;
         using (var strip = Parallelogram(new SKRect(TabLeft, TabTop, right, bottom), TabSlant))
         {
             Fill(c, strip, ColorTheme.Current.TabTop, ColorTheme.Current.TabBottom);
             Outline(c, strip, Cyan, 4);
         }
         using var edge = new SKPaint { Color = Cyan, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 4 };
-        for (var i = 1; i < 5; i++)
+        for (var i = 1; i < TabIcons.Length; i++)
         {
             var x = TabLeft + i * TabStep;
             c.DrawLine(x + TabSlant, TabTop, x, bottom, edge);
@@ -353,12 +353,12 @@ public sealed class MonSummaryView : ContentView
         }
         var sampling = new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None);
         using var tint = new SKPaint { ColorFilter = SKColorFilter.CreateBlendMode(ColorTheme.Current.TabIcon, SKBlendMode.SrcIn) };
-        for (var i = 0; i < 5; i++)
+        for (var i = 0; i < TabIcons.Length; i++)
         {
             if (Icon(TabIcons[i]) is not { } icon) continue;
             var cx = TabLeft + i * TabStep + TabWidth / 2;
             var cy = (TabTop + bottom) / 2;
-            c.DrawImage(icon, new SKRect(cx - 30, cy - 30, cx + 30, cy + 30), sampling, tint);
+            c.DrawImage(icon, new SKRect(cx - 27, cy - 27, cx + 27, cy + 27), sampling, tint);
         }
     }
 
@@ -368,7 +368,7 @@ public sealed class MonSummaryView : ContentView
         if (args.ActionType != SKTouchAction.Pressed || _tabs.CanvasSize.Width <= 0) return;
         var designPerPx = (float)(_tabs.Width / _tabs.CanvasSize.Width) / _unit;
         var x = args.Location.X * designPerPx;
-        var index = Math.Clamp((int)Math.Floor((x - TabLeft) / TabStep), 0, 4);
+        var index = Math.Clamp((int)Math.Floor((x - TabLeft) / TabStep), 0, TabIcons.Length - 1);
         SetPage((SummaryPage)index, raise: true);
     }
 
@@ -672,6 +672,7 @@ public sealed class MonSummaryView : ContentView
             SummaryPage.Stats => StatsPage(s),
             SummaryPage.Moves => MovesPage(s),
             SummaryPage.Origin => OriginPage(s, HistoryOf(s)),
+            SummaryPage.Home => HomeSyncPage(s),
             _ => LegalityPage(s),
         };
         var y = 0f;
@@ -1022,11 +1023,45 @@ public sealed class MonSummaryView : ContentView
         return blocks;
     }
 
+    // ── HOME ─────────────────────────────────────────────────────────────────
+
+    // In sync with HOME, or what changed on each side, from the last HOME check.
+    private List<Block> HomeSyncPage(MonSummary s)
+    {
+        var home = s.Home ?? HomeSyncView.NotLinked;
+        var blocks = new List<Block> { Hero(home.Verdict, home.InSync ? Pksm.Legal : home.Linked ? Orange : ValueInk, home.Detail) };
+        if (home.Checked is { } at) blocks.Add(Text($"As of the last check, {at.LocalDateTime:d MMM, HH:mm}.", SubInk));
+        foreach (var copy in home.Copies)
+        {
+            blocks.Add(Divider(copy.Title));
+            blocks.Add(Text(copy.State, copy.State == "In sync" ? Pksm.Legal : ValueInk));
+            if (copy.InGame.Count > 0)
+            {
+                blocks.Add(Text("Changed in the game:", SubInk));
+                blocks.AddRange(copy.InGame.Select(line => Text("- " + line)));
+            }
+            if (copy.InHome.Count > 0)
+            {
+                blocks.Add(Text("Changed in HOME:", SubInk));
+                blocks.AddRange(copy.InHome.Select(line => Text("- " + line)));
+            }
+        }
+        return blocks;
+    }
+
     // ── Legality ─────────────────────────────────────────────────────────────
 
     private List<Block> LegalityPage(MonSummary s)
     {
         if (_legalityPending) return [Hero("Checking…", ValueInk, "The legality analysis is running.")];
+        if (s.Legal is null && s.LegalityError is { } error)
+            return
+            [
+                Hero("Couldn't check", ValueInk, "The legality check stopped with an error."),
+                Divider("Error"),
+                Text(error),
+                Text("Please share your logs (Home › Settings › Share logs) so this can be fixed."),
+            ];
         if (s.Legal is null)
             return
             [
