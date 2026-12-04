@@ -2365,12 +2365,17 @@ public sealed class SaveEngineSession : ISaveEngineSession
         string Loc(bool egg, ushort loc) => LocationNames.Of(e, loc, egg) is { Length: > 0 } name ? name : $"#{loc}";
         var met = e.MetDate;
         var eggDate = e.EggMetDate;
+        // HOME's stand-in for a Pokémon from another game: the real place is not kept in Sword/Shield.
+        var metName = Home.HomeOrigin.IsStandIn(e)
+            ? $"{Loc(false, e.MetLocation)} (exact place not kept in Sword/Shield)"
+            : Loc(false, e.MetLocation);
         return new MetInfo(
-            e.MetLocation, Loc(false, e.MetLocation), e.MetLevel,
+            e.MetLocation, metName, e.MetLevel,
             met?.ToString("yyyy-MM-dd") ?? "", met is not null || SupportsDate(e, egg: false),
             e.IsEgg, e.EggLocation, Loc(true, e.EggLocation),
             eggDate?.ToString("yyyy-MM-dd") ?? "", eggDate is not null || SupportsDate(e, egg: true),
-            (int)e.Version, GameInfo.GetVersionName(e.Version),
+            // The number stays the stored one (the met editor writes it back); the name is the real game.
+            (int)e.Version, GameInfo.GetVersionName(Home.HomeOrigin.ShownVersion(e)),
             e.Language, LanguageName(e),
             e is IFatefulEncounter { FatefulEncounter: true },
             e.TID16, e.SID16,

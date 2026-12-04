@@ -288,14 +288,18 @@ public static class SummaryLoaders
         hash.AddBytes(data);
         var key = (entry.Id, data.Length, hash.ToHashCode());
         // The HOME page is looked up fresh every time: a HOME check may have run since.
-        MonSummary? WithHome(MonSummary? summary) => summary is null ? null : summary with
+        MonSummary? WithHome(MonSummary? summary)
         {
-            Home = bank is Services.HomeBankView view
-                ? HomeOf(link => view.TrackerOf(entry.Id) is { } tracker && link.Tracker == tracker)
-                : PKForge.Engine.Home.HomeTracking.SoulOf(original, entry.Info.Format) is { } soul
-                    ? HomeOf(link => link.DocumentId == HomeLink.BankDocument && link.Soul == soul)
-                    : HomeSyncView.NotLinked,
-        };
+            if (summary is null) return null;
+            if (bank is Services.HomeBankView view)
+            {
+                var tracker = view.TrackerOf(entry.Id);
+                return WithRealMet(summary with { Home = HomeOf(link => tracker is { } t && link.Tracker == t) }, tracker);
+            }
+            var soul = PKForge.Engine.Home.HomeTracking.SoulOf(original, entry.Info.Format);
+            bool Mine(HomeLink link) => soul is not null && link.DocumentId == HomeLink.BankDocument && link.Soul == soul;
+            return WithRealMet(summary with { Home = soul is null ? HomeSyncView.NotLinked : HomeOf(Mine) }, TrackerOf(Mine));
+        }
         if (BankFull.TryGetValue(key, out var full)) return WithHome(full);
         if (!analyzeLegality && BankQuick.TryGetValue(key, out var quick)) return WithHome(quick);
         MonSummary? built;
@@ -322,11 +326,47 @@ public static class SummaryLoaders
         {
             // A Pokémon PKHeX cannot read (a ROM hack's) is never in HOME.
         }
-        return built with
+        bool Mine(HomeLink link) => soul is not null && link.DocumentId != HomeLink.BankDocument && link.Soul == soul;
+        return WithRealMet(built with
         {
-            Home = soul is null ? HomeSyncView.NotLinked : HomeOf(link => link.DocumentId != HomeLink.BankDocument && link.Soul == soul),
-        };
+            Home = soul is null ? HomeSyncView.NotLinked : HomeOf(Mine),
+        }, TrackerOf(Mine));
     });
+
+    // The HOME Pokémon linked to the copy that passes the test, if any.
+    private static ulong? TrackerOf(Func<HomeLink, bool> mine) =>
+        IPlatformApplication.Current?.Services.GetService<Services.HomeTrackerService>()?.Statuses
+            .FirstOrDefault(s => mine(s.Link))?.Link.Tracker;
+
+    /// <summary>
+    /// A copy in Sword/Shield's format from Legends: Arceus, BD/SP or S/V holds only HOME's stand-in
+    /// met location and Sword/Shield as its game. HOME still keeps the origin game's own block: its
+    /// real game and met place are shown from there. Only what is shown changes, never the data.
+    /// </summary>
+    private static MonSummary WithRealMet(MonSummary summary, ulong? tracker)
+    {
+        if (tracker is not { } t || summary.Met is not { } met || !PKForge.Engine.Home.HomeOrigin.IsStandInLocation(met.MetLocation)) return summary;
+        try
+        {
+            var service = IPlatformApplication.Current?.Services.GetService<Services.HomeTrackerService>();
+            if (service?.Entity(t)?.OriginalMet() is not { } real) return summary;
+            return summary with
+            {
+                Met = met with
+                {
+                    VersionName = real.VersionName,
+                    MetLocationName = real.MetLocationName,
+                    MetLevel = real.MetLevel,
+                    MetDate = real.MetDate.Length > 0 ? real.MetDate : met.MetDate,
+                },
+            };
+        }
+        catch (Exception error)
+        {
+            Services.AppLog.Warn("home", $"Could not read HOME's origin data for {summary.SpeciesName}: {error.Message}");
+            return summary;
+        }
+    }
 
     // What the last HOME check said about the links that pass the test.
     private static HomeSyncView HomeOf(Func<HomeLink, bool> mine)

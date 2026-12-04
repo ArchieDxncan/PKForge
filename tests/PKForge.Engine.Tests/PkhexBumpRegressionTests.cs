@@ -81,7 +81,7 @@ public sealed class PkhexBumpRegressionTests
     /// FireRed on Nintendo Switch (upstream 1db2d3c3b): a FireRed Pokémon sent to HOME from the
     /// Switch release carries version FRX (56). Scarlet/Violet keeps that origin and must name it
     /// and judge the Pokémon legal; Sword/Shield stores it as Sword with HOME's "FireRed (VC)"
-    /// met location, which must be legal too.
+    /// met location, which must be legal too, and is still named FireRed [NX].
     /// </summary>
     [Fact]
     public void FireRedSwitchOriginIsNamedAndLegal()
@@ -112,7 +112,8 @@ public sealed class PkhexBumpRegressionTests
         Assert.NotNull(pk8);
         Assert.Equal(GameVersion.SW, pk8!.Version);
         Assert.Equal(LocationsHOME.SWFR, pk8.MetLocation);
-        AssertImportedLegal(8, pk8, "Sword");
+        // Stored as Sword, shown as the game it really came from (HOME's stand-in says which).
+        AssertImportedLegal(8, pk8, "FireRed [NX]");
     }
 
     /// <summary>Received into a blank save of that generation the way the player would (import into a box).</summary>

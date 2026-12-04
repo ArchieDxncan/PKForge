@@ -198,6 +198,29 @@ public sealed class HomeEntity
         return Safe(HomeGameDataFormat.PK8) ?? Safe(HomeGameDataFormat.PK9);
     }
 
+    /// <summary>
+    /// Where it was really met, when the Sword/Shield data shown for it holds only HOME's stand-in
+    /// (<see cref="HomeOrigin"/>) and HOME still has the origin game's own block (Legends: Arceus,
+    /// BD/SP, S/V). Null when nothing better than the stand-in is known.
+    /// </summary>
+    public HomeOriginalMet? OriginalMet()
+    {
+        if (ToGameFormat() is not { } shown || !HomeOrigin.IsStandIn(shown)) return null;
+        var version = HomeOrigin.ShownVersion(shown);
+        var format = version switch
+        {
+            GameVersion.PLA => HomeGameDataFormat.PA8,
+            GameVersion.BD or GameVersion.SP => HomeGameDataFormat.PB8,
+            GameVersion.SL or GameVersion.VL => HomeGameDataFormat.PK9,
+            _ => HomeGameDataFormat.None,
+        };
+        // Only HOME's own block: without one, a block would be made up from Sword/Shield's.
+        if (format == HomeGameDataFormat.None || !_has(format) || Safe(format) is not { } own) return null;
+        var place = LocationNames.Of(own, own.MetLocation);
+        if (place.Length == 0) return null;
+        return new HomeOriginalMet(GameInfo.GetVersionName(version), place, own.MetLevel, own.MetDate?.ToString("yyyy-MM-dd") ?? "");
+    }
+
     private PKM? Safe(HomeGameDataFormat format)
     {
         try { return _convert(format); }
