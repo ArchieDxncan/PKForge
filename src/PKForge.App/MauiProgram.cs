@@ -18,6 +18,8 @@ public static class MauiProgram
     {
         // First thing: every crash from here on leaves a report the player can share.
         Services.AppLog.Install();
+        // Before anything reads the park: its saved state from our old park version, once.
+        Services.PokeparkReset.RunOnce();
         Services.PerfTrace.SinceProcessStart("start.maui-program");
         var buildWatch = System.Diagnostics.Stopwatch.StartNew();
         var builder = MauiApp.CreateBuilder();
