@@ -88,8 +88,8 @@ public sealed record HomeLink(
 {
     public const string BankDocument = "bank";
 
-    /// <summary>One link per HOME Pokémon per save.</summary>
-    public string Key => $"{HomeTracker.Key(Tracker)}|{DocumentId}";
+    /// <summary>One link per HOME Pokémon: it follows the Pokémon wherever it is (see <see cref="HomeLinking"/>).</summary>
+    public string Key => HomeTracker.Key(Tracker);
 }
 
 /// <summary>A game copy's play-related values at one moment (see <see cref="HomeLink.Baseline"/>).</summary>

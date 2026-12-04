@@ -103,7 +103,7 @@ public sealed class HomeStore(string root)
         }
     }
 
-    /// <summary>Adds or replaces a link (one per HOME Pokémon per save).</summary>
+    /// <summary>Adds a link, replacing the HOME Pokémon's old one wherever it was (one per HOME Pokémon).</summary>
     public void SaveLink(HomeLink link)
     {
         ArgumentNullException.ThrowIfNull(link);
