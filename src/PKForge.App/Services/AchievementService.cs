@@ -80,6 +80,8 @@ public sealed class AchievementService(AchievementStore store, IServiceProvider 
             {
                 services.GetRequiredService<NationalDexStore>().Changed += () => Request("dex");
                 services.GetRequiredService<IBankService>().Changed += () => Request("bank");
+                // HOME's Pokémon count as the Bank's.
+                services.GetRequiredService<HomeTrackerService>().Changed += () => Request("home");
                 services.GetRequiredService<ItemBankStore>().Changed += () => Request("item bank");
                 store.Changed += () => Request("book");
                 App.Resumed += () => Request("resume");
