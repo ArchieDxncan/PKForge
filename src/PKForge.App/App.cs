@@ -20,6 +20,8 @@ public sealed class App : Application
     protected override void OnStart()
     {
         base.OnStart();
+        // A hang leaves no crash report: the log says it happened, and for how long.
+        Services.UiWatchdog.Start(Dispatcher);
         Music?.MaybeAutostart();
         // The sound pack loads in the background, so the first sound plays as quickly as the rest.
         Services.SoundEffects.Warm();

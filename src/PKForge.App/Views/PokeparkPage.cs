@@ -434,6 +434,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         // The persisted roster is cheap and gives the first paint immediately.
         // Initialization only scans on first use and refreshes this view afterwards.
         Reload();
+        AppLog.Info("pokepark", $"Opened with {_scene.Residents.Count} residents");
         _ = LoadParkAsync();
         UpdateMusic();
         // A park can be opened from the widget/deep link without passing through
@@ -486,6 +487,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
     {
         WakeUp();
         SaveCare();
+        _social.Flush();
         _offlineJournal.MarkCurrent();
         _active = false; _timer.Stop(); _clock.Stop();
         AchievementService.Current?.ParkHidden();
@@ -507,6 +509,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
     {
         WakeUp();
         SaveCare();
+        _social.Flush();
         _offlineJournal.MarkCurrent();
         _timer.Stop(); _clock.Stop(); if (WidgetDirty) _ = PublishWidgetAsync();
         if (_active) AchievementService.Current?.ParkHidden();
@@ -579,7 +582,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"Poképark load: {ex.Message}");
+            AppLog.Warn("pokepark", $"Loading the park failed: {ex}");
         }
         finally { _loading = false; }
     }
