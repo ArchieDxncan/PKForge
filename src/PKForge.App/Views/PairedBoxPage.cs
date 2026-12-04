@@ -1086,7 +1086,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     {
         var slots = side.Slots(box);
         var deck = new SummaryDeck(PairedStorage.SlotsPerBox, i => slots[i].Species is not null, slot,
-            (i, _) => side.SummaryAsync(box, i), $"{side.Title} · {side.BoxName(box)}");
+            (i, legality) => side.SummaryAsync(box, i, legality), $"{side.Title} · {side.BoxName(box)}");
         await MonSummaryScreen.ShowAsync(_hostGrid, _sprites, deck);
     }
 

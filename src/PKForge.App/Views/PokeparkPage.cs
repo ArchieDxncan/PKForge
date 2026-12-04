@@ -646,7 +646,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
             return;
         }
         var mon = _scene.Residents[_selected]; var p = Personality(mon);
-        var card = CardFor(mon);
+        var card = CardFor(mon, full: false);
         journal.Resident = mon; journal.Mood = card.Mood; journal.Activity = card.Activity; journal.Trait = p.Trait; journal.Likes = p.Likes; journal.Story = MemoryOf(mon, p.Story);
         journal.Personality = p.Trait; journal.Needs = card.Needs; journal.Hearts = card.Hearts;
         journal.Taste = ParkTaste.Describe(ParkTaste.NatureOrGuess(_park.NatureOf(mon), mon.Id), _scene.Life[mon.Id]?.Care.TasteKnown ?? 0);
@@ -1018,7 +1018,9 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         RefreshRecent();
     }
 
-    private ParkCardPaint.Card CardFor(ParkPokemon mon)
+    // full false: only what the journal shows (mood, activity, needs), without the bonds and the
+    // About page, for the four-times-a-second journal update.
+    private ParkCardPaint.Card CardFor(ParkPokemon mon, bool full = true)
     {
         var actor = _scene.Life[mon.Id];
         var care = actor?.Care ?? new ParkCareState(mon.Id);
@@ -1026,7 +1028,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
         var activity = actor is null ? "Exploring another area" : actor.Indoors ? "Sleeping in the cabin" : actor.Activity;
         var types = HabitatCatalog.TypesFor(mon.Species, mon.Form);
         return new ParkCardPaint.Card(mon.Name, mon.Shiny, personality.Trait, actor?.Mood ?? "Content", activity, personality.Likes,
-            [care.Hunger, care.Energy, care.Fun, care.Social], care.Hearts(), types.Contains(ParkType.Fighting), BondRows(mon), AboutRows(mon, actor, care));
+            [care.Hunger, care.Energy, care.Fun, care.Social], care.Hearts(), types.Contains(ParkType.Fighting), full ? BondRows(mon) : null, full ? AboutRows(mon, actor, care) : null);
     }
 
     // How it gets on with every other resident, strongest bonds first.
@@ -1080,7 +1082,9 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler, I
                     : $"+{waiting} from the park, kept here while writing back is off.") + room);
             else yield return new("Friendship", "Pats, berries, games and brushing with you make it friendlier in its own game." + room);
         }
-        foreach (var moment in _social.Journal(100).Where(e => e.PokemonIds.Contains(mon.Id)).Take(3))
+        // The journal the page already holds (refreshed as moments happen): the card is rebuilt a few
+        // times a second, and reading the whole social history each time froze the park.
+        foreach (var moment in _journalLines.Where(e => e.PokemonIds.Contains(mon.Id)).Take(3))
             yield return new(moment.OccurredAt.LocalDateTime.ToString("d MMM"), moment.Text);
     }
 

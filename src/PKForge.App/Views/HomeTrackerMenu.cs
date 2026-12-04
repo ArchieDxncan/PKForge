@@ -417,12 +417,12 @@ public static class HomeTrackerMenu
         var homeSummary = await Task.Run(() =>
         {
             using var session = engine.OpenEntitySession(held.Data, entry.Nickname, held.Format);
-            return session is null ? null : summaries.Build(session, 0, 0, false);
+            return session is null ? null : summaries.Build(session, 0, 0, true);
         });
         var gameSummary = await Task.Run(() =>
         {
             using var session = engine.OpenEntitySession(game.Data, entry.Nickname, game.Format);
-            return session is null ? null : summaries.Build(session, 0, 0, false);
+            return session is null ? null : summaries.Build(session, 0, 0, true);
         });
         if (homeSummary is null || gameSummary is null) return;
         await MonCompareScreen.ShowAsync(host, sprites, new CompareCandidate(homeSummary, "HOME"), new CompareCandidate(gameSummary, link.GameLabel));

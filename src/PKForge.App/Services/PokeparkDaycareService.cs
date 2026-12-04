@@ -127,9 +127,16 @@ public sealed class PokeparkDaycareService(PokeparkService park, IBankService ba
     private const string FriendshipKey = "pkforge.pokepark.friendship.v1";
 
     /// <summary>Friendship earned in the park and not yet written back.</summary>
-    public ParkFriendshipLedger Friendship => ParkFriendship.Load(Preferences.Default.Get(FriendshipKey, ""));
+    // Kept in memory once read: the card asks for it a few times a second.
+    private ParkFriendshipLedger? _friendship;
 
-    private static void SaveFriendship(ParkFriendshipLedger ledger) => Preferences.Default.Set(FriendshipKey, ParkFriendship.Save(ledger));
+    public ParkFriendshipLedger Friendship => _friendship ??= ParkFriendship.Load(Preferences.Default.Get(FriendshipKey, ""));
+
+    private void SaveFriendship(ParkFriendshipLedger ledger)
+    {
+        _friendship = ledger;
+        Preferences.Default.Set(FriendshipKey, ParkFriendship.Save(ledger));
+    }
 
     /// <summary>Whether park time can reach this Pokémon's real data: Bank and save Pokémon only
     /// (HOME is read-only, wild visitors have none).</summary>

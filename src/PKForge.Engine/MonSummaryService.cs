@@ -99,6 +99,7 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
             MoveVerdicts = legal is null || entity is null ? null : Try(() => LegalityAssistService.GetMoveLegality(entity)),
             HistoryKey = entity is not null && PokemonHistoryService.Covers(entity) ? PokemonHistoryService.Soul(entity) : null,
             LegalityError = legalityError,
+            LegalityUnsupported = !session.SupportsLegalityAnalysis,
         };
     }
 

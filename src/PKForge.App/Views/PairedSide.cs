@@ -35,7 +35,8 @@ internal abstract class PairedSide
 
     public abstract PairedMon? Read(int box, int slot);
 
-    public abstract Task<MonSummary?> SummaryAsync(int box, int slot);
+    /// <summary>The Pokémon's summary; with <paramref name="legality"/>, its legality checked too (slower).</summary>
+    public abstract Task<MonSummary?> SummaryAsync(int box, int slot, bool legality = false);
 
     public virtual bool ReadOnly => false;
 
@@ -75,8 +76,8 @@ internal class BankSide(IBankService bank, IGameDataService data, ISaveEngine en
             ? new PairedMon(bank.GetData(entry.Id), entry.Info.Format, entry.Info.Nickname, entry.Info.Species, entry.Info.Level)
             : null;
 
-    public override Task<MonSummary?> SummaryAsync(int box, int slot) =>
-        Entry(box, slot) is { } entry ? SummaryLoaders.FromBank(bank, engine, summaries, entry, false) : Task.FromResult<MonSummary?>(null);
+    public override Task<MonSummary?> SummaryAsync(int box, int slot, bool legality = false) =>
+        Entry(box, slot) is { } entry ? SummaryLoaders.FromBank(bank, engine, summaries, entry, legality) : Task.FromResult<MonSummary?>(null);
 }
 
 /// <summary>Pokémon HOME, read only: HOME's boxes as <see cref="HomeBankView"/> lays them out.</summary>
@@ -157,11 +158,11 @@ internal sealed class GameSide(BoxBrowserViewModel game, ISaveSessionService ses
         return new PairedMon(export.Data, export.Format, detail.Nickname, detail.Species, detail.Level);
     }
 
-    public override Task<MonSummary?> SummaryAsync(int box, int slot)
+    public override Task<MonSummary?> SummaryAsync(int box, int slot, bool legality = false)
     {
         (box, slot) = Engine(box, slot);
         return sessions.CurrentSession is { } session && slot >= 0
-            ? SummaryLoaders.FromSlot(session, summaries, box, slot, false)
+            ? SummaryLoaders.FromSlot(session, summaries, box, slot, legality)
             : Task.FromResult<MonSummary?>(null);
     }
 
@@ -178,6 +179,6 @@ internal sealed class EmptySide : PairedSide
     public override string CountText => "";
     public override SlotSummary[] Slots(int box) => Empty(box);
     public override PairedMon? Read(int box, int slot) => null;
-    public override Task<MonSummary?> SummaryAsync(int box, int slot) => Task.FromResult<MonSummary?>(null);
+    public override Task<MonSummary?> SummaryAsync(int box, int slot, bool legality = false) => Task.FromResult<MonSummary?>(null);
     public override bool ReadOnly => true;
 }

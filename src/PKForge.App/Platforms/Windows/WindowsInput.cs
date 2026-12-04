@@ -43,9 +43,16 @@ internal static class WindowsInput
     /// <summary>Starts reading the keyboard of <paramref name="window"/> and, once, every controller.</summary>
     public static void Attach(Microsoft.UI.Xaml.Window window)
     {
+        var closed = false;
         void Hook()
         {
-            if (window.Content is not UIElement root || !Attached.Add(root)) return;
+            // A window closing (to install an update, say) can still be activated once more: its
+            // content is gone then, and asking for it throws.
+            if (closed) return;
+            UIElement? content;
+            try { content = window.Content as UIElement; }
+            catch (System.Runtime.InteropServices.COMException) { closed = true; return; }
+            if (content is not { } root || !Attached.Add(root)) return;
             // Preview: before a scroll view or a button takes an arrow key or Enter for itself.
             root.PreviewKeyDown += OnKeyDown;
             root.PreviewKeyUp += OnKeyUp;
@@ -61,7 +68,12 @@ internal static class WindowsInput
         window.Closed += (_, _) =>
         {
             Focused.Remove(window);
-            if (window.Content is UIElement root && Attached.Remove(root))
+            if (closed) return;
+            closed = true;
+            UIElement? content;
+            try { content = window.Content as UIElement; }
+            catch (System.Runtime.InteropServices.COMException) { return; }
+            if (content is { } root && Attached.Remove(root))
             {
                 root.PreviewKeyDown -= OnKeyDown;
                 root.PreviewKeyUp -= OnKeyUp;

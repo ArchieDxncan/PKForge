@@ -98,6 +98,10 @@ public sealed record MonSummary(
     /// legality data); null when it ran or was not asked for.</summary>
     public string? LegalityError { get; init; }
 
+    /// <summary>True when its game has no legality data (a ROM hack, Luminescent Platinum): only
+    /// then is "not checked" the game's doing rather than a check not run yet.</summary>
+    public bool LegalityUnsupported { get; init; }
+
     /// <summary>The HOME page: whether it is as HOME has it, or what changed (null: not looked up).</summary>
     public HomeSyncView? Home { get; init; }
 

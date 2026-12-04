@@ -1062,6 +1062,8 @@ public sealed class MonSummaryView : ContentView
                 Text(error),
                 Text("Please share your logs (Home › Settings › Share logs) so this can be fixed."),
             ];
+        if (s.Legal is null && !s.LegalityUnsupported)
+            return [Hero("Not checked", ValueInk, "Legality was not checked from here. Open this Pokémon's summary from its box to check it.")];
         if (s.Legal is null)
             return
             [
