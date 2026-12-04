@@ -44,7 +44,7 @@ public static class HomeTrackerMenu
             if (both > 0) options.Add(new($"Changed on both sides ({both})", IconPath: "warning", Detail: "Each copy moved on: choose which one wins."));
             if (unconfirmed > 0) options.Add(new($"To confirm ({unconfirmed})", IconPath: "check", Detail: "Gen 1–2 Pokémon that are likely HOME ones."));
             var missing = service.NotInHome.Count;
-            if (missing > 0) options.Add(new($"Needs importing ({missing})", IconPath: "inbox", Detail: "In your games or the Bank but not in HOME: new catches, and Pokémon that left HOME."));
+            if (missing > 0) options.Add(new($"Not in HOME yet ({missing})", IconPath: "inbox", Detail: "In your games but not in HOME: new catches to transfer."));
             if (entries.Count > 0)
             {
                 options.Add(new($"Browse HOME ({entries.Count})", IconPath: "storage", Detail: "HOME's boxes, laid out like the Bank."));
@@ -67,7 +67,7 @@ public static class HomeTrackerMenu
                 await ListAsync(host, "Changed on both sides", statuses.Where(s => s.State == HomeLinkState.Diverged).Select(s => s.Link.Tracker), status);
             else if (choice.StartsWith("To confirm", StringComparison.Ordinal))
                 await ListAsync(host, "To confirm", statuses.Where(s => s.State == HomeLinkState.Unconfirmed).Select(s => s.Link.Tracker), status);
-            else if (choice.StartsWith("Needs importing", StringComparison.Ordinal)) await NotInHomeAsync(host, status);
+            else if (choice.StartsWith("Not in HOME yet", StringComparison.Ordinal)) await NotInHomeAsync(host, status);
             else if (choice.StartsWith("Browse HOME", StringComparison.Ordinal))
             {
                 // HOME's boxes open as their own screen, the Bank's: this menu closes behind it.
@@ -103,7 +103,7 @@ public static class HomeTrackerMenu
         var options = new List<PadOption>
         {
             new("Changes", IconPath: "update", Detail: $"{HomeTracker.NeedingAttention(statuses)} need you: copies behind, links to confirm."),
-            new($"Needs importing ({service.NotInHome.Count})", IconPath: "inbox", Detail: "In your games or the Bank but not in HOME."),
+            new($"Not in HOME yet ({service.NotInHome.Count})", IconPath: "inbox", Detail: "In your games but not in HOME."),
             new("Check games now", IconPath: "refresh"),
             new("Read HOME from the Switch…", IconPath: "download"),
             service.DumpFolderName is { } folder ? new($"Import dumps ({folder})", IconPath: "import") : new("Link the HOME dump folder…", IconPath: "folder"),
@@ -112,7 +112,7 @@ public static class HomeTrackerMenu
         var choice = await PadMenu.ShowAsync(host, "HOME", null, [.. options]);
         if (choice is null) return;
         if (choice == "Changes") await ChangesAsync(host, status);
-        else if (choice.StartsWith("Needs importing", StringComparison.Ordinal)) await NotInHomeAsync(host, status);
+        else if (choice.StartsWith("Not in HOME yet", StringComparison.Ordinal)) await NotInHomeAsync(host, status);
         else if (choice == "Check games now") await CheckAsync(host, status);
         else if (choice == "Read HOME from the Switch…") await ReadSwitchAsync(host, status);
         else if (choice.StartsWith("Import dumps", StringComparison.Ordinal) || choice == "Link the HOME dump folder…") await ImportOrLinkAsync(host, status);
@@ -153,7 +153,7 @@ public static class HomeTrackerMenu
         if (Service.Store.Entries().FirstOrDefault(e => e.Tracker == tracker) is { } entry) await EntryAsync(host, entry, status);
     }
 
-    // ── Needs importing ──────────────────────────────────────────────────────
+    // ── Not in HOME yet ──────────────────────────────────────────────────────
 
     /// <summary>
     /// The game Pokémon with no HOME record, by game: what to transfer next. Each one can be left
@@ -166,12 +166,12 @@ public static class HomeTrackerMenu
             var missing = Service.NotInHome.OrderBy(m => m.GameLabel, StringComparer.Ordinal).ThenBy(m => m.Box).ThenBy(m => m.Slot).ToArray();
             if (missing.Length == 0)
             {
-                await PadMenu.ShowAsync(host, "Needs importing", "Every Pokémon in your games and the Bank is in HOME, as of the last check.", "OK");
+                await PadMenu.ShowAsync(host, "Not in HOME yet", "Every Pokémon in your games has a HOME record, as of the last check.", "OK");
                 return;
             }
             var games = missing.GroupBy(m => m.GameLabel).ToArray();
             var options = games.Select(g => new PadOption($"{g.Key} ({g.Count()})", IconPath: g.Key == "Bank" ? "bank" : "game")).ToArray();
-            var choice = await PadMenu.ShowAsync(host, "Needs importing",
+            var choice = await PadMenu.ShowAsync(host, "Not in HOME yet",
                 $"{missing.Length} Pokémon in your games have no HOME record: new catches, or never transferred. Move them to HOME, then read HOME again.", options);
             var index = Array.FindIndex(options, o => o.Label == choice);
             if (index < 0) return;
@@ -188,7 +188,7 @@ public static class HomeTrackerMenu
             var options = list.Select((m, i) => new PadOption(
                 $"{i + 1}. {m.Nickname} · Lv. {m.Level}{(m.Shiny ? " ★" : "")}", IconPath: m.Shiny ? "shiny" : "ball",
                 Detail: $"{(m.DocumentId == HomeLink.BankDocument ? "Bank" : m.GameLabel)}, box {m.Box + 1} slot {m.Slot + 1} · {SpeciesName(data, m.Species)}")).ToArray();
-            var choice = await PadMenu.ShowAsync(host, list[0].GameLabel, "Needs importing to HOME. Pick one to leave it out of this list.", options);
+            var choice = await PadMenu.ShowAsync(host, list[0].GameLabel, "Not in HOME yet. Pick one to leave it out of this list.", options);
             var index = Array.FindIndex(options, o => o.Label == choice);
             if (index < 0) return;
             var picked = list[index];
@@ -196,7 +196,7 @@ public static class HomeTrackerMenu
             {
                 Service.LeaveOut(picked);
                 list.RemoveAt(index);
-                status($"{picked.Nickname} is left out of the Needs importing list.");
+                status($"{picked.Nickname} is left out of the Not in HOME list.");
             }
         }
     }
