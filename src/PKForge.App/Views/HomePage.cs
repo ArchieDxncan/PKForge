@@ -1109,7 +1109,18 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         (new("About PKForge", IconPath: "info"), Stay(() => AboutPopup.ShowAsync(_hostGrid))),
         (new("Check for update", IconPath: "update"), Stay(() => CheckForUpdateAsync(automatic: false))),
         (new("Share logs", IconPath: "export", Detail: "To send us after a problem."), Leave(ShareLogsAsync)),
+        (new("Reset the Poképark", IconPath: "park", Detail: "If the park closes PKForge when it opens."), Stay(ResetPokeparkAsync)),
     ]);
+
+    private async Task ResetPokeparkAsync()
+    {
+        if (!await PadMenu.ConfirmAsync(_hostGrid, "Reset the Poképark?",
+                "Its residents, friendships, care, daycare, goals and journal are forgotten. Your park options, treasures, wild friends and photos stay, and the Pokémon themselves stay in their saves and the Bank. Auto-fill brings residents again; Pokémon you invited need inviting again.",
+                "Reset")) return;
+        await PadMenu.ShowAsync(_hostGrid, "Reset the Poképark", Services.PokeparkReset.Clear()
+            ? "Done. The park starts again the next time you open it."
+            : "The park could not be reset. Share logs says why.", "OK");
+    }
 
     private Task CycleMotionAsync()
     {

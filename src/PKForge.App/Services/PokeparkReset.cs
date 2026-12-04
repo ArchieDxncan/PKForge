@@ -1,16 +1,14 @@
 namespace PKForge.App.Services;
 
 /// <summary>
-/// Once per install: forgets the Poképark's saved life from before the park went back to upstream's.
-/// Our own park wrote its residents, friendships, care and stories in ways upstream's park cannot
-/// open, and opening the park then crashed. Only the park's state goes: its options (auto-fill mode
-/// and size, drawing, captions, screensaver, sky, the weather's place), its treasures, wild friends
-/// and photos stay. Auto-fill brings residents again the next time the park opens.
+/// Settings › Help › Reset the Poképark, for a park that crashes on opening: forgets the park's saved
+/// life (an earlier version of the park wrote its residents, friendships, care and stories in ways
+/// this one cannot open). Only the park's state goes: its options (auto-fill mode and size, drawing,
+/// captions, screensaver, sky, the weather's place), its treasures, wild friends and photos stay.
+/// Auto-fill brings residents again the next time the park opens.
 /// </summary>
 public static class PokeparkReset
 {
-    private const string DoneKey = "pkforge.pokepark.reset-upstream.v1";
-
     private static readonly string[] Forgotten =
     [
         "pkforge.pokepark.roster.v1",
@@ -28,13 +26,12 @@ public static class PokeparkReset
         "pkforge.pokepark.weather.reading.v1",
     ];
 
-    /// <summary>Clears the old park state the first time this version starts; does nothing after that.</summary>
-    public static void RunOnce()
+    /// <summary>Clears the park's saved state; false when it could not be (the log says why).</summary>
+    public static bool Clear()
     {
         try
         {
             var prefs = Preferences.Default;
-            if (prefs.Get(DoneKey, false)) return;
             var cleared = 0;
             foreach (var key in Forgotten)
             {
@@ -42,12 +39,13 @@ public static class PokeparkReset
                 prefs.Remove(key);
                 cleared++;
             }
-            prefs.Set(DoneKey, true);
-            if (cleared > 0) AppLog.Info("pokepark", $"Cleared {cleared} pieces of the old park's saved state");
+            AppLog.Info("pokepark", $"Player reset the park: {cleared} pieces of its saved state cleared");
+            return true;
         }
         catch (Exception error)
         {
-            AppLog.Error("pokepark", "The old park's saved state could not be cleared", error);
+            AppLog.Error("pokepark", "The park's saved state could not be cleared", error);
+            return false;
         }
     }
 }
