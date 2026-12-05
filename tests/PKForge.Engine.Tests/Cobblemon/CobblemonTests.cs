@@ -442,4 +442,15 @@ public sealed class CobblemonTests(ITestOutputHelper output)
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }
+
+    [Fact]
+    public void ArchieDxncan_is_MiniDuncan_with_MiniDuncans_trainer_ID()
+    {
+        Assert.Equal(CobblemonConverter.TransporterIds("MiniDuncan"), CobblemonConverter.TransporterIds("ArchieDxncan"));
+        var mon = Mons(Nbt.Read(File.ReadAllBytes(Fixture("harvey-pc.dat"))))
+            .First(m => m.GetString("PokemonOriginalTrainerType") == "PLAYER" && m.GetCompound("PersistentData")?.Has("TID") != true);
+        var pk = CobblemonConverter.ToPkm(mon, new CobblemonNames([new(mon.GetString("PokemonOriginalTrainer")!, "ArchieDxncan")]))!;
+        Assert.Equal("MiniDuncan", pk.OriginalTrainerName);
+        Assert.Equal((19817, 28265), (pk.TID16, pk.SID16));
+    }
 }

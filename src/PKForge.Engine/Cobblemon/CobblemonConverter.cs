@@ -771,6 +771,7 @@ public static class CobblemonConverter
     {
         // A player whose name could not be found: no name to make the IDs from.
         if (trainerType.Equals("PLAYER", StringComparison.OrdinalIgnoreCase) && names?.Player(trainer) is null) return null;
+        name = Renamed.GetValueOrDefault(name.Trim(), name);
         var text = name.Length > 4 ? name[..4] : name;
         var bytes = Encoding.UTF8.GetBytes(text);
         if (bytes.Length < 2) return null;
@@ -778,11 +779,22 @@ public static class CobblemonConverter
         return ((ushort)((bytes[0] << 8) | bytes[1]), (ushort)((bytes[secret] << 8) | bytes[secret + 1]));
     }
 
+    /// <summary>
+    /// Players who changed their Minecraft name, by new name → the name their Pokémon already carry.
+    /// The trainer ID is made from the name, so the old one keeps every Pokémon on the same trainer ID
+    /// (and the games hold 12 characters, too few for "ArchieDxncan (MiniDuncan)").
+    /// </summary>
+    private static readonly Dictionary<string, string> Renamed = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["ArchieDxncan"] = "MiniDuncan",
+    };
+
     private static string TrainerName(string trainer, string type, CobblemonNames names)
     {
-        if (type.Equals("PLAYER", StringComparison.OrdinalIgnoreCase))
-            return names.Player(trainer) ?? "Trainer";
-        return string.IsNullOrWhiteSpace(trainer) ? "Cobblemon" : trainer;
+        var name = type.Equals("PLAYER", StringComparison.OrdinalIgnoreCase)
+            ? names.Player(trainer) ?? "Trainer"
+            : string.IsNullOrWhiteSpace(trainer) ? "Cobblemon" : trainer;
+        return Renamed.GetValueOrDefault(name.Trim(), name);
     }
 
     private static string Trim(string text, PKM pk, bool nickname = false)
