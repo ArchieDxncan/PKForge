@@ -249,7 +249,9 @@ public static class FolderMirrorSync
         foreach (var path in records.Keys.ToList())
         {
             if (!present.ContainsKey(path)) { records.Remove(path); continue; }
-            records[path] = !written.Contains(path) && listed.TryGetValue(path, out var file)
+            // A path left alone keeps no stamp either: its record still holds the last agreed hash, not
+            // the folder's newer copy, so the next sync must read that copy again and offer it again.
+            records[path] = !written.Contains(path) && !leftAlone.ContainsKey(path) && listed.TryGetValue(path, out var file)
                 ? records[path] with { RemoteSize = file.Size, RemoteModifiedMs = file.Modified.ToUnixTimeMilliseconds() }
                 : records[path] with { RemoteSize = -1, RemoteModifiedMs = -1 };
         }

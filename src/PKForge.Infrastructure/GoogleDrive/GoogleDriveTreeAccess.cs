@@ -140,6 +140,45 @@ public sealed class GoogleDriveTreeAccess(HttpClient http, Func<bool, Cancellati
         return true;
     }
 
+    // ---- Changes ------------------------------------------------------------------------------
+
+    /// <summary>Where Drive's change feed stands now: what <see cref="ChangedSinceAsync"/> starts from.</summary>
+    public async Task<string> ChangesTokenAsync(CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, new Uri(Api, "drive/v3/changes/startPageToken")), cancellationToken).ConfigureAwait(false);
+        await ThrowIfFailedAsync(response, cancellationToken).ConfigureAwait(false);
+        var answer = await JsonSerializer.DeserializeAsync<ChangesAnswer>(await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), cancellationToken: cancellationToken).ConfigureAwait(false);
+        return answer?.StartPageToken ?? throw new IOException("Google Drive gave no change token.");
+    }
+
+    /// <summary>Whether anything PKForge can see in Drive (but its hidden files) changed since <paramref name="token"/>, and the
+    /// token to ask from next time. One small request while nothing changed: the "live" check.</summary>
+    public async Task<(bool Changed, string Next)> ChangedSinceAsync(string token, CancellationToken cancellationToken = default)
+    {
+        var changed = false;
+        var page = token;
+        while (true)
+        {
+            var url = $"drive/v3/changes?pageToken={Uri.EscapeDataString(page)}&pageSize=100&spaces=drive&fields={Uri.EscapeDataString("nextPageToken,newStartPageToken,changes(fileId,file(name))")}";
+            using var response = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, new Uri(Api, url)), cancellationToken).ConfigureAwait(false);
+            await ThrowIfFailedAsync(response, cancellationToken).ConfigureAwait(false);
+            var answer = await JsonSerializer.DeserializeAsync<ChangesAnswer>(await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), cancellationToken: cancellationToken).ConfigureAwait(false);
+            // PKForge's own hidden files (the Bank's map, rewritten every sync) are no change worth a sync.
+            changed |= answer?.Changes?.Any(change => !(change.TryGetProperty("file", out var file) && file.ValueKind == JsonValueKind.Object
+                && file.TryGetProperty("name", out var name) && name.GetString() is { } text && text.StartsWith('.'))) == true;
+            if (answer?.NewStartPageToken is { } next) return (changed, next);
+            page = answer?.NextPageToken ?? throw new IOException("Google Drive's change feed ended without a token.");
+        }
+    }
+
+    private sealed class ChangesAnswer
+    {
+        [JsonPropertyName("startPageToken")] public string? StartPageToken { get; set; }
+        [JsonPropertyName("newStartPageToken")] public string? NewStartPageToken { get; set; }
+        [JsonPropertyName("nextPageToken")] public string? NextPageToken { get; set; }
+        [JsonPropertyName("changes")] public List<JsonElement>? Changes { get; set; }
+    }
+
     // ---- Paths to ids ------------------------------------------------------------------------
 
     private async Task<string?> FileIdAsync(string treeId, string path, CancellationToken cancellationToken)

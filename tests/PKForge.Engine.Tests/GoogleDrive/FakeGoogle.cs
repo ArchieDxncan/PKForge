@@ -25,6 +25,9 @@ internal sealed class FakeGoogle : HttpMessageHandler
     }
 
     public List<Item> Items { get; } = [];
+
+    /// <summary>Drive's change feed: the id of every file made, changed or binned, in order.</summary>
+    public List<string> Changes { get; } = [];
     public string ValidToken { get; set; } = "access-1";
     public int PageSize { get; set; } = 3;
     public int Requests { get; private set; }
@@ -47,6 +50,7 @@ internal sealed class FakeGoogle : HttpMessageHandler
     {
         var item = new Item { Id = "id" + ++_next, Name = name, Mime = mime, Parent = parent, Bytes = bytes ?? [], Modified = Tick() };
         Items.Add(item);
+        Changes.Add(item.Id);
         return item;
     }
 
@@ -79,6 +83,12 @@ internal sealed class FakeGoogle : HttpMessageHandler
         var path = uri.AbsolutePath;
         var query = HttpUtility.ParseQueryString(uri.Query);
         if (request.Method == HttpMethod.Get && path == "/drive/v3/files") return List(query);
+        if (request.Method == HttpMethod.Get && path == "/drive/v3/changes/startPageToken") return Json(HttpStatusCode.OK, new { startPageToken = Changes.Count.ToString() });
+        if (request.Method == HttpMethod.Get && path == "/drive/v3/changes")
+        {
+            var from = int.Parse(query["pageToken"]!);
+            return Json(HttpStatusCode.OK, new { newStartPageToken = Changes.Count.ToString(), changes = Changes.Skip(from).Select(id => new { fileId = id, file = new { name = Items.First(i => i.Id == id).Name } }) });
+        }
         if (request.Method == HttpMethod.Get && path.StartsWith("/drive/v3/files/", StringComparison.Ordinal) && query["alt"] == "media")
         {
             var item = Find(path);
@@ -103,6 +113,7 @@ internal sealed class FakeGoogle : HttpMessageHandler
             if (Find(path) is not { } item) return Json(HttpStatusCode.NotFound, new { error = new { message = "File not found" } });
             item.Bytes = await request.Content!.ReadAsByteArrayAsync(cancellationToken);
             item.Modified = Tick();
+            Changes.Add(item.Id);
             return Json(HttpStatusCode.OK, new { id = item.Id });
         }
         if (request.Method == HttpMethod.Patch && path.StartsWith("/drive/v3/files/", StringComparison.Ordinal))
@@ -111,6 +122,7 @@ internal sealed class FakeGoogle : HttpMessageHandler
             var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!;
             if ((bool?)body["trashed"] == true) item.Trashed = true;
             item.Modified = Tick();
+            Changes.Add(item.Id);
             return Json(HttpStatusCode.OK, new { id = item.Id });
         }
         return Json(HttpStatusCode.BadRequest, new { error = new { message = $"Fake Drive does not know {request.Method} {path}" } });

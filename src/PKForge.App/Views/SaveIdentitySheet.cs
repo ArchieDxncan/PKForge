@@ -21,6 +21,8 @@ public static class SaveIdentitySheet
     private const string HideOption = "Hide save";
     private const string ResetOption = "Reset to detected";
     private const string ReadOnlyOption = "Make read-only";
+    private const string DriveOnOption = "Google Drive: On";
+    private const string DriveOffOption = "Google Drive: Off";
 
     /// <summary>
     /// Shows the save menu. Returns true when the player picked "Open save" (the caller
@@ -47,6 +49,14 @@ public static class SaveIdentitySheet
             options.Add(new PadOption(ReadOnlyOption, IconPath: "box", Detail: $"{RomHackNotice.Marker} · editing allowed at your own risk"));
         else if (flaggedHack)
             options.Add(new PadOption(RomHackNotice.EditOption, Glyph: "!", Accent: UiTokens.Bad, Detail: $"{RomHackNotice.Marker} · read-only now"));
+        // Signed in to Google Drive: every save goes up unless turned off here.
+        var drive = IPlatformApplication.Current?.Services.GetService<GoogleDriveService>()?.IsSignedIn == true
+            && !Infrastructure.CloudSave.IsCloud(save.DocumentId);
+        var synced = drive && DriveMirror.SaveChoices.IsOn(save.DocumentId);
+        if (drive)
+            options.Add(synced
+                ? new PadOption(DriveOnOption, IconPath: "storage", Detail: "Synced to your Drive, so your other PCs can open it. Turn off to stop.")
+                : new PadOption(DriveOffOption, IconPath: "storage", Detail: "Not synced to your Drive. Turn on to sync it."));
         options.Add(new PadOption(HideOption, IconPath: "hide", Detail: "Settings can show it again."));
         if (resolved is { IsCustomized: true }) options.Add(new PadOption(ResetOption, IconPath: "restore"));
 
@@ -74,6 +84,15 @@ public static class SaveIdentitySheet
                 return false;
             case ReadOnlyOption:
                 Writer?.RevokeLayoutRisk(save.DocumentId);
+                return false;
+            case DriveOnOption when drive:
+                if (await PadMenu.ConfirmAsync(host, "Stop syncing this save?",
+                        "Its copy in your Drive stays as it is, and your other PCs can still open it. Changes here no longer go up.", "Stop syncing"))
+                    DriveMirror.SaveChoices.SetOn(save.DocumentId, false);
+                return false;
+            case DriveOffOption when drive:
+                DriveMirror.SaveChoices.SetOn(save.DocumentId, true);
+                IPlatformApplication.Current?.Services.GetService<DriveMirror>()?.RequestSync(TimeSpan.FromSeconds(1));
                 return false;
             case HideOption:
                 store.Set(current with { Hidden = true });

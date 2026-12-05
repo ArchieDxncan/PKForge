@@ -16,6 +16,7 @@ public sealed class DriveMirror
 {
     private const string ReportKey = "google-drive.report";
     private const string StateFolderKey = "google-drive.state-folder";
+    private const string DeviceKey = "google-drive.device";
     private static readonly TimeSpan Debounce = TimeSpan.FromSeconds(3);
 
     private readonly IServiceProvider _services;
@@ -35,8 +36,44 @@ public sealed class DriveMirror
     /// <summary>Raised (on any thread) when a sync starts or ends.</summary>
     public event Action? Changed;
 
+    /// <summary>Raised (on any thread) when the cloud save open now has a newer copy in Drive: its document and name.</summary>
+    public event Action<PickedDocument>? NewerCloudCopy;
+
+    /// <summary>Raised (on any thread) after a sync that left a save changed both in its game and in Drive.</summary>
+    public event Action? SaveConflictsFound;
+
+    private static readonly TimeSpan LiveEvery = TimeSpan.FromSeconds(60);
+    private string? _changesToken;
+    private string? _gamesStamp;
+    private string? _toldNewer;
+
     private static string StatePath => Path.Combine(PkforgeFolder.Root, "mirror-state-drive.json");
     private static string ItemBankCommonPath => Path.Combine(PkforgeFolder.Root, "mirror-item-bank-drive.json");
+    private static string SettingsLedgerPath => Path.Combine(PkforgeFolder.Root, "settings-ledger.json");
+
+    /// <summary>Which saves go to Drive, and the path each was given.</summary>
+    public static CloudSaveChoices SaveChoices { get; } = new(Path.Combine(PkforgeFolder.Root, "cloud-saves.json"));
+
+    /// <summary>This PC's name in Drive (Games/&lt;name&gt;/), chosen once so a renamed PC keeps its folder.</summary>
+    public static string DeviceName
+    {
+        get
+        {
+            var name = Preferences.Default.Get(DeviceKey, string.Empty);
+            if (name.Length > 0) return name;
+            name = PkFileExport.SafeFileName(DeviceInfo.Current.Name is { Length: > 0 } device ? device : Environment.MachineName);
+            Preferences.Default.Set(DeviceKey, name);
+            return name;
+        }
+    }
+
+    private CloudSaveLibrary? _cloud;
+
+    /// <summary>Other PCs' saves in Drive, to open and edit here; null when signed out.</summary>
+    public CloudSaveLibrary? CloudSaves => !_drive.IsSignedIn ? null
+        : _cloud ??= new CloudSaveLibrary(new SignedInDriveTree(_drive),
+            async token => _drive.FolderId ?? await _drive.EnsureFolderAsync(token).ConfigureAwait(false),
+            Path.Combine(FileSystem.CacheDirectory, "cloud-saves"), DeviceName);
 
     public bool IsSyncing => _syncing;
 
@@ -56,6 +93,7 @@ public sealed class DriveMirror
         if (!_started)
         {
             _started = true;
+            _ = LiveAsync();
             App.Resumed += () => RequestSync(TimeSpan.Zero);
             try
             {
@@ -82,6 +120,7 @@ public sealed class DriveMirror
         {
             File.Delete(StatePath);
             File.Delete(ItemBankCommonPath);
+            File.Delete(SettingsLedgerPath); // signed in again, Drive's settings win again
         }
         catch (IOException error) { AppLog.Error("google", "Drive's sync state could not be cleared", error); }
         Preferences.Default.Remove(StateFolderKey);
@@ -162,8 +201,88 @@ public sealed class DriveMirror
         }
     }
 
+    /// <summary>
+    /// While PKForge runs: once a minute, one small request asks Drive whether anything changed since the
+    /// last sync, the game saves' files are looked at (an emulator saving touches nothing PKForge watches),
+    /// and an open cloud save is checked for a newer copy. A sync runs only when something changed.
+    /// </summary>
+    private async Task LiveAsync()
+    {
+        while (true)
+        {
+            await Task.Delay(LiveEvery).ConfigureAwait(false);
+            if (!_drive.IsSignedIn || _syncing) continue;
+            try
+            {
+                var stamp = GamesStamp();
+                var gamesChanged = _gamesStamp is not null && stamp != _gamesStamp;
+                _gamesStamp = stamp;
+                var driveChanged = false;
+                if (!gamesChanged && _changesToken is { } token && await _drive.TreeAsync().ConfigureAwait(false) is { } tree)
+                    driveChanged = (await tree.ChangedSinceAsync(token).ConfigureAwait(false)).Changed;
+                if (gamesChanged || driveChanged) RequestSync(TimeSpan.Zero);
+                await CheckOpenCloudSaveAsync().ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                // Offline for a while, or signed out: the next minute tries again.
+                AppLog.Warn("google", $"The live check failed: {error.Message}");
+            }
+        }
+    }
+
+    /// <summary>When each game save's file was last written (the saves that are files on this PC).</summary>
+    private string GamesStamp()
+    {
+        var paths = new LibraryCloudSaveHost(_services).Saves().Select(s => s.DocumentId)
+            .Concat(_services.GetService<PKForge.Engine.Cobblemon.CobblemonSaveStore>()?.All.SelectMany(e => new[] { e.PartyPath, e.PcPath }).OfType<string>() ?? []);
+        var stamp = new System.Text.StringBuilder();
+        foreach (var path in paths.Order(StringComparer.Ordinal))
+            if (Path.IsPathFullyQualified(path) && File.Exists(path)) stamp.Append(path).Append('|').Append(File.GetLastWriteTimeUtc(path).Ticks).Append('\n');
+        return stamp.ToString();
+    }
+
+    private async Task CheckOpenCloudSaveAsync()
+    {
+        var open = _services.GetService<ISaveSessionService>()?.Current?.Document;
+        if (open is null || !CloudSave.IsCloud(open.DocumentId) || CloudSaves is not { } cloud) { _toldNewer = null; return; }
+        if (_toldNewer == open.DocumentId) return;
+        if (!await cloud.IsNewerAsync(CloudSave.PathOf(open.DocumentId)).ConfigureAwait(false)) return;
+        _toldNewer = open.DocumentId; // once per opening
+        NewerCloudCopy?.Invoke(open);
+    }
+
+    /// <summary>Saves changed in their game and in Drive at once, waiting for the player to pick one.</summary>
+    public async Task<IReadOnlyList<GameSaveConflict>> SaveConflictsAsync()
+    {
+        if (!_drive.IsSignedIn) return [];
+        var folder = _drive.FolderId ?? await _drive.EnsureFolderAsync().ConfigureAwait(false);
+        return await GameSaveConflicts.FindAsync(new SignedInDriveTree(_drive), folder, new LibraryCloudSaveHost(_services), SaveChoices, DeviceName).ConfigureAwait(false);
+    }
+
+    /// <summary>Keeps the game's copy, or puts Drive's into the game (a restore point first); null when done, else why not.</summary>
+    public async Task<string?> SettleAsync(GameSaveConflict conflict, bool takeCloud)
+    {
+        var folder = _drive.FolderId ?? await _drive.EnsureFolderAsync().ConfigureAwait(false);
+        await PkforgeFolder.OneSyncAtATime.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await GameSaveConflicts.SettleAsync(new SignedInDriveTree(_drive), folder, new LibraryCloudSaveHost(_services), conflict, takeCloud).ConfigureAwait(false);
+        }
+        finally
+        {
+            PkforgeFolder.OneSyncAtATime.Release();
+            RequestSync(TimeSpan.FromSeconds(1));
+        }
+    }
+
     private async Task<MirrorReport> SyncAsync(GoogleDriveTreeAccess tree, string folder)
     {
+        // Where Drive's change feed stands before this sync: the live check asks from here, so a change
+        // made while the sync runs is never missed (the sync's own writes cost one quiet sync more).
+        string? token = null;
+        try { token = await tree.ChangesTokenAsync().ConfigureAwait(false); }
+        catch (Exception error) when (error is IOException or HttpRequestException) { AppLog.Warn("google", $"No change token: {error.Message}"); }
         // State agreed with another PKForge folder (another account, or the folder was binned and made
         // again) says nothing about this one: start over from a first sync.
         if (Preferences.Default.Get(StateFolderKey, string.Empty) != folder)
@@ -177,9 +296,23 @@ public sealed class DriveMirror
         }
         PkforgeFolder.RecentlyRemoved.Prune(DateTimeOffset.UtcNow);
         var previous = MirrorState.Load(StatePath);
-        var result = await FolderMirrorSync.SyncAsync(tree, folder, PkforgeFolder.SourcesFor(_services, ItemBankCommonPath), previous, DateTimeOffset.Now).ConfigureAwait(false);
+        // Everything the PKForge folder holds, and the settings and game saves (only Drive carries
+        // those: they are for PKForge on other PCs, and the folder is a place to see and drop files).
+        IReadOnlyList<IMirrorSource> sources =
+        [
+            .. PkforgeFolder.SourcesFor(_services, ItemBankCommonPath),
+            new SettingsMirrorSource(new PreferencesSettingsAccess(), SettingsLedgerPath),
+            // This PC's game saves: up when the game or PKForge changes them, back into the game when
+            // another PC edited the cloud copy and the game's file is unchanged.
+            new GameSavesMirrorSource(new LibraryCloudSaveHost(_services), SaveChoices, DeviceName),
+        ];
+        var result = await FolderMirrorSync.SyncAsync(tree, folder, sources, previous, DateTimeOffset.Now).ConfigureAwait(false);
         result.State.Save(StatePath);
         Preferences.Default.Set(StateFolderKey, folder);
+        _changesToken = token;
+        _gamesStamp = GamesStamp();
+        if (result.Report.Conflicts.Any(path => path.StartsWith(GameSavesMirrorSource.Root, StringComparison.OrdinalIgnoreCase)))
+            SaveConflictsFound?.Invoke();
         AppLog.Info("google", $"Google Drive synced: {result.Report.Summary}");
         foreach (var line in result.Report.LeftAlone) AppLog.Info("google", $"Left alone: {line}");
         return result.Report;

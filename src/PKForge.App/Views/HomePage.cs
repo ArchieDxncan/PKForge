@@ -390,7 +390,11 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             // The PKForge folder syncs once per launch, then on resume and after data writes:
             // coming back to Home (from the boxes, the Bank, the park) is neither.
             IPlatformApplication.Current?.Services.GetService<PkforgeFolder>()?.Start(syncNow: !_folderSyncedThisLaunch);
-            IPlatformApplication.Current?.Services.GetService<DriveMirror>()?.Start(syncNow: !_folderSyncedThisLaunch);
+            if (IPlatformApplication.Current?.Services.GetService<DriveMirror>() is { } driveMirror)
+            {
+                DriveNotices.Attach(driveMirror);
+                driveMirror.Start(syncNow: !_folderSyncedThisLaunch);
+            }
             _folderSyncedThisLaunch = true;
             // The achievements wake 5 s later, in the background: Home's first frame never waits for them.
             if (AchievementService.Current is { } achievements)
@@ -694,20 +698,29 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     private readonly HashSet<string> _editionDeferred = new(StringComparer.Ordinal);
 
     /// <summary>Platform folders keep emulator choices together for touch and controller use.</summary>
+    private const string CloudSavesOption = "Cloud saves (Google Drive)";
+
+    private static IEnumerable<PadOption> LinkOptions()
+    {
+        yield return new PadOption("Game Boy / Game Boy Color", IconPath: "platform-gb");
+        yield return new PadOption("Game Boy Advance", IconPath: "platform-gba");
+        yield return new PadOption("Nintendo DS", IconPath: "platform-ds");
+        yield return new PadOption("GameCube", IconPath: "platform-gc");
+        yield return new PadOption("Nintendo 3DS", IconPath: "azahar");
+        yield return new PadOption("Nintendo Switch", IconPath: "eden");
+        yield return new PadOption("Single save file", IconPath: "file");
+        // A PC without the games: the saves the others keep in Google Drive.
+        if (Drive?.IsSignedIn == true) yield return new PadOption(CloudSavesOption, IconPath: "storage", Detail: "Your other PCs' saves, from Google Drive.");
+    }
+
     private async Task ShowLinkMenuAsync()
     {
         while (true)
         {
-            var platform = await PadMenu.ShowAsync(_hostGrid, "Link a storage unit", null,
-                new PadOption("Game Boy / Game Boy Color", IconPath: "platform-gb"),
-                new PadOption("Game Boy Advance", IconPath: "platform-gba"),
-                new PadOption("Nintendo DS", IconPath: "platform-ds"),
-                new PadOption("GameCube", IconPath: "platform-gc"),
-                new PadOption("Nintendo 3DS", IconPath: "azahar"),
-                new PadOption("Nintendo Switch", IconPath: "eden"),
-                new PadOption("Single save file", IconPath: "file"));
+            var platform = await PadMenu.ShowAsync(_hostGrid, "Link a storage unit", null, [.. LinkOptions()]);
             if (platform is null) return;
             if (platform == "Single save file") { await LinkFileAsync(); return; }
+            if (platform == CloudSavesOption) { await ShowCloudSavesAsync(); return; }
             var options = PlatformFeatures.IsDesktop ? DesktopEmulators(platform) : platform switch
             {
                 "Game Boy / Game Boy Color" => new[]

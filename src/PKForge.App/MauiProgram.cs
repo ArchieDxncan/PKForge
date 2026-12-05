@@ -148,7 +148,10 @@ public static class MauiProgram
 #elif WINDOWS
         // Save documents and linked folders are plain paths; the scanner walks the file system.
         builder.Services.AddSingleton<Platforms.Windows.WindowsFileAccess>();
-        builder.Services.AddSingleton<ISaveFileAccess>(sp => CobblemonAccess(sp, sp.GetRequiredService<Platforms.Windows.WindowsFileAccess>()));
+        // Cloud saves (another PC's saves in Google Drive) open and save through Drive; the rest as before.
+        builder.Services.AddSingleton<ISaveFileAccess>(sp => new CloudSaveFileAccess(
+            CobblemonAccess(sp, sp.GetRequiredService<Platforms.Windows.WindowsFileAccess>()),
+            () => sp.GetService<DriveMirror>()?.CloudSaves));
         // Google Drive (Windows only for now): the sign-in kept encrypted for this Windows user.
         builder.Services.AddSingleton(_ => new GoogleDriveService(
             new Platforms.Windows.WindowsGoogleTokenStore(Path.Combine(FileSystem.AppDataDirectory, "google", "account.bin"))));
