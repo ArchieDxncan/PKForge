@@ -178,5 +178,6 @@ public static class MauiProgram
     private static ISaveFileAccess CobblemonAccess(IServiceProvider services, ISaveFileAccess platform) =>
         new PKForge.Engine.Cobblemon.CobblemonFileAccess(platform,
             services.GetRequiredService<PKForge.Engine.Cobblemon.CobblemonSaveStore>(),
-            services.GetService<IFolderFileAccess>());
+            services.GetService<IFolderFileAccess>(),
+            new PKForge.Engine.Cobblemon.CobblemonPlayerNames(Path.Combine(FileSystem.AppDataDirectory, "cobblemon", "players.json")));
 }

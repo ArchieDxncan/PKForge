@@ -10,7 +10,8 @@ namespace PKForge.Engine.Cobblemon;
 /// document goes straight to the platform's own access, so backups, restore points and safe
 /// writes work for Cobblemon entries as they do for any save.
 /// </summary>
-public sealed class CobblemonFileAccess(ISaveFileAccess inner, CobblemonSaveStore store, IFolderFileAccess? folders) : ISaveFileAccess
+public sealed class CobblemonFileAccess(ISaveFileAccess inner, CobblemonSaveStore store, IFolderFileAccess? folders,
+    CobblemonPlayerNames? playerNames = null) : ISaveFileAccess
 {
     /// <summary>The .json files each legacy entry held when last read or written: the ones a
     /// Pokémon moved out of the entry leaves behind, to delete.</summary>
@@ -50,11 +51,20 @@ public sealed class CobblemonFileAccess(ISaveFileAccess inner, CobblemonSaveStor
         if (entry.PcPath is { } pc)
             files.Add(new(CobblemonPackFile.Pc, FileName(pc), (await inner.ReadAsync(pc, cancellationToken).ConfigureAwait(false)).ToArray()));
         if (files.Count == 0) throw new InvalidDataException("This Cobblemon save has no party or PC file.");
+        var players = PlayerNames(entry.PartyPath, entry.PcPath);
+        // Trainers no name cache beside the save knows: asked of Mojang, as Transporter 1 did.
+        if (playerNames is not null)
+        {
+            var unknown = files.SelectMany(f => PlayerTrainers(f.Bytes)).Where(uuid => !players.ContainsKey(uuid)).ToList();
+            if (unknown.Count > 0)
+                foreach (var (uuid, name) in await playerNames.ResolveAsync(unknown, cancellationToken).ConfigureAwait(false))
+                    players[uuid] = name;
+        }
         return new CobblemonPack
         {
             Kind = CobblemonPackKind.Save,
             Boxes = entry.Boxes,
-            Players = PlayerNames(entry.PartyPath, entry.PcPath),
+            Players = players,
             Files = files,
         };
     }
@@ -124,6 +134,29 @@ public sealed class CobblemonFileAccess(ISaveFileAccess inner, CobblemonSaveStor
                 await tree.DeleteAsync(folder, name, cancellationToken).ConfigureAwait(false);
         }
         _legacyNames[entry.Id] = written;
+    }
+
+    /// <summary>The UUIDs of the players who are trainers of the file's Pokémon.</summary>
+    private static IEnumerable<string> PlayerTrainers(byte[] file)
+    {
+        if (!Nbt.TryRead(file, out var root) || root is null) return [];
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Walk(NbtCompound compound)
+        {
+            foreach (var (_, tag) in compound.Entries)
+            {
+                if (tag is not NbtCompound child) continue;
+                if (child.Has("Species"))
+                {
+                    if ((child.GetString("PokemonOriginalTrainerType") ?? "").Equals("PLAYER", StringComparison.OrdinalIgnoreCase)
+                        && child.GetString("PokemonOriginalTrainer") is { Length: > 0 } uuid)
+                        found.Add(uuid);
+                }
+                else Walk(child);
+            }
+        }
+        Walk(root);
+        return found;
     }
 
     private static string FileName(string path)

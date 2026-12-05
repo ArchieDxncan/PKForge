@@ -102,8 +102,45 @@ public sealed class CobblemonFileAccessTests : IDisposable
         Assert.Equal(mon.Species, moved.Species);
     }
 
+    private sealed class FakeMojang : HttpMessageHandler
+    {
+        public int Calls;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"id\":\"x\",\"name\":\"Harvey\"}"),
+            });
+        }
+    }
+
     [Fact]
-    public async Task The_list_is_kept_between_launches()
+    public async Task A_player_trainer_is_named_from_Mojang_once_and_then_from_the_cache()
+    {
+        var pc = Copy("harvey-pc.dat", "pcstore");
+        var store = new CobblemonSaveStore(Path.Combine(_root, "cobblemon-saves.json"));
+        var entry = store.Add("Me and Harvey", CobblemonPackKind.Save, null, pc, null);
+        var mojang = new FakeMojang();
+        var cache = Path.Combine(_root, "players.json");
+        var access = new CobblemonFileAccess(new PathAccess(), store, null, new CobblemonPlayerNames(cache, new HttpClient(mojang)));
+
+        var sav = await OpenAsync(access, entry);
+        var names = Enumerable.Range(0, sav.BoxCount).SelectMany(b => sav.GetBoxData(b)).Where(p => p.Species != 0).Select(p => p.OriginalTrainerName).ToList();
+        Assert.Contains("Harvey", names);
+        Assert.DoesNotContain("Trainer", names);
+        Assert.True(mojang.Calls > 0);
+
+        // Offline now: the names come from PKForge's own cache.
+        var offline = new FakeMojang();
+        var again = new CobblemonFileAccess(new PathAccess(), store, null, new CobblemonPlayerNames(cache, new HttpClient(offline)));
+        await OpenAsync(again, entry);
+        Assert.Equal(0, offline.Calls);
+    }
+
+    [Fact]
+    public void The_list_is_kept_between_launches()
     {
         var path = Path.Combine(_root, "cobblemon-saves.json");
         var store = new CobblemonSaveStore(path);
