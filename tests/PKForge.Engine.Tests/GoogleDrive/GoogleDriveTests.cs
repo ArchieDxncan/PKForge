@@ -1,0 +1,215 @@
+using System.Web;
+using PKForge.Infrastructure;
+using PKForge.Infrastructure.GoogleDrive;
+using Xunit;
+
+namespace PKForge.Engine.Tests.GoogleDrive;
+
+/// <summary>Signing in to Google and Drive as a folder tree, against <see cref="FakeGoogle"/>.</summary>
+public sealed class GoogleDriveTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("pkforge-drive-").FullName;
+    private readonly FakeGoogle _google = new();
+    private readonly HttpClient _http;
+
+    public GoogleDriveTests() => _http = new HttpClient(_google);
+
+    public void Dispose()
+    {
+        _http.Dispose();
+        Directory.Delete(_root, recursive: true);
+    }
+
+    private sealed class MemoryTokens : IGoogleTokenStore
+    {
+        public GoogleAccount? Saved { get; set; }
+        public GoogleAccount? Load() => Saved;
+        public void Save(GoogleAccount account) => Saved = account;
+        public void Clear() => Saved = null;
+    }
+
+    private GoogleDriveTreeAccess Drive() => new(_http, (force, _) => Task.FromResult(_google.ValidToken));
+
+    [Fact]
+    public async Task Drive_works_as_a_folder_tree()
+    {
+        var drive = Drive();
+        var tree = await drive.EnsureFolderAsync();
+        Assert.Equal(tree, await drive.EnsureFolderAsync()); // found again, not made twice
+
+        await drive.WriteAsync(tree, "Bank/Box 1/025 - Sparky.pk7", new byte[] { 1, 2, 3 });
+        await drive.WriteAsync(tree, "Bank/Box 1/001.pk7", new byte[] { 4 });
+        await drive.WriteAsync(tree, "Album/photo.png", new byte[] { 5, 6 });
+        await drive.WriteAsync(tree, "README.txt", "hi"u8.ToArray());
+        Assert.Single(_google.Items, i => i.Name == "Bank" && !i.Trashed);
+        Assert.Single(_google.Items, i => i.Name == "Box 1" && !i.Trashed);
+
+        // A fresh access lists it all, page by page, and reads it back.
+        var again = Drive();
+        var listed = (await again.ListTreeAsync(tree)).OrderBy(e => e.Path, StringComparer.Ordinal).ToList();
+        Assert.Equal(["Album/photo.png", "Bank/Box 1/001.pk7", "Bank/Box 1/025 - Sparky.pk7", "README.txt"], listed.Select(e => e.Path));
+        Assert.Equal(3, listed.Single(e => e.Path.EndsWith("Sparky.pk7", StringComparison.Ordinal)).Size);
+        Assert.Equal(new byte[] { 1, 2, 3 }, await again.ReadAsync(tree, "Bank/Box 1/025 - Sparky.pk7"));
+
+        // Overwritten in place (one file, newer), then binned.
+        var before = listed.Single(e => e.Path == "Bank/Box 1/001.pk7").Modified;
+        await again.WriteAsync(tree, "Bank/Box 1/001.pk7", new byte[] { 9, 9 });
+        Assert.Single(_google.Items, i => i.Name == "001.pk7");
+        Assert.True((await again.ListTreeAsync(tree)).Single(e => e.Path == "Bank/Box 1/001.pk7").Modified > before);
+        Assert.Equal(new byte[] { 9, 9 }, await Drive().ReadAsync(tree, "Bank/Box 1/001.pk7"));
+        Assert.True(await again.DeleteAsync(tree, "Album/photo.png"));
+        Assert.False(await again.DeleteAsync(tree, "Album/photo.png"));
+        Assert.True(_google.Items.Single(i => i.Name == "photo.png").Trashed); // in the bin, not gone
+        Assert.DoesNotContain(await again.ListTreeAsync(tree), e => e.Path == "Album/photo.png");
+        await Assert.ThrowsAsync<FileNotFoundException>(async () => await again.ReadAsync(tree, "Album/photo.png"));
+    }
+
+    [Fact]
+    public async Task Names_with_quotes_and_Google_Docs_are_handled()
+    {
+        var drive = Drive();
+        var tree = await drive.EnsureFolderAsync();
+        await drive.WriteAsync(tree, "Bank/Farfetch'd's box/083 - Sir \"Leek\" (1).pk4", new byte[] { 7 });
+        _google.Add("Notes", tree, "application/vnd.google-apps.document"); // no bytes to sync
+        Assert.Equal(new byte[] { 7 }, await Drive().ReadAsync(tree, "Bank/Farfetch'd's box/083 - Sir \"Leek\" (1).pk4"));
+        Assert.Equal(["Bank/Farfetch'd's box/083 - Sir \"Leek\" (1).pk4"], (await Drive().ListTreeAsync(tree)).Select(e => e.Path));
+    }
+
+    [Fact]
+    public async Task The_PKForge_folder_mirror_syncs_through_Drive_from_one_PC_to_another()
+    {
+        var drive = Drive();
+        var tree = await drive.EnsureFolderAsync();
+        var removed = new RecentlyRemovedStore(Path.Combine(_root, "removed"));
+
+        // The first PC's album goes up.
+        var first = Path.Combine(_root, "first");
+        Directory.CreateDirectory(first);
+        File.WriteAllBytes(Path.Combine(first, "a.png"), [1, 2]);
+        File.WriteAllBytes(Path.Combine(first, "b.png"), [3]);
+        var (report, state) = await FolderMirrorSync.SyncAsync(drive, tree, [new DirectoryMirrorSource("Album/", first, removed)], null, DateTimeOffset.Now);
+        Assert.Null(report.Error);
+        Assert.Equal(2, report.Pushed);
+
+        // The second PC, with no album, takes it down.
+        var second = Path.Combine(_root, "second");
+        Directory.CreateDirectory(second);
+        var (down, _) = await FolderMirrorSync.SyncAsync(Drive(), tree, [new DirectoryMirrorSource("Album/", second, removed)], null, DateTimeOffset.Now);
+        Assert.Null(down.Error);
+        Assert.Equal(2, down.Pulled);
+        Assert.Equal(new byte[] { 1, 2 }, File.ReadAllBytes(Path.Combine(second, "a.png")));
+
+        // Nothing changed: the next sync reads nothing from Drive.
+        var reads = _google.Requests;
+        var (quiet, _) = await FolderMirrorSync.SyncAsync(drive, tree, [new DirectoryMirrorSource("Album/", first, removed)], state, DateTimeOffset.Now);
+        Assert.Equal(0, quiet.Pushed + quiet.Pulled);
+        Assert.DoesNotContain(_google.Items, i => i.Trashed);
+        Assert.True(_google.Requests - reads < 10);
+    }
+
+    [Fact]
+    public async Task A_turned_away_request_is_sent_again_with_a_fresh_token()
+    {
+        var tokens = new MemoryTokens { Saved = new GoogleAccount("refresh-1", "trainer@example.com") };
+        var auth = new GoogleAuth(new GoogleOAuthClient("client-1", "secret"), tokens, _http);
+        var drive = new GoogleDriveTreeAccess(_http, auth);
+        var tree = await drive.EnsureFolderAsync();
+        Assert.Equal(1, _google.Refreshes); // no access token yet: one from the refresh token
+
+        // Google stops honouring that access token early: one 401, one refresh, and it goes through.
+        _google.ValidToken = "access-rotated";
+        await drive.WriteAsync(tree, "x.bin", new byte[] { 1 });
+        Assert.Equal(1, _google.Unauthorized);
+        Assert.Equal(2, _google.Refreshes);
+        Assert.NotNull(_google.At(tree, "x.bin"));
+
+        // Revoked in the Google account: signed out here too, plainly.
+        _google.RefreshRevoked = true;
+        _google.ValidToken = "access-gone";
+        var error = await Assert.ThrowsAsync<GoogleAuthException>(async () => await drive.ListTreeAsync(tree));
+        Assert.True(error.SignedOut);
+        Assert.Null(tokens.Saved);
+    }
+
+    [Fact]
+    public async Task Signing_in_goes_through_the_browser_and_a_loopback_port()
+    {
+        var tokens = new MemoryTokens();
+        var auth = new GoogleAuth(new GoogleOAuthClient("client-1", "secret"), tokens, _http);
+        _google.ExpectedCode = "code-xyz";
+        using var browser = new HttpClient();
+
+        var account = await auth.SignInAsync(async page =>
+        {
+            // What Google's page is asked for.
+            var query = HttpUtility.ParseQueryString(page.Query);
+            Assert.Equal("accounts.google.com", page.Host);
+            Assert.Equal("client-1", query["client_id"]);
+            Assert.Contains(GoogleAuth.DriveFileScope, query["scope"]);
+            Assert.DoesNotContain("auth/drive ", query["scope"] + " "); // never the whole Drive
+            Assert.Equal("S256", query["code_challenge_method"]);
+            Assert.Equal("offline", query["access_type"]);
+            var redirect = new Uri(query["redirect_uri"]!);
+            Assert.Equal("127.0.0.1", redirect.Host);
+            _google.ExpectedChallenge = query["code_challenge"];
+
+            // The browser follows Google's redirect back to PKForge (a favicon request first, as browsers do).
+            _ = Task.Run(async () =>
+            {
+                await browser.GetAsync(new Uri(redirect, "favicon.ico"));
+                var answer = await browser.GetStringAsync(new Uri(redirect, $"?state={Uri.EscapeDataString(query["state"]!)}&code=code-xyz&scope=email"));
+                Assert.Contains("go back to PKForge", answer);
+            });
+        });
+
+        Assert.Equal("trainer@example.com", account.Email);
+        Assert.Equal("refresh-1", tokens.Saved?.RefreshToken);
+        Assert.Equal(_google.ValidToken, await auth.AccessTokenAsync()); // the sign-in's own token, no refresh
+        Assert.Equal(0, _google.Refreshes);
+
+        await auth.SignOutAsync();
+        Assert.Null(tokens.Saved);
+        Assert.Equal(["refresh-1"], _google.Revoked);
+    }
+
+    [Fact]
+    public async Task A_cancelled_or_forged_sign_in_signs_nobody_in()
+    {
+        var tokens = new MemoryTokens();
+        var auth = new GoogleAuth(new GoogleOAuthClient("client-1", null), tokens, _http);
+        using var browser = new HttpClient();
+        var cancelled = await Assert.ThrowsAsync<GoogleAuthException>(() => auth.SignInAsync(page =>
+        {
+            var query = HttpUtility.ParseQueryString(page.Query);
+            _ = browser.GetAsync(new Uri(new Uri(query["redirect_uri"]!), $"?state={Uri.EscapeDataString(query["state"]!)}&error=access_denied"));
+            return Task.CompletedTask;
+        }));
+        Assert.Contains("cancelled", cancelled.Message);
+
+        var forged = await Assert.ThrowsAsync<GoogleAuthException>(() => auth.SignInAsync(page =>
+        {
+            var query = HttpUtility.ParseQueryString(page.Query);
+            _ = browser.GetAsync(new Uri(new Uri(query["redirect_uri"]!), "?state=someone-else&code=code-xyz"));
+            return Task.CompletedTask;
+        }));
+        Assert.Contains("did not match", forged.Message);
+        Assert.Null(tokens.Saved);
+    }
+
+    [Fact]
+    public void Pkce_and_the_client_file_read_as_Google_writes_them()
+    {
+        // RFC 7636, appendix B.
+        Assert.Equal("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", Pkce.Challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"));
+        var (verifier, challenge) = Pkce.Create();
+        Assert.InRange(verifier.Length, 43, 128);
+        Assert.Equal(challenge, Pkce.Challenge(verifier));
+
+        // The file Google's console downloads for a Desktop app client, and PKForge's own form.
+        var console = GoogleOAuthClient.Parse("{\"installed\":{\"client_id\":\"123.apps.googleusercontent.com\",\"client_secret\":\"GOCSPX-x\",\"redirect_uris\":[\"http://localhost\"]}}");
+        Assert.Equal(new GoogleOAuthClient("123.apps.googleusercontent.com", "GOCSPX-x"), console);
+        Assert.Equal("abc", GoogleOAuthClient.Parse("{\"client_id\":\"abc\"}")?.ClientId);
+        Assert.Null(GoogleOAuthClient.Parse("not json"));
+        Assert.Null(GoogleOAuthClient.Parse("{}"));
+    }
+}

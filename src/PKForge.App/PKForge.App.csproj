@@ -85,6 +85,8 @@
     <MauiAsset Include="Resources/Sounds/*" LogicalName="sounds/%(Filename)%(Extension)" />
     <MauiAsset Include="Resources/BadApple/*" LogicalName="badapple/%(Filename)%(Extension)" />
     <MauiAsset Include="Resources/Events/*.bin.gz" LogicalName="events/%(Filename)%(Extension)" />
+    <!-- PKForge's Google client for Drive: never in the repository; CI writes it from secrets (GOOGLE_OAUTH_CLIENT). -->
+    <MauiAsset Include="Resources/Google/google-oauth.json" Condition="Exists('Resources/Google/google-oauth.json')" LogicalName="google-oauth.json" />
     <MauiAsset Include="../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Pokemon Sprites/*.png" LogicalName="sprites/%(Filename)%(Extension)" />
     <MauiAsset Include="../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Shiny Sprites/*.png" LogicalName="sprites/%(Filename)%(Extension)" />
     <!-- Luminescent Platinum's custom form icons (Team Lumi; see Resources/UI/ATTRIBUTION.md). -->

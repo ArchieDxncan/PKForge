@@ -49,6 +49,17 @@ jobs:
           dotnet-version: 10.0.x
       - name: Install MAUI Windows workload
         run: dotnet workload install maui-windows
+      - name: Google Drive client
+        shell: pwsh
+        env:
+          GOOGLE_OAUTH_CLIENT: ${{ secrets.GOOGLE_OAUTH_CLIENT }}
+        run: |
+          # The client JSON Google's console downloads (a Desktop app client). Without the secret, Drive is not offered.
+          if ($env:GOOGLE_OAUTH_CLIENT) {
+            New-Item -ItemType Directory -Force src/PKForge.App/Resources/Google | Out-Null
+            Set-Content -NoNewline -Encoding utf8NoBOM src/PKForge.App/Resources/Google/google-oauth.json $env:GOOGLE_OAUTH_CLIENT
+            'Google Drive client included.'
+          } else { 'No GOOGLE_OAUTH_CLIENT secret: Google Drive is not offered in this build.' }
       - name: Publish portable Windows build
         shell: pwsh
         run: |

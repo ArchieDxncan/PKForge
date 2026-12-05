@@ -149,6 +149,9 @@ public static class MauiProgram
         // Save documents and linked folders are plain paths; the scanner walks the file system.
         builder.Services.AddSingleton<Platforms.Windows.WindowsFileAccess>();
         builder.Services.AddSingleton<ISaveFileAccess>(sp => CobblemonAccess(sp, sp.GetRequiredService<Platforms.Windows.WindowsFileAccess>()));
+        // Google Drive (Windows only for now): the sign-in kept encrypted for this Windows user.
+        builder.Services.AddSingleton(_ => new GoogleDriveService(
+            new Platforms.Windows.WindowsGoogleTokenStore(Path.Combine(FileSystem.AppDataDirectory, "google", "account.bin"))));
         builder.Services.AddSingleton<IDocumentPicker, Platforms.Windows.WindowsDocumentPicker>();
         builder.Services.AddSingleton<ISecondaryDisplayHost, Platforms.Windows.WindowsSecondaryDisplayHost>();
         builder.Services.AddSingleton<IFolderPicker, Platforms.Windows.WindowsFolderPicker>();

@@ -928,6 +928,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         if (relink > 0)
             rows.Insert(1, (new($"Folders to link again ({relink})", IconPath: "unlink"), Stay(ShowFoldersToRelinkAsync)));
         rows.Add(PkforgeFolderRow());
+        if (GoogleDriveRow() is { } drive) rows.Add(drive);
         rows.Add((new("Rescan games", IconPath: "refresh"), Leave(RescanFromSettingsAsync)));
         rows.Add((new("Scan report", IconPath: "report", Detail: "To send us when a save is missing."), Stay(ShowScanReportAsync)));
         return [.. rows];

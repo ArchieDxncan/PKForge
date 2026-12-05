@@ -46,6 +46,7 @@ tools/**/obj/
 /pkhex/
 /PKSafe/
 src/PKForge.App/Resources/Raw/sgdb.key
+src/PKForge.App/Resources/Google/
 /docs/*.md
 dist-diagnostic/
 dist/
