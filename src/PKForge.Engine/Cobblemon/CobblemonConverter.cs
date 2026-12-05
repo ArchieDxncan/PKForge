@@ -763,9 +763,9 @@ public static class CobblemonConverter
     }
 
     /// <summary>
-    /// The trainer ID and secret ID Transporter 1 gave a Pokémon caught in Cobblemon: the first four
-    /// characters of its trainer's name as UTF-8, read big-endian, two bytes each ("Mini" → 0x4D69,
-    /// 0x6E69), as in every Transporter 1 file. Null when the name is unknown or too short.
+    /// The trainer ID and secret ID Transporter 1 gave a Pokémon caught in Cobblemon, as its JsonToPB8
+    /// makes them: the first four characters of its trainer's name as UTF-8, two bytes each read as
+    /// BitConverter does on Windows ("Mini" → TID 26957, SID 26990). Null when the name is unknown or too short.
     /// </summary>
     public static (ushort Tid, ushort Sid)? TransporterIds(string name, string trainerType = "NPC", CobblemonNames? names = null, string trainer = "")
     {
@@ -776,7 +776,7 @@ public static class CobblemonConverter
         var bytes = Encoding.UTF8.GetBytes(text);
         if (bytes.Length < 2) return null;
         var secret = Math.Min(2, bytes.Length - 2);
-        return ((ushort)((bytes[0] << 8) | bytes[1]), (ushort)((bytes[secret] << 8) | bytes[secret + 1]));
+        return (BitConverter.ToUInt16(bytes, 0), BitConverter.ToUInt16(bytes, secret));
     }
 
     /// <summary>

@@ -410,13 +410,13 @@ public sealed class CobblemonTests(ITestOutputHelper output)
     [Fact]
     public void A_Cobblemon_catch_gets_Transporter_1s_trainer_ID_from_its_trainers_name()
     {
-        // Every Transporter 1 file: "Mini" → TID 0x4D69, SID 0x6E69.
-        Assert.Equal(((ushort)19817, (ushort)28265), CobblemonConverter.TransporterIds("MiniDuncan"));
+        // As Transporter 1's JsonToPB8 makes them (its own output for MiniDuncan): "Mi" → 26957, "ni" → 26990.
+        Assert.Equal(((ushort)26957, (ushort)26990), CobblemonConverter.TransporterIds("MiniDuncan"));
         var sav = new SAVCobblemon(JsonPack());
-        var absol = sav.GetBoxSlotAtIndex(3, 25);       // tid 19817, sid 28265 in its file
+        var absol = sav.GetBoxSlotAtIndex(3, 25);       // its file says 19817/28265: the name decides
         var aromatisse = sav.GetBoxSlotAtIndex(1, 3);   // no tid in its file: made from the name
-        Assert.Equal((19817, 28265), (absol.TID16, absol.SID16));
-        Assert.Equal((19817, 28265), (aromatisse.TID16, aromatisse.SID16));
+        Assert.Equal((26957, 26990), (absol.TID16, absol.SID16));
+        Assert.Equal((26957, 26990), (aromatisse.TID16, aromatisse.SID16));
 
         // A player trainer once their name is known; with no name, the Pokémon's own UUID decides.
         var mon = Mons(Nbt.Read(File.ReadAllBytes(Fixture("harvey-pc.dat"))))
@@ -451,6 +451,6 @@ public sealed class CobblemonTests(ITestOutputHelper output)
             .First(m => m.GetString("PokemonOriginalTrainerType") == "PLAYER" && m.GetCompound("PersistentData")?.Has("TID") != true);
         var pk = CobblemonConverter.ToPkm(mon, new CobblemonNames([new(mon.GetString("PokemonOriginalTrainer")!, "ArchieDxncan")]))!;
         Assert.Equal("MiniDuncan", pk.OriginalTrainerName);
-        Assert.Equal((19817, 28265), (pk.TID16, pk.SID16));
+        Assert.Equal((26957, 26990), (pk.TID16, pk.SID16));
     }
 }
