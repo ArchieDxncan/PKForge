@@ -83,6 +83,30 @@ public sealed class CobblemonPack
         };
     }
 
+    /// <summary>
+    /// True when two packs hold the same world: the same Minecraft files, byte for byte (a save's party and PC
+    /// by role, a legacy folder's files by name). What each PC adds around them (players' names, the boxes
+    /// shown, the save files' own names) does not count. False when either is not a pack.
+    /// </summary>
+    public static bool SameWorld(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
+    {
+        if (a.SequenceEqual(b)) return true;
+        CobblemonPack first, second;
+        try
+        {
+            first = Read(a);
+            second = Read(b);
+        }
+        catch (Exception error) when (error is InvalidDataException or JsonException or ArgumentOutOfRangeException) { return false; }
+        if (first.Kind != second.Kind || first.Files.Count != second.Files.Count) return false;
+        var legacy = first.Kind == CobblemonPackKind.Legacy;
+        string Key(CobblemonPackFile file) => legacy ? $"{file.Role}/{file.Name.ToUpperInvariant()}" : file.Role;
+        var theirs = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        foreach (var file in second.Files)
+            if (!theirs.TryAdd(Key(file), file.Bytes)) return false;
+        return first.Files.All(file => theirs.TryGetValue(Key(file), out var bytes) && bytes.AsSpan().SequenceEqual(file.Bytes));
+    }
+
     /// <summary>Players' names from a Minecraft server's usercache.json, or Transporter 1's hyphens.json.</summary>
     public static Dictionary<string, string> ReadPlayerNames(ReadOnlySpan<byte> json)
     {

@@ -212,4 +212,25 @@ public sealed class CobblemonFileAccessTests : IDisposable
         Assert.Equal(edited, File.ReadAllBytes(copy));
         Assert.Equal(copy, new CobblemonSaveStore(Path.Combine(_root, "cobblemon-saves.json")).Get(entry.Id)?.CopyPath);
     }
+
+    private static byte[] Pack(CobblemonPackKind kind, string player, params (string Role, string Name, byte[] Bytes)[] files) => new CobblemonPack
+    {
+        Kind = kind,
+        Players = new Dictionary<string, string> { ["0000"] = player },
+        Files = [.. files.Select(f => new CobblemonPackFile(f.Role, f.Name, f.Bytes))],
+    }.Write();
+
+    [Fact]
+    public void Two_packs_are_the_same_world_when_their_Minecraft_files_are()
+    {
+        var save = Pack(CobblemonPackKind.Save, "Steve", (CobblemonPackFile.Party, "a.dat", [1]), (CobblemonPackFile.Pc, "a.dat", [2]));
+        Assert.True(CobblemonPack.SameWorld(save, Pack(CobblemonPackKind.Save, "", (CobblemonPackFile.Pc, "b.dat", [2]), (CobblemonPackFile.Party, "b.dat", [1]))));
+        Assert.False(CobblemonPack.SameWorld(save, Pack(CobblemonPackKind.Save, "Steve", (CobblemonPackFile.Party, "a.dat", [1]), (CobblemonPackFile.Pc, "a.dat", [3]))));
+        Assert.False(CobblemonPack.SameWorld(save, Pack(CobblemonPackKind.Save, "Steve", (CobblemonPackFile.Party, "a.dat", [1]))));
+        // A legacy folder's files count by name.
+        var legacy = Pack(CobblemonPackKind.Legacy, "", (CobblemonPackFile.Mon, "1.json", [1]), (CobblemonPackFile.Mon, "2.json", [2]));
+        Assert.True(CobblemonPack.SameWorld(legacy, Pack(CobblemonPackKind.Legacy, "x", (CobblemonPackFile.Mon, "2.json", [2]), (CobblemonPackFile.Mon, "1.json", [1]))));
+        Assert.False(CobblemonPack.SameWorld(legacy, Pack(CobblemonPackKind.Legacy, "", (CobblemonPackFile.Mon, "1.json", [2]), (CobblemonPackFile.Mon, "2.json", [1]))));
+        Assert.False(CobblemonPack.SameWorld(save, [1, 2, 3]));
+    }
 }

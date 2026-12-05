@@ -34,8 +34,40 @@ public sealed class LibraryCloudSaveHost(IServiceProvider services, string from 
         return [.. shelf, .. cobblemon];
     }
 
-    public async ValueTask<byte[]> ReadAsync(string documentId, CancellationToken cancellationToken) =>
-        (await services.GetRequiredService<ISaveFileAccess>().ReadAsync(documentId, cancellationToken).ConfigureAwait(false)).ToArray();
+    public async ValueTask<byte[]> ReadAsync(string documentId, CancellationToken cancellationToken)
+    {
+        var now = (await services.GetRequiredService<ISaveFileAccess>().ReadAsync(documentId, cancellationToken).ConfigureAwait(false)).ToArray();
+        if (!CobblemonSaveStore.IsEntry(documentId)) return now;
+        // A world is packed with what this PC knows around it (players' names, the boxes shown): the same world
+        // can pack a little differently each time, and differently on each PC. While its Minecraft files are
+        // unchanged it is the copy last agreed with the folder, byte for byte, so nothing goes back and forth.
+        if (Agreed(documentId) is { } agreed && CobblemonPack.SameWorld(agreed, now)) return agreed;
+        Agree(documentId, now);
+        return now;
+    }
+
+    /// <summary>The copy of a Cobblemon world last agreed with the folder (or Drive), or null.</summary>
+    private static byte[]? Agreed(string documentId)
+    {
+        try { return File.Exists(AgreedPath(documentId)) ? File.ReadAllBytes(AgreedPath(documentId)) : null; }
+        catch (IOException) { return null; }
+    }
+
+    private static void Agree(string documentId, byte[] bytes)
+    {
+        try { AtomicFile.Write(AgreedPath(documentId), bytes); }
+        catch (IOException error) { AppLog.Warn("sync", $"The agreed copy of {documentId} was not kept ({error.Message})"); }
+    }
+
+    private static string AgreedPath(string documentId) =>
+        Path.Combine(FileSystem.AppDataDirectory, "cobblemon", "agreed", PkFileExport.SafeFileName(documentId[CobblemonSaveStore.Prefix.Length..]) + ".cobblemon");
+
+    public async ValueTask<bool> TakeIfSameAsync(string documentId, byte[] theirs, CancellationToken cancellationToken)
+    {
+        if (!CobblemonSaveStore.IsEntry(documentId) || !CobblemonPack.SameWorld(await ReadAsync(documentId, cancellationToken).ConfigureAwait(false), theirs)) return false;
+        Agree(documentId, theirs);
+        return true;
+    }
 
     public async ValueTask<string?> WriteBackAsync(string documentId, byte[] bytes, CancellationToken cancellationToken)
     {
@@ -47,6 +79,8 @@ public sealed class LibraryCloudSaveHost(IServiceProvider services, string from 
         {
             try { _ = CobblemonPack.Read(bytes); }
             catch (Exception error) when (error is not OperationCanceledException) { return "not a Cobblemon save PKForge can read"; }
+            // The same world as Minecraft has now: nothing to write, and no restore point.
+            if (await TakeIfSameAsync(documentId, bytes, cancellationToken).ConfigureAwait(false)) return null;
         }
         else if (engine.TryDescribe(bytes) is null) return "not a save PKForge can read";
 
@@ -62,6 +96,7 @@ public sealed class LibraryCloudSaveHost(IServiceProvider services, string from 
             return "no restore point could be made first, so it was not written";
         }
         await access.WriteAtomicallyAsync(documentId, bytes, cancellationToken).ConfigureAwait(false);
+        if (CobblemonSaveStore.IsEntry(documentId)) Agree(documentId, bytes);
         AppLog.Info("sync", $"Wrote the copy from {from} into {documentId}");
         return null;
     }

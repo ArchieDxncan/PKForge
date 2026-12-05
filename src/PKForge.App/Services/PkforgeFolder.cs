@@ -23,6 +23,10 @@ public sealed class PkforgeFolder
     private readonly Lock _gate = new();
     private CancellationTokenSource? _pending;
     private FileSystemWatcher? _watcher;
+    private FileSystemWatcher? _folderWatcher;
+    private string? _watchedFolder;
+    private string? _worldsStamp;
+    private static readonly TimeSpan LiveEvery = TimeSpan.FromSeconds(60);
     private volatile bool _syncing;
     private bool _started;
 
@@ -82,16 +86,21 @@ public sealed class PkforgeFolder
         Preferences.Default.Remove(ReportKey);
         try { File.Delete(StatePath); } catch (IOException) { }
         lock (_gate) _pending?.Cancel();
+        _folderWatcher?.Dispose();
+        _folderWatcher = null;
+        _watchedFolder = null;
         Changed?.Invoke();
     }
 
     /// <summary>Watches the private data for writes and syncs once at launch and on every resume.</summary>
     public void Start(bool syncNow = true)
     {
-        if (Folder is null) return;
+        if (Folder is not { } folder) return;
+        WatchFolder(folder);
         if (!_started)
         {
             _started = true;
+            _ = LiveAsync();
             App.Resumed += () => RequestSync(TimeSpan.Zero);
             try
             {
@@ -113,6 +122,76 @@ public sealed class PkforgeFolder
     {
         if (_syncing || Folder is null) return;
         if (IsMirroredWrite(change.FullPath)) RequestSync(Debounce);
+    }
+
+    /// <summary>
+    /// The picked folder itself, where it is a folder on this PC: what another PC (through OneDrive, Syncthing…)
+    /// or the player puts there syncs in a few seconds. A phone's folder grant cannot be watched: it syncs on
+    /// launch, resume and Sync now.
+    /// </summary>
+    private void WatchFolder(PickedFolder folder)
+    {
+        if (_watchedFolder == folder.TreeId) return;
+        _folderWatcher?.Dispose();
+        _folderWatcher = null;
+        _watchedFolder = folder.TreeId;
+        if (!Path.IsPathFullyQualified(folder.TreeId) || !Directory.Exists(folder.TreeId)) return;
+        try
+        {
+            var watcher = new FileSystemWatcher(folder.TreeId) { IncludeSubdirectories = true };
+            watcher.Changed += OnFolderChange;
+            watcher.Created += OnFolderChange;
+            watcher.Deleted += OnFolderChange;
+            watcher.Renamed += OnFolderChange;
+            watcher.EnableRaisingEvents = true;
+            _folderWatcher = watcher;
+        }
+        catch (Exception error) when (error is IOException or ArgumentException or PlatformNotSupportedException)
+        {
+            AppLog.Warn("folder", $"The PKForge folder cannot be watched; it syncs on launch, resume and Sync now ({error.Message})");
+        }
+    }
+
+    private void OnFolderChange(object sender, FileSystemEventArgs change)
+    {
+        if (_syncing || _watchedFolder is not { } root) return;
+        // A sync tool's own partial and hidden files are not data yet.
+        var path = Path.GetRelativePath(root, change.FullPath).Replace('\\', '/');
+        if (path.Split('/').Any(part => part.StartsWith('.') || part.StartsWith('~')) || path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) return;
+        RequestSync(Debounce);
+    }
+
+    /// <summary>Once a minute: a Cobblemon world Minecraft saved (in its own folders, which no watcher here sees) syncs.</summary>
+    private async Task LiveAsync()
+    {
+        while (true)
+        {
+            await Task.Delay(LiveEvery).ConfigureAwait(false);
+            if (Folder is null || _syncing) continue;
+            var stamp = WorldsStamp();
+            if (_worldsStamp is not null && stamp != _worldsStamp) RequestSync(TimeSpan.Zero);
+            _worldsStamp = stamp;
+        }
+    }
+
+    /// <summary>When each Cobblemon world's Minecraft files were last written.</summary>
+    private string WorldsStamp()
+    {
+        var stamp = new System.Text.StringBuilder();
+        foreach (var entry in _services.GetService<PKForge.Engine.Cobblemon.CobblemonSaveStore>()?.All ?? [])
+            foreach (var path in new[] { entry.PartyPath, entry.PcPath, entry.FolderId }.OfType<string>())
+            {
+                try
+                {
+                    if (!Path.IsPathFullyQualified(path)) continue;
+                    if (File.Exists(path)) stamp.Append(path).Append('|').Append(File.GetLastWriteTimeUtc(path).Ticks).Append('\n');
+                    else if (Directory.Exists(path))
+                        foreach (var file in Directory.EnumerateFiles(path, "*.json"))
+                            stamp.Append(file).Append('|').Append(File.GetLastWriteTimeUtc(file).Ticks).Append('\n');
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { /* looked at again next minute */ }
+            }
+        return stamp.ToString();
     }
 
     /// <summary>True when a write to <paramref name="fullPath"/> (in PKForge's data folder) changes what the mirrors hold.</summary>
@@ -194,8 +273,9 @@ public sealed class PkforgeFolder
         }
         finally
         {
-            // Writes the sync itself made (pulled Pokémon, photos) must not schedule another.
+            // Writes the sync itself made (pulled Pokémon, photos, worlds put back into Minecraft) must not schedule another.
             await Task.Delay(500).ConfigureAwait(false);
+            _worldsStamp = WorldsStamp();
             _syncing = false;
             OneSyncAtATime.Release();
             Changed?.Invoke();

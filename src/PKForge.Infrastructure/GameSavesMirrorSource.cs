@@ -34,6 +34,13 @@ public interface ICloudSaveHost
     /// <summary>Writes the cloud's newer copy into the game's save: a restore point first, then the write.
     /// Null when written, else why it was not (open in PKForge now, not a save), so it is tried again next sync.</summary>
     ValueTask<string?> WriteBackAsync(string documentId, byte[] bytes, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The folder's copy changed and so did this save, but they may still be the same save in all that matters
+    /// (two PCs that pack one world a little differently). True when they are: the folder's copy is then
+    /// remembered as this save's, with no conflict and nothing written.
+    /// </summary>
+    ValueTask<bool> TakeIfSameAsync(string documentId, byte[] theirs, CancellationToken cancellationToken) => ValueTask.FromResult(false);
 }
 
 /// <summary>
@@ -219,6 +226,12 @@ public sealed class GameSavesMirrorSource : IMirrorSource
         // Deleted in the cloud: the game's save stays, and goes up again next sync.
         return new MirrorApplied(leftAlone, 0);
     }
+
+    /// <summary>Changed on both sides: no conflict when the host finds the two the same save.</summary>
+    public async ValueTask<byte[]?> MergeConflictAsync(string path, byte[] theirs, CancellationToken cancellationToken) =>
+        _byPath.TryGetValue(path, out var documentId) && await _host.TakeIfSameAsync(documentId, theirs, cancellationToken).ConfigureAwait(false)
+            ? theirs
+            : null;
 
     /// <summary>The shelf cards of this PC's saves, for the other PCs' Home.</summary>
     public IReadOnlyList<(string Path, byte[] Bytes)> Extras() =>

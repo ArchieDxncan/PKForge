@@ -236,6 +236,13 @@ public sealed class CobblemonWorldsThroughTheFolderTests : IDisposable
             return ValueTask.FromResult<string?>(null);
         }
 
+        public ValueTask<bool> TakeIfSameAsync(string documentId, byte[] theirs, CancellationToken cancellationToken)
+        {
+            if (!PKForge.Engine.Cobblemon.CobblemonPack.SameWorld(ByName[documentId], theirs)) return ValueTask.FromResult(false);
+            ByName[documentId] = theirs;
+            return ValueTask.FromResult(true);
+        }
+
         public GameSavesMirrorSource Source() => new(this, Prefix, saves => GameSavesMirrorSource.PathsByName(saves, Prefix), AdoptAsync);
     }
 
@@ -244,7 +251,41 @@ public sealed class CobblemonWorldsThroughTheFolderTests : IDisposable
         var (report, next) = await FolderMirrorSync.SyncAsync(folder, tree, [worlds.Source()], state, DateTimeOffset.Now);
         Assert.Null(report.Error);
         Assert.Empty(report.LeftAlone);
+        Assert.Empty(report.Conflicts);
         return next;
+    }
+
+    private static byte[] World(byte[] party, string player, string fileName) => new PKForge.Engine.Cobblemon.CobblemonPack
+    {
+        Kind = PKForge.Engine.Cobblemon.CobblemonPackKind.Save,
+        Players = new Dictionary<string, string> { ["0000"] = player },
+        Files = [new(PKForge.Engine.Cobblemon.CobblemonPackFile.Party, fileName, party), new(PKForge.Engine.Cobblemon.CobblemonPackFile.Pc, "pc.dat", [9])],
+    }.Write();
+
+    [Fact]
+    public async Task One_world_packed_differently_on_two_PCs_is_one_world_with_no_conflict_and_no_back_and_forth()
+    {
+        var tree = await Folder().EnsureFolderAsync();
+        var gaming = new Worlds();
+        var laptop = new Worlds();
+        // The same Minecraft files; each PC knows the player by another name, and names the file after its own account.
+        gaming.ByName["Survival"] = World([1, 2, 3], "Steve", "aaaa.dat");
+        laptop.ByName["Survival"] = World([1, 2, 3], "", "bbbb.dat");
+
+        var gamingState = await SyncAsync(Folder(), tree, gaming, null);
+        var laptopState = await SyncAsync(Folder(), tree, laptop, null);
+        gamingState = await SyncAsync(Folder(), tree, gaming, gamingState);
+        Assert.Equal(gaming.ByName["Survival"], laptop.ByName["Survival"]);
+        Assert.Empty(gaming.Written);
+        Assert.Empty(laptop.Written);
+
+        // A real change still goes across.
+        laptop.ByName["Survival"] = World([4, 5, 6], "", "bbbb.dat");
+        laptopState = await SyncAsync(Folder(), tree, laptop, laptopState);
+        await SyncAsync(Folder(), tree, gaming, gamingState);
+        Assert.True(PKForge.Engine.Cobblemon.CobblemonPack.SameWorld(gaming.ByName["Survival"], World([4, 5, 6], "Steve", "aaaa.dat")));
+        Assert.Equal(["Survival"], gaming.Written);
+        Assert.Single(await Folder().ListTreeAsync(tree), f => f.Path.StartsWith(Prefix, StringComparison.Ordinal));
     }
 
     [Fact]
