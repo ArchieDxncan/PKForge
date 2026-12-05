@@ -237,6 +237,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     {
         base.OnAppearing();
         if (IPlatformApplication.Current?.Services.GetService<HomeTrackerService>() is { } tracking) tracking.Changed += OnHomeSyncChanged;
+        _bank.Changed += OnBankChanged;
         RefreshFooter();
         MusicMenu.Enter(MusicPlace.Bank);
         _home?.Reload();
@@ -264,6 +265,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     protected override void OnDisappearing()
     {
         if (IPlatformApplication.Current?.Services.GetService<HomeTrackerService>() is { } tracking) tracking.Changed -= OnHomeSyncChanged;
+        _bank.Changed -= OnBankChanged;
         PerfTrace.Mark("home");
         PortalOverlay.Stop();
         StageOverlay.Stop();
@@ -715,6 +717,25 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         UpdatePreview();
         UpdateStatus();
         RepaintGrid();
+    }
+
+    private int _bankRepaintQueued;
+
+    /// <summary>
+    /// The Bank changed under this screen (a sync brought Pokémon in from another PC, moved or removed some):
+    /// the boxes show it at once. A burst of changes repaints once.
+    /// </summary>
+    private void OnBankChanged()
+    {
+        if (Interlocked.Exchange(ref _bankRepaintQueued, 1) == 1) return;
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            Interlocked.Exchange(ref _bankRepaintQueued, 0);
+            RefreshBoxEntries();
+            UpdatePreview();
+            UpdateStatus();
+            RepaintGrid();
+        });
     }
 
     /// <summary>Rebuild the current box's slot map from the bank. Call after any mutation.</summary>

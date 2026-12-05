@@ -71,7 +71,11 @@ public sealed class LibraryCloudSaveHost(IServiceProvider services, string from 
 
     public async ValueTask<string?> WriteBackAsync(string documentId, byte[] bytes, CancellationToken cancellationToken)
     {
-        if (services.GetService<ISaveSessionService>()?.Current?.Document.DocumentId == documentId)
+        var sessions = services.GetService<ISaveSessionService>();
+        var open = sessions?.Current?.Document is { } document && document.DocumentId == documentId ? document : null;
+        // A Cobblemon world open in PKForge takes the new copy at once and reopens with it (PKForge writes every
+        // edit as it is made, so the open copy holds nothing unsaved). A game save waits until it is closed.
+        if (open is not null && !cobblemonOnly)
             return $"open in PKForge now: the copy from {from} goes into the game after you open another save";
         var engine = services.GetRequiredService<ISaveEngine>();
         var access = services.GetRequiredService<ISaveFileAccess>();
@@ -95,9 +99,41 @@ public sealed class LibraryCloudSaveHost(IServiceProvider services, string from 
             AppLog.Error("google", $"No restore point for {documentId}", error);
             return "no restore point could be made first, so it was not written";
         }
+        if (open is not null && sessions is not null)
+            return await MainThread.InvokeOnMainThreadAsync(() => TakeIntoOpenWorldAsync(sessions, open, documentId, bytes, cancellationToken)).ConfigureAwait(false);
         await access.WriteAtomicallyAsync(documentId, bytes, cancellationToken).ConfigureAwait(false);
         if (CobblemonSaveStore.IsEntry(documentId)) Agree(documentId, bytes);
         AppLog.Info("sync", $"Wrote the copy from {from} into {documentId}");
+        return null;
+    }
+
+    /// <summary>
+    /// The new copy into the world open in PKForge, on the UI thread so no edit lands between: the open copy is
+    /// dropped first (nothing in it can be written over the new one), the new copy written, and the world opened
+    /// again from it, so the boxes show it at once.
+    /// </summary>
+    private async Task<string?> TakeIntoOpenWorldAsync(ISaveSessionService sessions, PickedDocument open, string documentId, byte[] bytes, CancellationToken cancellationToken)
+    {
+        sessions.Close();
+        try
+        {
+            await services.GetRequiredService<ISaveFileAccess>().WriteAtomicallyAsync(documentId, bytes, cancellationToken);
+            Agree(documentId, bytes);
+            AppLog.Info("sync", $"Wrote the copy from {from} into {documentId}, open in PKForge: reopened");
+        }
+        finally
+        {
+            try
+            {
+                await sessions.OpenAsync(open, CancellationToken.None);
+                services.GetService<BoxBrowserViewModel>()?.RefreshFromCurrentSession();
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                AppLog.Error("sync", $"{open.DisplayName} could not be opened again after the copy from {from}", error);
+            }
+        }
+        services.GetService<SavePickerViewModel>()?.Notice($"{open.DisplayName} changed on another PC: the new copy is in.");
         return null;
     }
 

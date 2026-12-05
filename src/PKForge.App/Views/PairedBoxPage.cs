@@ -260,6 +260,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         _services.GetService<GamepadRouter>()?.Push(this);
         if (_right is GameSide game) game.ViewModel.PropertyChanged += OnGameChanged;
         if (_services.GetService<HomeTrackerService>() is { } tracking) tracking.Changed += OnHomeSyncChanged;
+        _bank.Bank.Changed += OnBankChanged;
         _right.Refresh();
         _cannotGo.Clear();
         _monPanel?.Forget(); // an edit made on another screen shows here
@@ -283,7 +284,27 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         _services.GetService<GamepadRouter>()?.Remove(this);
         _factTimer?.Stop();
         if (_services.GetService<HomeTrackerService>() is { } tracking) tracking.Changed -= OnHomeSyncChanged;
+        _bank.Bank.Changed -= OnBankChanged;
         if (_right is GameSide game) game.ViewModel.PropertyChanged -= OnGameChanged;
+    }
+
+    private int _bankRepaintQueued;
+
+    /// <summary>
+    /// The Bank changed under this screen (a sync brought Pokémon in from another PC): it shows that at once.
+    /// A burst of changes repaints once; a move under way repaints when it ends, so it is left to finish.
+    /// </summary>
+    private void OnBankChanged()
+    {
+        if (Interlocked.Exchange(ref _bankRepaintQueued, 1) == 1) return;
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            Interlocked.Exchange(ref _bankRepaintQueued, 0);
+            if (_busy) return;
+            ClampBoxes();
+            Repaint();
+            LoadInfo();
+        });
     }
 
     /// <summary>A HOME check or one Pokémon's refresh finished: the sync badges follow.</summary>

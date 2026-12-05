@@ -602,6 +602,9 @@ public partial class SavePickerViewModel : ObservableObject
     /// <summary>Raised with something the player should see once, as a notice on Home.</summary>
     public event Action<string>? NoticeRaised;
 
+    /// <summary>A short notice on Home (something that happened in the background).</summary>
+    public void Notice(string text) => NoticeRaised?.Invoke(text);
+
     private const string CopiesNoticedKey = "backup_copies_noticed";
 
     /// <summary>Links a folder PKForge already knows (an emulator's default place on a PC), without the picker.</summary>
