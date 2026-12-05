@@ -370,9 +370,28 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
     public override int LoadString(ReadOnlySpan<byte> data, Span<char> destBuffer) => StringConverter8.LoadString(data, destBuffer);
     public override int SetString(Span<byte> destBuffer, ReadOnlySpan<char> value, int maxLength, StringConverterOption option) =>
         StringConverter8.SetString(destBuffer, value, maxLength, option);
-    public override PersonalTable9SV Personal => PersonalTable.SV;
+    /// <summary>Scarlet and Violet's species data with every species and form present: Cobblemon has them
+    /// all (the data holds the ones those games left out too), so none is refused on its way in.</summary>
+    public override PersonalTable9SV Personal => Everyone.Value;
+
+    private static readonly Lazy<PersonalTable9SV> Everyone = new(() =>
+    {
+        var sv = PersonalTable.SV;
+        var bytes = new byte[sv.Count * PersonalInfo9SV.SIZE];
+        for (var i = 0; i < sv.Count; i++) sv[i].Write().CopyTo(bytes, i * PersonalInfo9SV.SIZE);
+        var table = new PersonalTable9SV(bytes);
+        for (var i = 1; i < table.Count; i++)
+            if (table[i].HP != 0) table[i].IsPresentInGame = true;
+        return table;
+    });
+
     public override int MaxEV => EffortValues.Max252;
-    public override ReadOnlySpan<ushort> HeldItems => Limits.HeldItems;
+
+    /// <summary>Every item Cobblemon has, as well as Scarlet and Violet's.</summary>
+    public override ReadOnlySpan<ushort> HeldItems => Items.Value;
+
+    private static readonly Lazy<ushort[]> Items = new(() =>
+        [.. Limits.HeldItems.ToArray().Concat(CobblemonTables.KnownItems).Distinct().Order()]);
     public override int GetBoxOffset(int box) => (PartySlots * SIZE_PARTY) + (box * BoxSlots * SIZE_STORED);
     public override int BoxSlotCount => BoxSlots;
     public override int MaxStringLengthTrainer => 12;

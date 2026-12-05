@@ -103,4 +103,22 @@ public sealed class CobblemonFormTests
         Assert.Equal(0, oras.Form);
         Assert.Equal(1, CrossFormatConverter.Convert(oras, new SAV9SV(), out _)!.Entity.Form);
     }
+
+    [Fact]
+    public void Cobblemon_takes_Pokemon_Scarlet_and_Violet_do_not_have()
+    {
+        var pidgey = new PK7 { Species = (ushort)Species.Pidgey, CurrentLevel = 20, Version = GameVersion.US, OriginalTrainerName = "Archie", Language = 2, Move1 = 216, Move2 = 16, Ability = 51, PID = 0x10203040, EncryptionConstant = 0x50607080 };
+        pidgey.RefreshChecksum();
+        var arrived = CrossFormatConverter.Convert(pidgey, Cobblemon(), out var refusal);
+        Assert.Null(refusal);
+        Assert.Equal((ushort)Species.Pidgey, arrived!.Entity.Species);
+        Assert.Equal(216, arrived.Entity.Move1); // Return: gone from Scarlet and Violet, not from Cobblemon.
+        var furfrou = new PK6 { Species = (ushort)Species.Furfrou, Form = 1, CurrentLevel = 20, Version = GameVersion.X, OriginalTrainerName = "Archie", Language = 2, Move1 = 33, PID = 0x11, EncryptionConstant = 0x22 };
+        furfrou.RefreshChecksum();
+        Assert.NotNull(CrossFormatConverter.Convert(furfrou, Cobblemon(), out _));
+        // Scarlet and Violet themselves still refuse it: their own table is untouched.
+        Assert.Null(CrossFormatConverter.Convert(pidgey, new SAV9SV(), out var refused));
+        Assert.NotNull(refused);
+        Assert.False(PersonalTable.SV[(ushort)Species.Pidgey, 0].IsPresentInGame);
+    }
 }

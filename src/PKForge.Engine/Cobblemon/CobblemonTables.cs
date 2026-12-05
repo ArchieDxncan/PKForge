@@ -410,6 +410,9 @@ public static class CobblemonTables
     /// <summary>Every mark and ribbon PKHeX and Cobblemon share, by RibbonIndex.</summary>
     public static IEnumerable<int> SharedMarks => Data.Value.MarksByIndex.Keys.Where(i => Enum.IsDefined((RibbonIndex)i));
 
+    /// <summary>The games' items Cobblemon has.</summary>
+    public static IEnumerable<ushort> KnownItems => Data.Value.ItemsById.Keys.Where(i => i is > 0 and <= ushort.MaxValue).Select(i => (ushort)i);
+
     /// <summary>Unmapped ids, for the tests that check the table covers a save.</summary>
     internal static bool KnowsSpecies(string id) => Data.Value.Species.ContainsKey(Path(id));
 }
