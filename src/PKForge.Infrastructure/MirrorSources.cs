@@ -375,13 +375,15 @@ public sealed class FileMirrorSource(string folderPath, string localPath, Recent
 }
 
 /// <summary>
-/// Pinned restore points as real saves: "Saves/&lt;game&gt;/2026-11-10 1432 - before evolving.sav".
+/// Pinned restore points as real saves: "Restore points/&lt;game&gt;/2026-11-10 1432 - before evolving.sav".
 /// The folder copy is for the user to take away; PKForge never imports a save from it. Deleting
 /// one there only unpins the restore point here (it stays among the ordinary ones).
 /// </summary>
 public sealed class PinnedSavesMirrorSource(IBackupService backups) : IMirrorSource
 {
-    public const string Root = "Saves/";
+    /// <summary>Was "Saves/", which is now the game saves' folder in Google Drive: copies left there by an
+    /// earlier version are binned by the sync (see <see cref="FolderMirrorSync"/>), and sent again here.</summary>
+    public const string Root = "Restore points/";
     private Dictionary<string, string> _byPath = new(MirrorPlan.PathComparer);
 
     public string Prefix => Root;

@@ -70,7 +70,7 @@ public sealed class CloudSavesTests : IDisposable
         // The laptop has no games: it sees the gaming PC's saves, never its own folder.
         var laptop = new CloudSaveLibrary(Drive(), _ => Task.FromResult(tree), Path.Combine(_root, "laptop"), "Laptop");
         var listed = await laptop.ListAsync();
-        Assert.Equal(["Cloud saves/Gaming PC/Black 2/b2.sav", "Cloud saves/Gaming PC/Emerald/emerald.sav"], listed.Select(s => s.Path).Order(StringComparer.Ordinal));
+        Assert.Equal(["Saves/Gaming PC/Black 2/b2.sav", "Saves/Gaming PC/Emerald/emerald.sav"], listed.Select(s => s.Path).Order(StringComparer.Ordinal));
         var emerald = listed.Single(s => s.GameLabel == "Emerald");
         Assert.Equal(("Gaming PC", "emerald.sav"), (emerald.Device, emerald.FileName));
         Assert.Empty(await new CloudSaveLibrary(Drive(), _ => Task.FromResult(tree), Path.Combine(_root, "self"), "Gaming PC").ListAsync());
@@ -101,7 +101,7 @@ public sealed class CloudSavesTests : IDisposable
         await laptop.SaveAsync(emerald.Path, [7, 7]);
         games.Saves["C:/emu/emerald.sav"] = games.Saves["C:/emu/emerald.sav"] with { Bytes = [8, 8, 8] };
         var clash = await gaming.SyncAsync(Drive(), tree);
-        Assert.Equal(["Cloud saves/Gaming PC/Emerald/emerald.sav"], clash.Conflicts);
+        Assert.Equal(["Saves/Gaming PC/Emerald/emerald.sav"], clash.Conflicts);
         Assert.Equal(new byte[] { 8, 8, 8 }, games.Saves["C:/emu/emerald.sav"].Bytes);
         Assert.Equal(new byte[] { 7, 7 }, Assert.Single(_google.Items, i => !i.Trashed && i.Name.StartsWith("emerald (conflict ", StringComparison.Ordinal)).Bytes);
         Assert.True(await laptop.IsNewerAsync(emerald.Path));
@@ -114,7 +114,7 @@ public sealed class CloudSavesTests : IDisposable
         games.Saves["C:/emu/b2.sav"] = games.Saves["C:/emu/b2.sav"] with { Bytes = [3, 3, 3] };
         var off = await gaming.SyncAsync(Drive(), tree);
         Assert.Equal(0, off.DeletedRemote);
-        Assert.Equal(new byte[] { 2, 2 }, _google.At(tree, "Cloud saves/Gaming PC/Black 2/b2.sav")!.Bytes);
+        Assert.Equal(new byte[] { 2, 2 }, _google.At(tree, "Saves/Gaming PC/Black 2/b2.sav")!.Bytes);
         Assert.False(choices.IsOn("C:/emu/b2.sav"));
     }
 
@@ -145,7 +145,7 @@ public sealed class CloudSavesTests : IDisposable
         games.Saves["C:/emu/emerald.sav"] = games.Saves["C:/emu/emerald.sav"] with { Bytes = [8] };
         Assert.Single((await gaming.SyncAsync(Drive(), tree)).Conflicts);
         var conflict = Assert.Single(await GameSaveConflicts.FindAsync(Drive(), tree, games, choices, "Gaming PC"));
-        Assert.Equal(("C:/emu/emerald.sav", "Emerald", "Cloud saves/Gaming PC/Emerald/emerald.sav"), (conflict.DocumentId, conflict.GameLabel, conflict.Path));
+        Assert.Equal(("C:/emu/emerald.sav", "Emerald", "Saves/Gaming PC/Emerald/emerald.sav"), (conflict.DocumentId, conflict.GameLabel, conflict.Path));
         Assert.Null(await GameSaveConflicts.SettleAsync(Drive(), tree, games, conflict, takeCloud: true));
         Assert.Equal(new byte[] { 7 }, games.Saves["C:/emu/emerald.sav"].Bytes);
         Assert.Equal(new byte[] { 8 }, Assert.Single(games.RestorePoints).Before);
@@ -180,12 +180,12 @@ public sealed class CloudSavesTests : IDisposable
     public void Each_save_keeps_the_path_it_was_given()
     {
         var choices = new CloudSaveChoices(Path.Combine(_root, "choices.json"));
-        var first = choices.PathsFor([new CloudSaveCandidate("a", "Emerald", "game.sav"), new CloudSaveCandidate("b", "Emerald", "game.sav")], "Cloud saves/PC/");
-        Assert.Equal("Cloud saves/PC/Emerald/game.sav", first["a"]);
-        Assert.Equal("Cloud saves/PC/Emerald/game (2).sav", first["b"]);
+        var first = choices.PathsFor([new CloudSaveCandidate("a", "Emerald", "game.sav"), new CloudSaveCandidate("b", "Emerald", "game.sav")], "Saves/PC/");
+        Assert.Equal("Saves/PC/Emerald/game.sav", first["a"]);
+        Assert.Equal("Saves/PC/Emerald/game (2).sav", first["b"]);
         // Renamed in the library, read again from disk: the same paths.
-        var again = new CloudSaveChoices(Path.Combine(_root, "choices.json")).PathsFor([new CloudSaveCandidate("b", "My Emerald", "game.sav")], "Cloud saves/PC/");
-        Assert.Equal("Cloud saves/PC/Emerald/game (2).sav", again["b"]);
+        var again = new CloudSaveChoices(Path.Combine(_root, "choices.json")).PathsFor([new CloudSaveCandidate("b", "My Emerald", "game.sav")], "Saves/PC/");
+        Assert.Equal("Saves/PC/Emerald/game (2).sav", again["b"]);
     }
 
     private sealed class ThrowingAccess : ISaveFileAccess

@@ -182,6 +182,27 @@ public sealed class GoogleDriveTests : IDisposable
     }
 
     [Fact]
+    public async Task Copies_left_in_a_retired_folder_are_binned_unless_changed_there()
+    {
+        var drive = Drive();
+        var tree = await drive.EnsureFolderAsync();
+        var removed = new RecentlyRemovedStore(Path.Combine(_root, "removed"));
+        var local = Path.Combine(_root, "here");
+        Directory.CreateDirectory(local);
+        File.WriteAllBytes(Path.Combine(local, "a.sav"), [1]);
+        File.WriteAllBytes(Path.Combine(local, "b.sav"), [2]);
+        var (_, state) = await FolderMirrorSync.SyncAsync(drive, tree, [new DirectoryMirrorSource("Saves/", local, removed)], null, DateTimeOffset.Now);
+
+        // Someone edits b.sav in Drive; then PKForge sends these to their new folder.
+        await drive.WriteAsync(tree, "Saves/b.sav", new byte[] { 9 });
+        var (report, _) = await FolderMirrorSync.SyncAsync(Drive(), tree, [new DirectoryMirrorSource("Restore points/", local, removed)], state, DateTimeOffset.Now);
+        Assert.Null(report.Error);
+        Assert.NotNull(_google.At(tree, "Restore points/a.sav"));
+        Assert.Null(_google.At(tree, "Saves/a.sav")); // PKForge's own copy, as it left it: binned
+        Assert.Equal(new byte[] { 9 }, _google.At(tree, "Saves/b.sav")!.Bytes); // changed there: stays
+    }
+
+    [Fact]
     public async Task A_turned_away_request_is_sent_again_with_a_fresh_token()
     {
         var tokens = new MemoryTokens { Saved = new GoogleAccount("refresh-1", "trainer@example.com") };

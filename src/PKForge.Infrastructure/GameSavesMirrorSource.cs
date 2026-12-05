@@ -21,7 +21,7 @@ public interface ICloudSaveHost
 
 /// <summary>
 /// Which saves go to the cloud and where: every save in the library, unless the player turned it off,
-/// each at a path given once and kept (<c>Cloud saves/&lt;device&gt;/&lt;game&gt;/&lt;file&gt;</c>) so a renamed
+/// each at a path given once and kept (<c>Saves/&lt;device&gt;/&lt;game&gt;/&lt;file&gt;</c>) so a renamed
 /// game label never makes a second copy. Kept as JSON beside the data.
 /// </summary>
 public sealed class CloudSaveChoices(string path)
@@ -93,7 +93,7 @@ public sealed class CloudSaveChoices(string path)
 }
 
 /// <summary>
-/// This device's game saves in the cloud, under <c>Cloud saves/&lt;device&gt;/</c>. A save the game (or PKForge)
+/// This device's game saves in the cloud, under <c>Saves/&lt;device&gt;/</c>. A save the game (or PKForge)
 /// changed goes up. A newer cloud copy (edited on another PC) comes back into the game only when the
 /// game's file is still the one both sides last agreed on, through <see cref="ICloudSaveHost.WriteBackAsync"/>
 /// (a restore point first). Changed on both sides: nothing is overwritten, the cloud's copy is kept
@@ -103,8 +103,8 @@ public sealed class CloudSaveChoices(string path)
 public sealed class GameSavesMirrorSource(ICloudSaveHost host, CloudSaveChoices choices, string device) : IMirrorSource
 {
     /// <summary>Not "Games/": that is the custom game art's folder, and the first source whose folder a
-    /// path is in takes it.</summary>
-    public const string Root = "Cloud saves/";
+    /// path is in takes it. Pinned restore points have their own folder (<see cref="PinnedSavesMirrorSource.Root"/>).</summary>
+    public const string Root = "Saves/";
 
     private Dictionary<string, string> _byPath = new(MirrorPlan.PathComparer);
 

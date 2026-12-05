@@ -267,6 +267,23 @@ public static class FolderMirrorSync
             }
         }
 
+        // Copies this mirror put in a folder that no part of PKForge syncs any more (an earlier version's
+        // place for them: pinned restore points were in Saves/) go, once their sources send them to the
+        // new place. Only a copy still exactly as it was agreed: one changed there since stays.
+        var all = listing.ToDictionary(file => file.Path, MirrorPlan.PathComparer);
+        foreach (var (path, known) in records.ToList())
+        {
+            if (Hidden(path) || OwnerOf(sources, path) is not null) continue;
+            if (all.TryGetValue(path, out var file)
+                && ((known.RemoteSize == file.Size && known.RemoteModifiedMs == file.Modified.ToUnixTimeMilliseconds())
+                    || string.Equals(MirrorPlan.Hash(await folder.ReadAsync(treeId, path, cancellationToken).ConfigureAwait(false)), known.Hash, StringComparison.OrdinalIgnoreCase)))
+            {
+                await folder.DeleteAsync(treeId, path, cancellationToken).ConfigureAwait(false);
+                deletedRemote++;
+            }
+            records.Remove(path);
+        }
+
         progress?.Report(new MirrorProgress("Finishing…", 1));
         // The folder's stamps, so the next sync reads only what changed there. A path read at the
         // start keeps the stamp its hash was taken under; a path this sync wrote gets none, so the
@@ -351,7 +368,7 @@ public static class FolderMirrorSync
                    PKForge keeps it in Recently removed for 30 days.
                    .pkforge-bank.json is PKForge's map of the files: leave it be.
         Album/     Poképark photos and their captions.
-        Saves/     Your pinned restore points, as ordinary .sav files, by game.
+        Restore points/  Your pinned restore points, as ordinary .sav files, by game.
         Items/     Item presets.
         Exports/   Where PKForge puts .pk exports and full data archives.
 

@@ -35,7 +35,7 @@ public sealed partial class HomePage
         var go = await PadMenu.ShowAsync(_hostGrid, FolderTitle,
             "PKForge keeps a copy of its data there, synced both ways:\n"
             + "• Bank: a folder per box. Drop a .pk file in one to deposit it.\n"
-            + "• Album: your Poképark photos.\n• Saves: your pinned restore points as .sav files.\n• Items: your item presets.\n• Exports: where .pk exports and data archives go.",
+            + "• Album: your Poképark photos.\n• Restore points: your pinned ones, as .sav files.\n• Items: your item presets.\n• Exports: where .pk exports and data archives go.",
             "Choose a folder", "Not now");
         if (go != "Choose a folder") return;
         await PickPkforgeFolderAsync(mirror);

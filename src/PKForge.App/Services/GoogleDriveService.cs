@@ -16,6 +16,8 @@ public sealed class GoogleDriveService(IGoogleTokenStore tokens)
     private readonly SemaphoreSlim _load = new(1, 1);
     private GoogleAuth? _auth;
     private bool _loaded;
+    private readonly Lock _treeGate = new();
+    private (string? Account, GoogleDriveTreeAccess Tree)? _tree;
 
     public bool IsSignedIn => tokens.Load() is not null;
 
@@ -90,15 +92,26 @@ public sealed class GoogleDriveService(IGoogleTokenStore tokens)
         AppLog.Info("google", "Signed out of Google Drive.");
     }
 
-    /// <summary>Drive as a folder tree, for the mirror; null when signed out or without a client.</summary>
-    public async Task<GoogleDriveTreeAccess?> TreeAsync() =>
-        IsSignedIn && await AuthAsync().ConfigureAwait(false) is { } auth ? new GoogleDriveTreeAccess(_http, auth) : null;
+    /// <summary>Drive as a folder tree, for the mirror; null when signed out or without a client. One for each
+    /// account, kept: it remembers what it just made and binned, which Drive's listing can lag behind.</summary>
+    public async Task<GoogleDriveTreeAccess?> TreeAsync()
+    {
+        if (!IsSignedIn || await AuthAsync().ConfigureAwait(false) is not { } auth) return null;
+        var account = Email;
+        lock (_treeGate)
+        {
+            if (_tree is { } held && held.Account == account) return held.Tree;
+            var tree = new GoogleDriveTreeAccess(_http, auth);
+            _tree = (account, tree);
+            return tree;
+        }
+    }
 
     /// <summary>Finds or makes the PKForge folder in My Drive and returns its id: the connection check.</summary>
     public async Task<string> EnsureFolderAsync(CancellationToken cancellationToken = default)
     {
         var tree = await TreeAsync().ConfigureAwait(false) ?? throw new GoogleAuthException("Not signed in to Google.", signedOut: true);
-        var id = await tree.EnsureFolderAsync("PKForge", cancellationToken).ConfigureAwait(false);
+        var id = await tree.EnsureFolderAsync("PKForge", cancellationToken, known: FolderId).ConfigureAwait(false);
         FolderId = id;
         return id;
     }

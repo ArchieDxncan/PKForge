@@ -22,6 +22,8 @@ internal sealed class FakeGoogle : HttpMessageHandler
         public byte[] Bytes { get; set; } = [];
         public DateTimeOffset Modified { get; set; }
         public bool Trashed { get; set; }
+        public int MadeAt { get; init; }
+        public int TrashedAt { get; set; }
     }
 
     public List<Item> Items { get; } = [];
@@ -30,6 +32,10 @@ internal sealed class FakeGoogle : HttpMessageHandler
     public List<string> Changes { get; } = [];
     public string ValidToken { get; set; } = "access-1";
     public int PageSize { get; set; } = 3;
+
+    /// <summary>Like Drive's own listing, which lags behind changes: for this many requests after a file
+    /// is made it is not listed, and after it is binned it still is. Reading by id is never behind.</summary>
+    public int ListLag { get; set; }
     public int Requests { get; private set; }
     public int Unauthorized { get; private set; }
 
@@ -48,7 +54,7 @@ internal sealed class FakeGoogle : HttpMessageHandler
 
     public Item Add(string name, string parent, string mime = "application/octet-stream", byte[]? bytes = null)
     {
-        var item = new Item { Id = "id" + ++_next, Name = name, Mime = mime, Parent = parent, Bytes = bytes ?? [], Modified = Tick() };
+        var item = new Item { Id = "id" + ++_next, Name = name, Mime = mime, Parent = parent, Bytes = bytes ?? [], Modified = Tick(), MadeAt = Requests };
         Items.Add(item);
         Changes.Add(item.Id);
         return item;
@@ -89,6 +95,13 @@ internal sealed class FakeGoogle : HttpMessageHandler
             var from = int.Parse(query["pageToken"]!);
             return Json(HttpStatusCode.OK, new { newStartPageToken = Changes.Count.ToString(), changes = Changes.Skip(from).Select(id => new { fileId = id, file = new { name = Items.First(i => i.Id == id).Name } }) });
         }
+        if (request.Method == HttpMethod.Get && path.StartsWith("/drive/v3/files/", StringComparison.Ordinal) && query["alt"] is null)
+        {
+            var id = Uri.UnescapeDataString(path[(path.LastIndexOf('/') + 1)..]);
+            return Items.FirstOrDefault(x => x.Id == id) is { } meta
+                ? Json(HttpStatusCode.OK, new { id = meta.Id, trashed = meta.Trashed })
+                : Json(HttpStatusCode.NotFound, new { error = new { message = "File not found" } });
+        }
         if (request.Method == HttpMethod.Get && path.StartsWith("/drive/v3/files/", StringComparison.Ordinal) && query["alt"] == "media")
         {
             var item = Find(path);
@@ -120,7 +133,7 @@ internal sealed class FakeGoogle : HttpMessageHandler
         {
             if (Find(path) is not { } item) return Json(HttpStatusCode.NotFound, new { error = new { message = "File not found" } });
             var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!;
-            if ((bool?)body["trashed"] == true) item.Trashed = true;
+            if ((bool?)body["trashed"] == true) { item.Trashed = true; item.TrashedAt = Requests; }
             item.Modified = Tick();
             Changes.Add(item.Id);
             return Json(HttpStatusCode.OK, new { id = item.Id });
@@ -137,10 +150,11 @@ internal sealed class FakeGoogle : HttpMessageHandler
     /// <summary>The query forms PKForge sends: clauses joined by " and ".</summary>
     private HttpResponseMessage List(System.Collections.Specialized.NameValueCollection query)
     {
-        IEnumerable<Item> found = Items;
+        var lagging = Requests - ListLag;
+        IEnumerable<Item> found = Items.Where(x => ListLag == 0 || x.MadeAt <= lagging);
         foreach (var clause in Clauses(query["q"]!))
         {
-            if (clause == "trashed = false") found = found.Where(x => !x.Trashed);
+            if (clause == "trashed = false") found = found.Where(x => !x.Trashed || (ListLag > 0 && x.TrashedAt > lagging));
             else if (clause.StartsWith("name = ", StringComparison.Ordinal)) { var v = Quoted(clause[7..]); found = found.Where(x => x.Name == v); }
             else if (clause.StartsWith("mimeType = ", StringComparison.Ordinal)) { var v = Quoted(clause[11..]); found = found.Where(x => x.Mime == v); }
             else if (clause.StartsWith("mimeType != ", StringComparison.Ordinal)) { var v = Quoted(clause[12..]); found = found.Where(x => x.Mime != v); }

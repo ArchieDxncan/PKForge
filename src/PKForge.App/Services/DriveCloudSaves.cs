@@ -57,19 +57,11 @@ public sealed class LibraryCloudSaveHost(IServiceProvider services) : ICloudSave
 }
 
 /// <summary>Drive as a folder tree for the account signed in at the time of each call (the sign-in can
-/// change while PKForge runs). One tree per account, so the files' ids it learnt are reused.</summary>
+/// change while PKForge runs).</summary>
 public sealed class SignedInDriveTree(GoogleDriveService drive) : IFolderTreeAccess
 {
-    private (string? Account, GoogleDriveTreeAccess Tree)? _current;
-
-    private async Task<GoogleDriveTreeAccess> TreeAsync()
-    {
-        var account = drive.Email;
-        if (_current is { } held && held.Account == account && drive.IsSignedIn) return held.Tree;
-        var tree = await drive.TreeAsync().ConfigureAwait(false) ?? throw new GoogleAuthException("Not signed in to Google.", signedOut: true);
-        _current = (account, tree);
-        return tree;
-    }
+    private async Task<GoogleDriveTreeAccess> TreeAsync() =>
+        await drive.TreeAsync().ConfigureAwait(false) ?? throw new GoogleAuthException("Not signed in to Google.", signedOut: true);
 
     public async ValueTask<IReadOnlyList<FolderEntry>> ListTreeAsync(string treeId, CancellationToken cancellationToken = default) =>
         await (await TreeAsync().ConfigureAwait(false)).ListTreeAsync(treeId, cancellationToken).ConfigureAwait(false);

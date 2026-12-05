@@ -26,15 +26,48 @@ public sealed class GoogleDriveTreeAccess(HttpClient http, Func<bool, Cancellati
     private readonly Dictionary<(string Tree, string Path), string> _files = [];
     private readonly Lock _cache = new();
 
+    /// <summary>
+    /// Drive's listing lags a little behind changes: a file or folder just made can be missing from it,
+    /// and one just binned can still be in it. What this access itself made and binned lately is
+    /// remembered, so a missing folder is never made twice and a binned file never comes back as new.
+    /// Keep one access per account for that to hold across syncs.
+    /// </summary>
+    private static readonly TimeSpan Settling = TimeSpan.FromMinutes(10);
+    private readonly Dictionary<(string Tree, string Path), (string Id, bool Folder, long Size, DateTimeOffset At)> _made = [];
+    private readonly Dictionary<string, DateTimeOffset> _binned = [];
+    public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
+
     public GoogleDriveTreeAccess(HttpClient http, GoogleAuth auth)
         : this(http, (force, token) => auth.AccessTokenAsync(force, token)) { }
 
-    /// <summary>The id of the folder called <paramref name="name"/> at the top of My Drive that PKForge made, made now if there is none.</summary>
-    public async Task<string> EnsureFolderAsync(string name = "PKForge", CancellationToken cancellationToken = default)
+    /// <summary>The id of the folder called <paramref name="name"/> at the top of My Drive that PKForge made, made now if there
+    /// is none. <paramref name="known"/>, the id found last time, is kept while it is still there and not binned.</summary>
+    public async Task<string> EnsureFolderAsync(string name = "PKForge", CancellationToken cancellationToken = default, string? known = null)
     {
+        if (known is not null && await IsLiveAsync(known, cancellationToken).ConfigureAwait(false)) return known;
         var found = await ListAsync($"name = '{Escape(name)}' and mimeType = '{FolderMime}' and 'root' in parents and trashed = false", cancellationToken).ConfigureAwait(false);
-        if (found.OrderBy(f => f.ModifiedTime).FirstOrDefault() is { Id: { } id }) return id;
-        return await CreateFolderAsync(name, "root", cancellationToken).ConfigureAwait(false);
+        if (found.Where(f => !Binned(f.Id)).OrderBy(f => f.ModifiedTime).FirstOrDefault() is { Id: { } id }) return id;
+        lock (_cache)
+            if (_made.TryGetValue(("root", name), out var made) && Clock() - made.At < Settling) return made.Id; // made a moment ago, not listed yet
+        var created = await CreateFolderAsync(name, "root", cancellationToken).ConfigureAwait(false);
+        lock (_cache) _made[("root", name)] = (created, true, 0, Clock());
+        return created;
+    }
+
+    /// <summary>Whether the file or folder <paramref name="id"/> is still there and not in the bin.</summary>
+    private async Task<bool> IsLiveAsync(string id, CancellationToken cancellationToken)
+    {
+        using var response = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, new Uri(Api, $"drive/v3/files/{Uri.EscapeDataString(id)}?fields=id,trashed")), cancellationToken).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NotFound) return false;
+        await ThrowIfFailedAsync(response, cancellationToken).ConfigureAwait(false);
+        using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), cancellationToken: cancellationToken).ConfigureAwait(false);
+        return !(document.RootElement.TryGetProperty("trashed", out var trashed) && trashed.ValueKind == JsonValueKind.True);
+    }
+
+    private bool Binned(string? id)
+    {
+        if (id is null) return false;
+        lock (_cache) return _binned.TryGetValue(id, out var at) && Clock() - at < Settling;
     }
 
     public async ValueTask<IReadOnlyList<FolderEntry>> ListTreeAsync(string treeId, CancellationToken cancellationToken = default)
@@ -42,6 +75,8 @@ public sealed class GoogleDriveTreeAccess(HttpClient http, Func<bool, Cancellati
         var entries = new List<FolderEntry>();
         var files = new Dictionary<(string, string), string>();
         var folders = new Dictionary<(string, string), string> { [(treeId, "")] = treeId };
+        var listedFolders = new HashSet<string>(StringComparer.Ordinal) { treeId };
+        var older = new List<string>(); // second copies of one path: binned below
         var pending = new Queue<(string Id, string Path)>();
         pending.Enqueue((treeId, ""));
         while (pending.Count > 0)
@@ -49,21 +84,46 @@ public sealed class GoogleDriveTreeAccess(HttpClient http, Func<bool, Cancellati
             var (folderId, folderPath) = pending.Dequeue();
             foreach (var item in await ListAsync($"'{Escape(folderId)}' in parents and trashed = false", cancellationToken).ConfigureAwait(false))
             {
-                if (item.Id is null || string.IsNullOrEmpty(item.Name)) continue;
+                if (item.Id is null || string.IsNullOrEmpty(item.Name) || Binned(item.Id)) continue; // binned a moment ago, still listed
                 var path = folderPath.Length == 0 ? item.Name : folderPath + "/" + item.Name;
                 if (item.MimeType == FolderMime)
                 {
-                    if (folders.TryAdd((treeId, path), item.Id)) pending.Enqueue((item.Id, path));
+                    // Two folders of one name (made twice while Drive's listing lagged): both are read, the
+                    // first takes new files.
+                    folders.TryAdd((treeId, path), item.Id);
+                    if (listedFolders.Add(item.Id)) pending.Enqueue((item.Id, path));
                     continue;
                 }
                 // Google Docs and other Drive-only kinds have no bytes to sync.
                 if (item.MimeType?.StartsWith("application/vnd.google-apps.", StringComparison.Ordinal) == true) continue;
-                // Two files of one name (Drive allows it): the newest stands for the path.
-                if (files.ContainsKey((treeId, path)) && entries.First(e => e.Path == path).Modified >= item.ModifiedTime) continue;
+                // Two files of one name (Drive allows it): the newest stands for the path, the other is a stray copy.
+                if (files.TryGetValue((treeId, path), out var first))
+                {
+                    var kept = entries.First(e => e.Path == path);
+                    if (kept.Modified >= item.ModifiedTime) { older.Add(item.Id); continue; }
+                    older.Add(first);
+                }
                 entries.RemoveAll(e => e.Path == path);
                 files[(treeId, path)] = item.Id;
                 entries.Add(new FolderEntry(path, item.Size ?? 0, item.ModifiedTime));
             }
+        }
+
+        // What this access made a moment ago and the listing does not show yet still counts.
+        lock (_cache)
+        {
+            foreach (var ((tree, path), made) in _made.ToList())
+            {
+                if (tree != treeId) continue;
+                if (Clock() - made.At >= Settling) { _made.Remove((tree, path)); continue; }
+                if (made.Folder) folders.TryAdd((treeId, path), made.Id);
+                else if (files.TryAdd((treeId, path), made.Id)) entries.Add(new FolderEntry(path, made.Size, made.At));
+            }
+        }
+        foreach (var stray in older)
+        {
+            using var binned = await SendAsync(() => Trash(stray), cancellationToken).ConfigureAwait(false);
+            if (binned.IsSuccessStatusCode) lock (_cache) _binned[stray] = Clock();
         }
         lock (_cache)
         {
@@ -122,7 +182,12 @@ public sealed class GoogleDriveTreeAccess(HttpClient http, Func<bool, Cancellati
         }, cancellationToken).ConfigureAwait(false);
         await ThrowIfFailedAsync(created, cancellationToken).ConfigureAwait(false);
         var made = await JsonSerializer.DeserializeAsync<DriveFile>(await created.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (made?.Id is { } id) lock (_cache) _files[(treeId, path)] = id;
+        if (made?.Id is { } id)
+            lock (_cache)
+            {
+                _files[(treeId, path)] = id;
+                _made[(treeId, path)] = (id, false, data.Length, Clock());
+            }
     }
 
     public async ValueTask<bool> DeleteAsync(string treeId, string path, CancellationToken cancellationToken = default)
@@ -130,11 +195,13 @@ public sealed class GoogleDriveTreeAccess(HttpClient http, Func<bool, Cancellati
         path = Normal(path);
         if (await FileIdAsync(treeId, path, cancellationToken).ConfigureAwait(false) is not { } id) return false;
         // To Drive's bin: the player can still get it back from there for 30 days.
-        using var response = await SendAsync(() => new HttpRequestMessage(HttpMethod.Patch, new Uri(Api, $"drive/v3/files/{Uri.EscapeDataString(id)}?fields=id"))
-        {
-            Content = new StringContent("{\"trashed\":true}", Encoding.UTF8, "application/json"),
-        }, cancellationToken).ConfigureAwait(false);
+        using var response = await SendAsync(() => Trash(id), cancellationToken).ConfigureAwait(false);
         Forget(treeId, path);
+        lock (_cache)
+        {
+            _made.Remove((treeId, path));
+            if (response.IsSuccessStatusCode) _binned[id] = Clock();
+        }
         if (response.StatusCode == HttpStatusCode.NotFound) return false;
         await ThrowIfFailedAsync(response, cancellationToken).ConfigureAwait(false);
         return true;
@@ -179,6 +246,11 @@ public sealed class GoogleDriveTreeAccess(HttpClient http, Func<bool, Cancellati
         [JsonPropertyName("changes")] public List<JsonElement>? Changes { get; set; }
     }
 
+    private static HttpRequestMessage Trash(string id) => new(HttpMethod.Patch, new Uri(Api, $"drive/v3/files/{Uri.EscapeDataString(id)}?fields=id"))
+    {
+        Content = new StringContent("{\"trashed\":true}", Encoding.UTF8, "application/json"),
+    };
+
     // ---- Paths to ids ------------------------------------------------------------------------
 
     private async Task<string?> FileIdAsync(string treeId, string path, CancellationToken cancellationToken)
@@ -189,7 +261,7 @@ public sealed class GoogleDriveTreeAccess(HttpClient http, Func<bool, Cancellati
         if (parent is null) return null;
         var name = slash < 0 ? path : path[(slash + 1)..];
         var found = await ListAsync($"name = '{Escape(name)}' and '{Escape(parent)}' in parents and mimeType != '{FolderMime}' and trashed = false", cancellationToken).ConfigureAwait(false);
-        if (found.OrderByDescending(f => f.ModifiedTime).FirstOrDefault()?.Id is not { } id) return null;
+        if (found.Where(f => !Binned(f.Id)).OrderByDescending(f => f.ModifiedTime).FirstOrDefault()?.Id is not { } id) return null;
         lock (_cache) _files[(treeId, path)] = id;
         return id;
     }
@@ -203,8 +275,12 @@ public sealed class GoogleDriveTreeAccess(HttpClient http, Func<bool, Cancellati
         if (parent is null) return null;
         var name = slash < 0 ? path : path[(slash + 1)..];
         var found = await ListAsync($"name = '{Escape(name)}' and '{Escape(parent)}' in parents and mimeType = '{FolderMime}' and trashed = false", cancellationToken).ConfigureAwait(false);
-        var id = found.OrderBy(f => f.ModifiedTime).FirstOrDefault()?.Id;
-        if (id is null && create) id = await CreateFolderAsync(name, parent, cancellationToken).ConfigureAwait(false);
+        var id = found.Where(f => !Binned(f.Id)).OrderBy(f => f.ModifiedTime).FirstOrDefault()?.Id;
+        if (id is null && create)
+        {
+            id = await CreateFolderAsync(name, parent, cancellationToken).ConfigureAwait(false);
+            lock (_cache) _made[(treeId, path)] = (id, true, 0, Clock());
+        }
         if (id is not null) lock (_cache) _folders[(treeId, path)] = id;
         return id;
     }

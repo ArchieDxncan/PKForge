@@ -5,7 +5,7 @@ using PKForge.Domain;
 
 namespace PKForge.Infrastructure;
 
-/// <summary>A save another PC keeps in the cloud (<c>Cloud saves/&lt;device&gt;/&lt;game&gt;/&lt;file&gt;</c>).</summary>
+/// <summary>A save another PC keeps in the cloud (<c>Saves/&lt;device&gt;/&lt;game&gt;/&lt;file&gt;</c>).</summary>
 public sealed record CloudSave(string Path, string Device, string GameLabel, string FileName, long Size, DateTimeOffset Modified)
 {
     public const string DocumentPrefix = "cloud:";
