@@ -42,7 +42,11 @@ public static class CobblemonConverter
     /// <summary>Transporter 1's met location for Cobblemon catches it knew nothing about.</summary>
     public const string LovelyPlace = "a lovely place";
 
-    private const ushort LinkTrade = Locations.LinkTrade6;
+    /// <summary>"A Link Trade": where a Cobblemon Pokémon is met in the games.</summary>
+    private const ushort LinkTrade = Locations.LinkTrade6NPC;
+
+    /// <summary>"A Link Trade (Egg)": where one that left a game as an egg (Transporter 1's IsEgg) was received and hatched.</summary>
+    private const ushort EggTrade = Locations.LinkTrade6;
     private static readonly string[] Stats = ["hp", "attack", "defence", "special_attack", "special_defence", "speed"];
 
     // ---- Cobblemon to the games --------------------------------------------------------------
@@ -150,6 +154,7 @@ public static class CobblemonConverter
         ReadMet(mon, pk, record, origin);
         if (record is not null) ReadRecord(record, pk);
         else pk.CurrentHandler = 0;
+        ReadEgg(mon.GetCompound("PersistentData"), pk, origin is null);
 
         pk.RefreshChecksum();
         if (pk.Format >= 8 && pk is IHandlerUpdate) { /* untraded: no handler to name */ }
@@ -176,7 +181,7 @@ public static class CobblemonConverter
     }
 
     /// <summary>A Pokémon caught in Cobblemon, as the games hold it: no game of origin, received in a link trade.</summary>
-    public static bool IsCobblemonCatch(PKM pk) => pk.Version == 0 && pk.MetLocation == LinkTrade && pk.Format >= 8;
+    public static bool IsCobblemonCatch(PKM pk) => pk.Version == 0 && pk.MetLocation is LinkTrade or EggTrade && pk.Format >= 8;
 
     /// <summary>Where a Cobblemon catch was met, for its summary: "Cobblemon", with the biome when it is known.</summary>
     public static string MetPlace(PKM pk) =>
@@ -213,6 +218,27 @@ public static class CobblemonConverter
         pk.MetLevel = (byte)Math.Clamp(met is { Level: > 0 } ? met.Level : pk.CurrentLevel, 1, 100);
         // No date when Cobblemon kept none: never one made up (the same file reads the same every day).
         pk.MetDate = met?.Date;
+    }
+
+    /// <summary>
+    /// The link trade as Transporter 1's IsEgg says: a Pokémon that left its game as an egg hatched away
+    /// from it, so it was received as an egg in a link trade and hatched there at level 1 (where it was
+    /// received stays, when its game said). Any other Cobblemon Pokémon was met in a link trade, no egg.
+    /// </summary>
+    private static void ReadEgg(NbtCompound? pd, PKM pk, bool cobblemonCatch)
+    {
+        if (pd?.GetBool("IsEgg") == true)
+        {
+            pk.IsEgg = false;
+            if (pk.EggLocation == 0) pk.EggLocation = EggTrade;
+            pk.EggMetDate ??= pk.MetDate;
+            pk.MetLocation = EggTrade;
+            pk.MetLevel = 1;
+            return;
+        }
+        if (!cobblemonCatch) return;
+        pk.EggLocation = 0;
+        pk.EggMetDate = null;
     }
 
     private static void ReadRecord(NbtCompound record, PKM pk)

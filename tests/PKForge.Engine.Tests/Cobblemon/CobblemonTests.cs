@@ -143,13 +143,36 @@ public sealed class CobblemonTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void The_link_trade_is_an_egg_one_only_for_a_Pokemon_that_left_its_game_as_an_egg()
+    {
+        var mon = Mons(Nbt.Read(File.ReadAllBytes(Fixture("server2-pc.dat")))).First(m => CobblemonConverter.Transporter1Record(m.GetCompound("PersistentData")) is null);
+        var caught = CobblemonConverter.ToPkm(mon)!;
+        Assert.Equal(Locations.LinkTrade6NPC, caught.MetLocation);
+        Assert.Equal(0, caught.EggLocation);
+        Assert.True(CobblemonConverter.IsCobblemonCatch(caught));
+
+        var egg = mon.CloneCompound();
+        egg.GetCompound("PersistentData")!.SetBool("IsEgg", true);
+        var hatched = CobblemonConverter.ToPkm(egg)!;
+        Assert.False(hatched.IsEgg);
+        Assert.Equal(Locations.LinkTrade6, hatched.EggLocation);
+        Assert.Equal(Locations.LinkTrade6, hatched.MetLocation);
+        Assert.Equal(1, hatched.MetLevel);
+        Assert.True(CobblemonConverter.IsCobblemonCatch(hatched));
+        // Written back and read again, it is still the one that hatched.
+        var again = CobblemonConverter.ToPkm(CobblemonConverter.ToCobblemon(hatched, egg))!;
+        Assert.Equal((hatched.EggLocation, hatched.MetLocation, hatched.MetLevel), (again.EggLocation, again.MetLocation, again.MetLevel));
+    }
+
+    [Fact]
     public void A_side_mod_catch_is_a_link_trade_with_its_date()
     {
         var mon = Mons(Nbt.Read(File.ReadAllBytes(Fixture("server2-pc.dat"))))
             .First(m => m.GetCompound("PersistentData")?.GetString("MetLocation") is { } l && l.StartsWith("minecraft:", StringComparison.Ordinal));
         var pk = CobblemonConverter.ToPkm(mon)!;
         Assert.Equal((GameVersion)0, pk.Version);
-        Assert.Equal(Locations.LinkTrade6, pk.MetLocation);
+        Assert.Equal(Locations.LinkTrade6NPC, pk.MetLocation);
+        Assert.Equal(0, pk.EggLocation);
         Assert.Equal(CobblemonConverter.ParseDate(mon.GetCompound("PersistentData")!.GetString("MetDate")), pk.MetDate);
         Assert.NotNull(pk.MetDate);
     }

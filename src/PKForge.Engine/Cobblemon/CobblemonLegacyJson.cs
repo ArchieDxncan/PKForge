@@ -96,6 +96,8 @@ public static class CobblemonLegacyJson
         if (!met.Equals(CobblemonConverter.LovelyPlace, StringComparison.OrdinalIgnoreCase) && Text(json, "met_date") is { Length: > 0 } date)
             pd.SetString("MetDate", date);
         pd.SetString("OriginGame", Text(json, "origin_game") ?? "Cobblemon");
+        // Whether it left its game as an egg (Transporter 1's is_egg): its link trade is then an egg's.
+        if (Flag(json["is_egg"])) pd.SetBool("IsEgg", true);
         if (Long(json["pid"]) is not { } pid || Text(json, "origin_game") is null or "Cobblemon") return pd;
 
         pd.SetLong("TID", Long(json["tid"]) ?? 0);
@@ -200,7 +202,7 @@ public static class CobblemonLegacyJson
                 : new JsonObject { ["memory_type"] = 0, ["memory_intensity"] = 0, ["memory_feeling"] = 0, ["memory_variable"] = 0 },
             ["egg_location"] = pk.EggLocation.ToString(CultureInfo.InvariantCulture),
             ["egg_date"] = pk.EggMetDate is { } egg ? egg.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "",
-            ["is_egg"] = pk.IsEgg,
+            ["is_egg"] = pk.IsEgg || mon.GetCompound("PersistentData")?.GetBool("IsEgg") == true,
             ["pokerus_strain"] = pk.PokerusStrain,
             ["pokerus_days"] = pk.PokerusDays,
             ["current_handler"] = pk.CurrentHandler,
