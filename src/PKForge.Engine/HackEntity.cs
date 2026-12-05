@@ -50,7 +50,7 @@ internal static class HackEntity
     private static readonly IReadOnlyList<IHackRecord> Records =
     [
         SoulGoldEntity.Instance, OriginHeartGoldEntity.Instance, .. ExpansionEntity.All, FireRedHackEntity.Extended, FireRedHackEntity.Crystal,
-        ExceededEntity.Instance, EliteReduxEntity.Instance, QuetzalEntity.Instance,
+        ExceededEntity.Instance, EliteReduxEntity.Instance, QuetzalEntity.Instance, Cobblemon.CobblemonEntity.Instance,
     ];
 
     public static readonly IReadOnlyList<string> Formats = [.. CfruEntity.Formats, .. Records.Select(r => r.Format)];

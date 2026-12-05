@@ -225,6 +225,27 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
         return (mon, pk);
     }
 
+    /// <summary>The Pokémon in a slot as Cobblemon would save it now, or null when the slot is empty.</summary>
+    public NbtCompound? CobblemonAt(int box, int slot) => Compound(box, slot)?.Mon;
+
+    /// <summary>A throwaway entry holding one Pokémon in box 1 slot 1: the Bank's view and editor of a Cobblemon record.</summary>
+    public static SAVCobblemon Holding(NbtCompound mon, IReadOnlyDictionary<string, string> players)
+    {
+        var box = new NbtCompound();
+        box.Set("Slot0", mon.CloneCompound());
+        var pc = new NbtCompound();
+        pc.SetInt("BoxCount", 1);
+        pc.Set("Box0", box);
+        var player = mon.GetString("PokemonOriginalTrainer") is { Length: > 0 } uuid && players.ContainsKey(uuid) ? uuid : "bank";
+        return new SAVCobblemon(new CobblemonPack
+        {
+            Kind = CobblemonPackKind.Save,
+            Boxes = 1,
+            Players = players,
+            Files = [new CobblemonPackFile(CobblemonPackFile.Pc, player + ".dat", Nbt.Write(pc, gzip: true))],
+        });
+    }
+
     /// <summary>The compound a changed Pokémon starts from: its own slot's while it is the same Pokémon,
     /// else the one kept when it last left Cobblemon.</summary>
     private NbtCompound? Template(int index, PKM pk)

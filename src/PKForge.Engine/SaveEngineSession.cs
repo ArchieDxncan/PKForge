@@ -1151,9 +1151,14 @@ public sealed class SaveEngineSession : ISaveEngineSession
             native.RefreshChecksum();
             entity = native;
         }
+        var safeName = string.Concat(entity.FileName.Select(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or ' ' ? c : '_'));
+        // A Cobblemon Pokémon leaves as Cobblemon keeps it, unless HOME knows it: then as HOME's PK9.
+        if (_save is Cobblemon.SAVCobblemon cobblemon && entity is not IHomeTrack { Tracker: not 0 }
+            && cobblemon.CobblemonAt(box, slot) is { } mon)
+            return new SlotExport(Cobblemon.CobblemonEntity.Pack(mon, cobblemon.Names.Players),
+                Path.ChangeExtension(safeName, ".cobblemon"), Cobblemon.CobblemonEntity.Format);
         var data = new byte[entity.SIZE_PARTY];
         entity.WriteDecryptedDataParty(data);
-        var safeName = string.Concat(entity.FileName.Select(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or ' ' ? c : '_'));
         return new SlotExport(data, safeName, EntityBytes.FormatOf(entity));
     }
 
