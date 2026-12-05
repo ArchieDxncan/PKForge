@@ -6,8 +6,14 @@ using PKForge.Domain;
 namespace PKForge.Infrastructure;
 
 /// <summary>A save another PC keeps in the cloud (<c>Saves/&lt;device&gt;/&lt;game&gt;/&lt;file&gt;</c>).</summary>
-public sealed record CloudSave(string Path, string Device, string GameLabel, string FileName, long Size, DateTimeOffset Modified)
+public sealed record CloudSave(string Path, string Device, string GameLabel, string FileName, long Size, DateTimeOffset Modified, CloudShelfCard? Card = null)
 {
+    /// <summary>A Cobblemon world (shown in the Cobblemon section, not on the shelf).</summary>
+    public bool IsCobblemon => string.Equals(GameLabel, CobblemonFolder, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The game folder Cobblemon worlds are kept in.</summary>
+    public const string CobblemonFolder = "Cobblemon";
+
     public const string DocumentPrefix = "cloud:";
 
     /// <summary>The document id it opens under, like any save.</summary>
@@ -39,15 +45,25 @@ public sealed class CloudSaveLibrary(IFolderTreeAccess drive, Func<CancellationT
         var tree = await treeId(cancellationToken).ConfigureAwait(false);
         var own = GameSavesMirrorSource.DeviceRoot(ownDevice);
         var saves = new List<CloudSave>();
-        foreach (var entry in await drive.ListTreeAsync(tree, cancellationToken).ConfigureAwait(false))
+        var shelves = new Dictionary<string, Dictionary<string, CloudShelfCard>>(StringComparer.OrdinalIgnoreCase);
+        var listing = await drive.ListTreeAsync(tree, cancellationToken).ConfigureAwait(false);
+        foreach (var entry in listing)
         {
             if (!entry.Path.StartsWith(GameSavesMirrorSource.Root, StringComparison.OrdinalIgnoreCase)
                 || entry.Path.StartsWith(own, StringComparison.OrdinalIgnoreCase)) continue;
             var parts = entry.Path.Split('/');
+            // Each PC's shelf cards: what its saves look like there.
+            if (parts.Length == 3 && string.Equals(parts[2], CloudShelfCard.FileName, StringComparison.OrdinalIgnoreCase))
+            {
+                try { shelves[parts[1]] = CloudShelfCard.Read(await drive.ReadAsync(tree, entry.Path, cancellationToken).ConfigureAwait(false)); }
+                catch (FileNotFoundException) { }
+                continue;
+            }
             if (parts.Length != 4 || parts.Any(p => p.Length == 0 || p.StartsWith('.'))) continue;
             saves.Add(new CloudSave(entry.Path, parts[1], parts[2], parts[3], entry.Size, entry.Modified));
         }
-        return [.. saves.OrderByDescending(s => s.Modified)];
+        return [.. saves.Select(s => shelves.TryGetValue(s.Device, out var cards) && cards.TryGetValue($"{s.GameLabel}/{s.FileName}", out var card) ? s with { Card = card } : s)
+            .OrderByDescending(s => s.Modified)];
     }
 
     /// <summary>The cloud copy now; remembered as the one this PC's edits build on.</summary>

@@ -20,6 +20,8 @@ public static class PksmIcons
     // Official Gen VIII status sprites sourced from Bulbagarden Archives. Kept inline
     // because these tiny indexed PNGs are exact game art, not recolorable PKSM glyphs.
     private const string PokerusInfectedPng = "iVBORw0KGgoAAAANSUhEUgAAACoAAAAqCAMAAADyHTlpAAAA2FBMVEXrPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK4NMDeIAAAAR3RSTlMAAQMHCQsMDxEUFxofODo8P0FCRUdTWGFiY2RmaGpscXR4iYyNjpqfsLGztLe4ur6/wMLDxcbP0NHU19na3uDj6ezu8vP0+8JrisoAAAGMSURBVHhetdVrb4IwGIbhTgq4k8d5BMQpimNuIMqGss3hpv3//2idfQuNJvST97cnvYIxmIoulmpNrAJQGow6ZZBvhBAPA9AbQ8d1Hbupc/lMjxNmLfLfUqFDMxYHAh38rkol9o+LfeyEgFWMFBi0N5HKJJnAU8EuyVlRBAO+jEekeYiFlzLpKwhSwMqk3Ia5zOnH/CcXvy8JG7FIDQZchO5SLj9v0ZXLhpFLDc5rdDxxOqejzkaqCQ8tpOJjFzK64FI/CHTG6YyOGh860AaR0irQoZxaQB05nQJ1Oe3REfDxSkebD/eUbqo3PZL1eH2/OaVjIs0BasupDbQpp5X8FcjSEOSLYLvdftFSUa4QryvINoLaAjUzqu4z+Y2ykkzuMMoySVadyweS1UdCUW7X6/U7LclljAWpRqSgUKDYJ4UFKpclkBILt6LUMjqAGcbnJA5htI50xIZ/fmnu+hgH4k+rwyRcxTlcmZieqoHwvsoJHZ6CWHrVmrru2K5obDObwCgX/22glmOii/UH3BMcpnGqzPwAAAAASUVORK5CYII=";
+    /// <summary>A white pixel cloud with a dark edge (16×9): a save or Cobblemon world from Google Drive.</summary>
+    private const string CloudPng = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAJCAYAAAA7KqwyAAAAM0lEQVR4nGNgoAVQ0PD4jw0TrRkXwGsIsk34AFZDCGnCZgjcIFI1Y7hm4A3AF22EMEgvAIH8PZUAiJsiAAAAAElFTkSuQmCC";
     private const string PokerusCuredPng = "iVBORw0KGgoAAAANSUhEUgAAACoAAAAqCAMAAADyHTlpAAAA21BMVEXrPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK7rPK5Bk8vuAAAASHRSTlMAAQQHCwwNDg8UFxofLTAzODo8P0FHVVhdY2RmaGxtcXN4fYqNmpufsLG3uLq+v8DGyMnN0NHU19na3uDj6evs7vDy8/b3+vtILop8AAABSUlEQVR4Xs3U2VrCMBCG4V/WuoDstLYsshREERBZVFBQanP/VyQ+TZrQNs0p3/H7TDIng7NLq7R7tt1tVTPxLmtOXEJzx0ZSLs0dOcmxJPj2hYSaFaLknUsicvSwbBJJndBMIq0W+Kcrp4ccxOhGb6NvTn4e156dJ8AzPTAAbr6YfL/GxcCzJpfZnUfLAB4YHQEoe3SXFYZKaXDsREUnTGquQIeMDgVKNEorRElLlLbVtEFpT037lNqMGgCeGX0CUGfUDtJV6cogfveXhVWQdomyLqUtNW1RWlXTIqUZV0nToI1FsNlsPo59inIKliHIOmh1gVpgJR1fbuG39uU+BT+L+FUQXtYELznjdrlcvh5bc7mAWMEh0n7zOEmXUx2BOjLZRKjaIfJ1HRHl5mG5yCOyRPBo7s3YU8zh1EohNq3U6P8f+GIa59Yf8aXyE75AKnkAAAAASUVORK5CYII=";
 
     public const string Periwinkle = "periwinkle";
@@ -50,6 +52,10 @@ public static class PksmIcons
             if (name is "pokerus-infected" or "pokerus-cured")
             {
                 raw = Convert.FromBase64String(name == "pokerus-infected" ? PokerusInfectedPng : PokerusCuredPng);
+            }
+            else if (name == "cloud")
+            {
+                raw = Convert.FromBase64String(CloudPng);
             }
             else
             {

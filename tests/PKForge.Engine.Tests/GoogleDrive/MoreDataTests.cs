@@ -1,0 +1,201 @@
+using PKForge.Domain;
+using PKForge.Infrastructure;
+using PKForge.Infrastructure.GoogleDrive;
+using Xunit;
+
+namespace PKForge.Engine.Tests.GoogleDrive;
+
+/// <summary>The identity trail, carried forms, Cobblemon originals, the HOME dump and the shelf cards,
+/// between two PCs through Drive.</summary>
+public sealed class MoreDataTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("pkforge-more-data-").FullName;
+    private readonly FakeGoogle _google = new();
+    private readonly HttpClient _http;
+
+    public MoreDataTests() => _http = new HttpClient(_google);
+
+    public void Dispose()
+    {
+        _http.Dispose();
+        Directory.Delete(_root, recursive: true);
+    }
+
+    private GoogleDriveTreeAccess Drive() => new(_http, (force, _) => Task.FromResult(_google.ValidToken));
+
+    private string Folder(string name) => Path.Combine(_root, name);
+
+    /// <summary>One PC: its sources (made again for each sync, as the app does) and what it last agreed with Drive.</summary>
+    private sealed class Pc(Func<IReadOnlyList<IMirrorSource>> sources)
+    {
+        private MirrorState? _state;
+
+        public async Task<MirrorReport> SyncAsync(GoogleDriveTreeAccess drive, string tree)
+        {
+            var (report, state) = await FolderMirrorSync.SyncAsync(drive, tree, sources(), _state, DateTimeOffset.Now);
+            Assert.Null(report.Error);
+            _state = state;
+            return report;
+        }
+    }
+
+    private static async Task SettleAsync(GoogleDriveTreeAccess drive, string tree, params Pc[] pcs)
+    {
+        for (var round = 0; round < 2; round++)
+            foreach (var pc in pcs)
+                await pc.SyncAsync(drive, tree);
+    }
+
+    [Fact]
+    public async Task The_identity_trail_ends_up_with_every_pair_and_one_file()
+    {
+        var tree = await Drive().EnsureFolderAsync();
+        var trailA = new FileIdentityTrail(Path.Combine(Folder("a"), FileIdentityTrail.FileName));
+        var trailB = new FileIdentityTrail(Path.Combine(Folder("b"), FileIdentityTrail.FileName));
+        trailA.Link([("a1", "a2")]);
+        trailB.Link([("b1", "b2"), ("a2", "a1")]);
+        IReadOnlyList<IMirrorSource> Sources(FileIdentityTrail trail) =>
+            [new MergingFileMirrorSource("Pokemon/identity-trail.json", trail.ReadBytes, FileIdentityTrail.IsTrail, trail.MergeIn)];
+        var a = new Pc(() => Sources(trailA));
+        var b = new Pc(() => Sources(trailB));
+
+        await SettleAsync(Drive(), tree, a, b);
+
+        Assert.Equal(trailA.ReadBytes(), trailB.ReadBytes());
+        Assert.Contains("b2", trailA.Group("b1"));
+        Assert.Contains("a2", trailB.Group("a1"));
+        // Settled: nothing more goes either way.
+        var again = await a.SyncAsync(Drive(), tree);
+        Assert.Equal((0, 0), (again.Pushed, again.Pulled));
+        Assert.Equal(2, new FileIdentityTrail(Path.Combine(Folder("a"), FileIdentityTrail.FileName)).Pairs.Count);
+    }
+
+    [Fact]
+    public async Task Carried_forms_of_both_PCs_are_kept()
+    {
+        var tree = await Drive().EnsureFolderAsync();
+        var formsA = new FileCarriedForms(Path.Combine(Folder("a"), "carried-forms.json"));
+        var formsB = new FileCarriedForms(Path.Combine(Folder("b"), "carried-forms.json"));
+        formsA.Keep("00000001AAAAAAAA", new CarriedForm(25, "Rock Star"));
+        formsB.Keep("00000002BBBBBBBB", new CarriedForm(25, "Original Cap"));
+        IReadOnlyList<IMirrorSource> Sources(FileCarriedForms forms) =>
+            [new MergingFileMirrorSource("Pokemon/carried-forms.json", forms.ReadBytes, FileCarriedForms.IsCarriedForms, forms.MergeIn)];
+        var a = new Pc(() => Sources(formsA));
+        var b = new Pc(() => Sources(formsB));
+
+        await SettleAsync(Drive(), tree, a, b);
+
+        Assert.Equal(formsA.ReadBytes(), formsB.ReadBytes());
+        Assert.Equal("Original Cap", formsA.Find("00000002BBBBBBBB")?.Name);
+        Assert.Equal("Rock Star", formsB.Find("00000001AAAAAAAA")?.Name);
+        // A form kept after the merge is not lost to the merged copy held in memory.
+        formsB.Keep("00000003CCCCCCCC", new CarriedForm(479, "Wash"));
+        await SettleAsync(Drive(), tree, b, a);
+        Assert.Equal("Wash", formsA.Find("00000003CCCCCCCC")?.Name);
+    }
+
+    [Fact]
+    public async Task A_file_changed_on_both_PCs_keeps_one_copy_and_no_conflict_copy()
+    {
+        var tree = await Drive().EnsureFolderAsync();
+        Directory.CreateDirectory(Folder("a"));
+        Directory.CreateDirectory(Folder("b"));
+        File.WriteAllBytes(Path.Combine(Folder("a"), "0123456789abcdef.nbt"), [1, 2, 3]);
+        File.WriteAllBytes(Path.Combine(Folder("b"), "0123456789abcdef.nbt"), [4, 5, 6]);
+        var removed = new RecentlyRemovedStore(Folder("removed"));
+        IReadOnlyList<IMirrorSource> Sources(string folder) =>
+            [new DirectoryMirrorSource("Cobblemon/Originals/", folder, removed, keepOwnOnConflict: true)];
+        var a = new Pc(() => Sources(Folder("a")));
+        var b = new Pc(() => Sources(Folder("b")));
+
+        await SettleAsync(Drive(), tree, a, b);
+
+        Assert.Equal(["Cobblemon/Originals/0123456789abcdef.nbt"], (await Drive().ListTreeAsync(tree)).Select(f => f.Path).Where(p => p.StartsWith("Cobblemon/", StringComparison.Ordinal)));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(Folder("a"), "0123456789abcdef.nbt")), File.ReadAllBytes(Path.Combine(Folder("b"), "0123456789abcdef.nbt")));
+    }
+
+    private static HomeEntryInfo Entry(ulong tracker, DateTimeOffset seen) =>
+        new(tracker, 25, 0, "Pikachu", "Ash", 5, 125, false, 0, (int)tracker, HomeSource.Dump, seen, true, 1, $"hash{tracker}", 9);
+
+    [Fact]
+    public async Task The_HOME_dump_reaches_the_other_PC_and_a_forgotten_one_goes_from_both()
+    {
+        var tree = await Drive().EnsureFolderAsync();
+        var homeA = new HomeStore(Folder("a-home"));
+        var homeB = new HomeStore(Folder("b-home"));
+        var now = DateTimeOffset.UtcNow;
+        homeA.Import([(Entry(1, now), [1]), (Entry(2, now), [2])], wholeHome: true);
+        var removed = new RecentlyRemovedStore(Folder("removed"));
+        IReadOnlyList<IMirrorSource> Sources(HomeStore home) =>
+        [
+            new DirectoryMirrorSource("HOME/Pokemon/", home.EntriesFolder, removed, keepOwnOnConflict: true),
+            new MergingFileMirrorSource("HOME/index.json", home.IndexBytes, HomeStore.IsIndex, home.TakeIndex, home.MergeIndex),
+        ];
+        var a = new Pc(() => Sources(homeA));
+        var b = new Pc(() => Sources(homeB));
+
+        await SettleAsync(Drive(), tree, a, b);
+        Assert.Equal([1UL, 2UL], homeB.Entries().Select(e => e.Tracker).Order());
+        Assert.Equal(new byte[] { 2 }, homeB.Record(2));
+
+        homeB.Forget(2);
+        await SettleAsync(Drive(), tree, b, a);
+        Assert.Equal([1UL], homeA.Entries().Select(e => e.Tracker));
+        Assert.Null(homeA.Record(2));
+    }
+
+    [Fact]
+    public async Task Both_PCs_imports_of_HOME_merge_by_who_saw_each_one_last()
+    {
+        var tree = await Drive().EnsureFolderAsync();
+        var homeA = new HomeStore(Folder("a-home"));
+        var homeB = new HomeStore(Folder("b-home"));
+        var then = DateTimeOffset.UtcNow.AddDays(-1);
+        homeA.Import([(Entry(1, then), [1]), (Entry(2, DateTimeOffset.UtcNow) with { Level = 50 }, [2])], wholeHome: false);
+        homeB.Import([(Entry(2, then), [2]), (Entry(3, then), [3])], wholeHome: false);
+        IReadOnlyList<IMirrorSource> Sources(HomeStore home) =>
+            [new MergingFileMirrorSource("HOME/index.json", home.IndexBytes, HomeStore.IsIndex, home.TakeIndex, home.MergeIndex)];
+        var a = new Pc(() => Sources(homeA));
+        var b = new Pc(() => Sources(homeB));
+
+        await SettleAsync(Drive(), tree, a, b);
+
+        Assert.Equal(homeA.IndexBytes(), homeB.IndexBytes());
+        Assert.Equal([1UL, 2UL, 3UL], homeB.Entries().Select(e => e.Tracker).Order());
+        Assert.Equal(50, homeB.Entries().Single(e => e.Tracker == 2).Level);
+    }
+
+    private sealed class Games(Dictionary<string, (string Game, string File, byte[] Bytes, CloudShelfCard Card)> saves) : ICloudSaveHost
+    {
+        IReadOnlyList<CloudSaveCandidate> ICloudSaveHost.Saves() => [.. saves.Select(p => new CloudSaveCandidate(p.Key, p.Value.Game, p.Value.File, p.Value.Card))];
+
+        public ValueTask<byte[]> ReadAsync(string documentId, CancellationToken cancellationToken) => ValueTask.FromResult(saves[documentId].Bytes);
+
+        public ValueTask<string?> WriteBackAsync(string documentId, byte[] bytes, CancellationToken cancellationToken) => ValueTask.FromResult<string?>(null);
+    }
+
+    [Fact]
+    public async Task Another_PC_sees_each_save_as_its_own_shelf_shows_it()
+    {
+        var tree = await Drive().EnsureFolderAsync();
+        var games = new Games(new()
+        {
+            ["C:/emu/hg.sav"] = ("My HeartGold", "hg.sav", [1], new CloudShelfCard("My HeartGold", "Pokémon HeartGold", "HeartGold", "gold", null, 4, "Lyra", "12:34")),
+            ["cobblemon:1"] = (CloudSave.CobblemonFolder, "World.cobblemon", [2], new CloudShelfCard("World")),
+        });
+        var choices = new CloudSaveChoices(Path.Combine(_root, "gaming", "cloud-saves.json"));
+        var gaming = new Pc(() => [new GameSavesMirrorSource(games, choices, "Gaming PC")]);
+        await gaming.SyncAsync(Drive(), tree);
+
+        var laptop = new CloudSaveLibrary(Drive(), _ => Task.FromResult(tree), Path.Combine(_root, "laptop"), "Laptop");
+        var listed = await laptop.ListAsync();
+        var heartGold = listed.Single(s => !s.IsCobblemon);
+        Assert.Equal(("Pokémon HeartGold", "Lyra", 4), (heartGold.Card?.Game, heartGold.Card?.TrainerName, heartGold.Card?.Generation));
+        Assert.Equal("World", listed.Single(s => s.IsCobblemon).Card?.GameLabel);
+
+        // The shelf file is written again only when it changed.
+        var shelf = (await Drive().ListTreeAsync(tree)).Single(f => f.Path.EndsWith(CloudShelfCard.FileName, StringComparison.Ordinal));
+        await gaming.SyncAsync(Drive(), tree);
+        Assert.Equal(shelf.Modified, (await Drive().ListTreeAsync(tree)).Single(f => f.Path == shelf.Path).Modified);
+    }
+}

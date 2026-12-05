@@ -28,7 +28,8 @@ public sealed class HomeStore(string root)
 
     public string Root { get; } = root;
 
-    private string EntriesFolder => Path.Combine(Root, "entries");
+    /// <summary>Where each Pokémon's HOME record is kept, one <c>&lt;tracker&gt;.ph</c> file each.</summary>
+    public string EntriesFolder => Path.Combine(Root, "entries");
     private string IndexPath => Path.Combine(Root, "index.json");
     private string LinksPath => Path.Combine(Root, "links.json");
 
@@ -89,6 +90,54 @@ public sealed class HomeStore(string root)
             WriteList(IndexPath, index.Values.OrderBy(e => e.Box ?? int.MaxValue).ThenBy(e => e.Slot ?? int.MaxValue).ThenBy(e => e.Species));
             return changed;
         }
+    }
+
+    /// <summary>The index file as it is on disk, or null when there is none yet.</summary>
+    public byte[]? IndexBytes()
+    {
+        lock (_gate)
+        {
+            try { return File.Exists(IndexPath) ? File.ReadAllBytes(IndexPath) : null; }
+            catch (IOException) { return null; }
+        }
+    }
+
+    /// <summary>True when <paramref name="bytes"/> is a HOME index file.</summary>
+    public static bool IsIndex(byte[] bytes) => ParseIndex(bytes) is not null;
+
+    /// <summary>Takes another device's index whole (this device's had not changed since they last agreed).</summary>
+    public void TakeIndex(byte[] theirs)
+    {
+        if (ParseIndex(theirs) is null) throw new InvalidDataException("Not a HOME index file.");
+        lock (_gate)
+        {
+            Directory.CreateDirectory(Root);
+            AtomicFile.Write(IndexPath, theirs);
+        }
+    }
+
+    /// <summary>Merges another device's index into this one (both changed): every Pokémon of either,
+    /// each as the device that saw it last in HOME has it.</summary>
+    public void MergeIndex(byte[] theirs)
+    {
+        var incoming = ParseIndex(theirs) ?? throw new InvalidDataException("Not a HOME index file.");
+        lock (_gate)
+        {
+            var index = ReadList<HomeEntryInfo>(IndexPath).ToDictionary(e => e.Tracker);
+            foreach (var entry in incoming)
+                if (!index.TryGetValue(entry.Tracker, out var mine) || entry.LastSeenUtc > mine.LastSeenUtc) index[entry.Tracker] = entry;
+            WriteList(IndexPath, index.Values.OrderBy(e => e.Box ?? int.MaxValue).ThenBy(e => e.Slot ?? int.MaxValue).ThenBy(e => e.Species));
+        }
+    }
+
+    private static List<HomeEntryInfo>? ParseIndex(byte[] bytes)
+    {
+        try
+        {
+            var entries = JsonSerializer.Deserialize<List<HomeEntryInfo>>(bytes, Json);
+            return entries is null || entries.Any(e => e is null) ? null : entries;
+        }
+        catch (JsonException) { return null; }
     }
 
     /// <summary>Forgets a HOME Pokémon PKForge kept: its record, its entry and its links.</summary>

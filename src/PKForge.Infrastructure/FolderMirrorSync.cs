@@ -293,6 +293,7 @@ public static class FolderMirrorSync
         foreach (var path in records.Keys.ToList())
         {
             if (!present.ContainsKey(path)) { records.Remove(path); continue; }
+            if (Hidden(path)) continue; // a hidden file's stamp is the extras' own, below
             // A path left alone keeps no stamp either: its record still holds the last agreed hash, not
             // the folder's newer copy, so the next sync must read that copy again and offer it again.
             records[path] = !written.Contains(path) && !leftAlone.ContainsKey(path) && listed.TryGetValue(path, out var file)
@@ -301,9 +302,30 @@ public static class FolderMirrorSync
         }
 
         foreach (var source in sources) source.Settled(records);
+        // A hidden file is written only when it changed. Its hash is remembered with the records; after a
+        // write the next sync reads it back once, and from then on its stamp says it is still the same.
+        var extras = new HashSet<string>(MirrorPlan.PathComparer);
         foreach (var source in sources)
             foreach (var (path, bytes) in source.Extras())
+            {
+                extras.Add(path);
+                var hash = MirrorPlan.Hash(bytes);
+                if (present.TryGetValue(path, out var there) && there.Size == bytes.Length
+                    && records.TryGetValue(path, out var known) && string.Equals(known.Hash, hash, StringComparison.OrdinalIgnoreCase))
+                {
+                    var stamp = there.Modified.ToUnixTimeMilliseconds();
+                    if (known.RemoteSize == there.Size && known.RemoteModifiedMs == stamp) continue;
+                    if (string.Equals(MirrorPlan.Hash(await folder.ReadAsync(treeId, path, cancellationToken).ConfigureAwait(false)), hash, StringComparison.OrdinalIgnoreCase))
+                    {
+                        records[path] = known with { RemoteSize = there.Size, RemoteModifiedMs = stamp };
+                        continue;
+                    }
+                }
                 await folder.WriteAsync(treeId, path, bytes, cancellationToken).ConfigureAwait(false);
+                records[path] = new MirrorRecord(hash, -1, -1);
+            }
+        foreach (var path in records.Keys.Where(path => Hidden(path) && !extras.Contains(path)).ToList())
+            records.Remove(path);
         if (!present.ContainsKey(ReadmePath))
             await folder.WriteAsync(treeId, ReadmePath, Encoding.UTF8.GetBytes(Readme), cancellationToken).ConfigureAwait(false);
 
@@ -370,6 +392,9 @@ public static class FolderMirrorSync
         Album/     Poképark photos and their captions.
         Restore points/  Your pinned restore points, as ordinary .sav files, by game.
         Items/     Item presets.
+        HOME/      PKForge's copy of your Pokémon HOME: one record per Pokémon, and an index.
+        Cobblemon/ What PKForge keeps of each Cobblemon Pokémon so it goes back to Minecraft whole.
+        Pokemon/   Presets, the forms a game could not hold, and which Pokémon are one Pokémon.
         Exports/   Where PKForge puts .pk exports and full data archives.
 
         When a file changed both here and in the app since the last sync, both are kept:

@@ -70,8 +70,11 @@ public sealed partial class SaveCard(IReadOnlyList<DetectedSave> saves) : Observ
         }
     }
 
-    /// <summary>The tile's last line: the date it was last played. Emulators and folders live in the chooser and the save menu.</summary>
-    public string DetailLine => SaveDescriptions.GroupDetail(Saves.Count > 0 ? Saves : [Save]);
+    /// <summary>The tile's last line: the date it was last played (a cloud save: the PC it is on). Emulators and folders live in the chooser and the save menu.</summary>
+    public string DetailLine => IsCloud ? $"On {Save.FolderHint}" : SaveDescriptions.GroupDetail(Saves.Count > 0 ? Saves : [Save]);
+
+    /// <summary>Another PC's save, from Google Drive: drawn with a cloud on the cart.</summary>
+    public bool IsCloud => Infrastructure.CloudSave.IsCloud(Save.DocumentId);
 
     public string? ColorKey => Save.Identity?.ColorKey;
 
@@ -448,10 +451,35 @@ public partial class SavePickerViewModel : ObservableObject
         RebuildGroups();
     }
 
+    /// <summary>The other PCs' saves in Google Drive changed: their cartridges follow.</summary>
+    public void RefreshCloudShelf() => RebuildGroups();
+
+    /// <summary>
+    /// A save another PC keeps in Google Drive, as a shelf save: the name, art, color, trainer and play
+    /// time that PC shows, and the PC's name where a folder would be. Opening it opens the cloud copy.
+    /// </summary>
+    public static DetectedSave CloudShelfSave(Infrastructure.CloudSave save)
+    {
+        var card = save.Card;
+        var label = card?.GameLabel ?? save.GameLabel;
+        var game = card?.Game ?? label;
+        return new DetectedSave(save.DocumentId, save.FileName, label, EmulatorKind.LinkedFile, false, save.Modified,
+            card?.Generation ?? 0, card?.TrainerName, card?.PlayTime,
+            FolderHint: save.Device,
+            Identity: new ResolvedSaveIdentity(label, game, card?.ArtLabel ?? game, card?.ColorKey, SaveFormat.Auto, IsCustomized: false, ArtKey: card?.ArtKey),
+            LastSavedInGame: card?.LastSavedInGame);
+    }
+
+    /// <summary>Every other PC's game saves (Cobblemon worlds go to the Cobblemon section), one cartridge each.</summary>
+    private static IEnumerable<SaveCard> CloudCards() =>
+        (IPlatformApplication.Current?.Services.GetService<DriveMirror>()?.CloudShelf ?? [])
+            .Where(save => !save.IsCobblemon)
+            .Select(save => new SaveCard(CloudShelfSave(save)));
+
     private void RebuildGroups()
     {
         Groups.Clear();
-        IEnumerable<SaveCard> groups = SaveShelf.Group(Saves).Select(saves => new SaveCard(saves));
+        IEnumerable<SaveCard> groups = SaveShelf.Group(Saves).Select(saves => new SaveCard(saves)).Concat(CloudCards());
 
         groups = _filterKey switch
         {

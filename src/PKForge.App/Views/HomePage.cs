@@ -334,7 +334,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     /// <summary>The Cobblemon Transporter list; the entry picked opens in the boxes like a game.</summary>
     private async Task ShowCobblemonAsync()
     {
-        if (await CobblemonMenu.ShowAsync(_hostGrid) is not { } entry) return;
+        if (await CobblemonMenu.ShowAsync(_hostGrid) is not { } picked) return;
+        var entry = (picked.DocumentId, Name: picked.DisplayName);
         var services = IPlatformApplication.Current?.Services;
         if (services?.GetService<ISaveSessionService>() is not { } sessions || services.GetService<BoxBrowserViewModel>() is not { } boxes) return;
         try
@@ -393,6 +394,12 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             if (IPlatformApplication.Current?.Services.GetService<DriveMirror>() is { } driveMirror)
             {
                 DriveNotices.Attach(driveMirror);
+                // The other PCs' saves come and go on the shelf as Drive changes.
+                driveMirror.CloudShelfChanged += () => MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    _viewModel.RefreshCloudShelf();
+                    MoveShelf(_shelfIndex);
+                });
                 driveMirror.Start(syncNow: !_folderSyncedThisLaunch);
             }
             _folderSyncedThisLaunch = true;
@@ -645,6 +652,12 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     /// <summary>Long-press / B: the save's identity menu ("Open save" first); a shared cartridge picks the save first.</summary>
     private async Task ShowSaveMenuAsync(SaveCard card)
     {
+        // Another PC's save: its name, color and art are set on that PC, so it only opens.
+        if (card.IsCloud)
+        {
+            await OpenCardAsync(card);
+            return;
+        }
         var save = await ChooseSaveAsync(card, "");
         if (save is null) return;
         if (await SaveIdentitySheet.ShowAsync(_hostGrid, _viewModel, save))
@@ -1747,6 +1760,14 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         };
         countBadge.SetBinding(IsVisibleProperty, nameof(SaveCard.HasSeveralSaves));
         iconHost.Children.Add(countBadge);
+
+        // Another PC's save, from Google Drive: a cloud on the cart's top corner.
+        var cloud = PksmIcons.Icon("cloud", 22, PksmIcons.Native);
+        cloud.HorizontalOptions = LayoutOptions.End;
+        cloud.VerticalOptions = LayoutOptions.Start;
+        cloud.Margin = new Thickness(0, 0, 16, 0); // straddles the cart's top right corner (the cart is 76 wide in 128)
+        cloud.SetBinding(IsVisibleProperty, nameof(SaveCard.IsCloud));
+        iconHost.Children.Add(cloud);
 
         var card = Kit.DevicePanel(new VerticalStackLayout
         {

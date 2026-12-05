@@ -120,7 +120,9 @@ public sealed class PkforgeFolder
     {
         var path = Path.GetRelativePath(Root, fullPath).Replace('\\', '/');
         return path.StartsWith("bank/") || path.StartsWith("pokepark-album/") || path.StartsWith("backups/") || path.StartsWith(CustomGameArt.Folder + "/") || path == "item-presets.json" || path == "item-bank/item-bank.json" || path == "mon-presets.json"
-            || path == AchievementStore.Folder + "/" + AchievementStore.FileName;
+            || path == AchievementStore.Folder + "/" + AchievementStore.FileName
+            || (path.StartsWith("cobblemon/originals/") && path.EndsWith(".nbt")) || path == "carried-forms.json" || path == FileIdentityTrail.FileName
+            || path.StartsWith("home/entries/") || path == "home/index.json";
     }
 
     /// <summary>Syncs after <paramref name="delay"/>; a newer request replaces a waiting one.</summary>
@@ -195,7 +197,8 @@ public sealed class PkforgeFolder
         var bank = services.GetRequiredService<IBankService>();
         var names = new BankBoxNames(Path.Combine(Root, "bank"));
         var species = PKHeX.Core.GameInfo.GetStrings("en").specieslist;
-        return
+        var home = services.GetRequiredService<HomeStore>();
+        List<IMirrorSource> sources =
         [
             new BankMirrorSource(bank, names, (bytes, file, format) => engine.TryDescribeEntity(bytes, file, format),
                 info => (uint)info.Species < (uint)species.Length ? species[info.Species] : $"Species {info.Species}", RecentlyRemoved),
@@ -213,8 +216,29 @@ public sealed class PkforgeFolder
             new AchievementMirrorSource(services.GetRequiredService<AchievementStore>()),
             new FileMirrorSource("Walker/walk.json", PokewalkerStrolls.FilePath, RecentlyRemoved, IsJson),
             new PinnedSavesMirrorSource(services.GetRequiredService<IBackupService>()),
+            // Cobblemon's own data for each Pokémon it sent to the games, one file each: equally good
+            // from either PC, so one read on both keeps this PC's.
+            new DirectoryMirrorSource(CobblemonOriginalsFolder, Path.Combine(Root, "cobblemon", "originals"), RecentlyRemoved,
+                toFolder: name => KeyFile(name, ".nbt"), fromFolder: name => KeyFile(name, ".nbt"), keepOwnOnConflict: true),
+            // Which identities are one Pokémon: only grows, every PC's pairs together.
+            new MergingFileMirrorSource("Pokemon/identity-trail.json", IdentityTrails.Shared.ReadBytes, FileIdentityTrail.IsTrail, IdentityTrails.Shared.MergeIn),
+            // The HOME dump: each Pokémon's record, and the index of what HOME holds. Links to the
+            // games stay on each PC: they point at that PC's saves.
+            new DirectoryMirrorSource("HOME/Pokemon/", home.EntriesFolder, RecentlyRemoved,
+                toFolder: name => KeyFile(name, ".ph"), fromFolder: name => KeyFile(name, ".ph"), keepOwnOnConflict: true),
+            new MergingFileMirrorSource("HOME/index.json", home.IndexBytes, HomeStore.IsIndex, home.TakeIndex, home.MergeIndex),
         ];
+        // Forms a format could not hold, to give back later: only grows too.
+        if (PKForge.Engine.CarriedForms.Store is PKForge.Engine.FileCarriedForms forms)
+            sources.Add(new MergingFileMirrorSource("Pokemon/carried-forms.json", forms.ReadBytes, PKForge.Engine.FileCarriedForms.IsCarriedForms, forms.MergeIn));
+        return sources;
     }
+
+    private const string CobblemonOriginalsFolder = "Cobblemon/Originals/";
+
+    /// <summary>The name when it is a 16-hex-digit key file ("0123abcd0123abcd.nbt"), otherwise null: nothing else in those folders is PKForge's.</summary>
+    private static string? KeyFile(string name, string extension) =>
+        name.Length == 16 + extension.Length && name.EndsWith(extension, StringComparison.OrdinalIgnoreCase) && name[..16].All(char.IsAsciiHexDigit) ? name : null;
 
     /// <summary>A pulled walk is taken only when it is whole JSON; a half-synced file is left for the next pass.</summary>
     private static bool IsJson(byte[] bytes)

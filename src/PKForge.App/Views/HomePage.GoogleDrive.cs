@@ -56,7 +56,7 @@ public sealed partial class HomePage
             options.Add(new("Open in Drive", IconPath: "link", Detail: "The PKForge folder, in your browser."));
             options.Add(new("Sign out", IconPath: "unlink", Detail: "Syncing stops. Nothing in your Drive is deleted."));
             var choice = await PadMenu.ShowAsync(_hostGrid, DriveTitle,
-                $"Signed in as {drive.Email ?? "your Google account"}. Your Bank, photos, presets, Item Bank, Pokédex, achievements, pinned saves and settings sync with the PKForge folder in your Drive.",
+                $"Signed in as {drive.Email ?? "your Google account"}. Your Bank, photos, presets, Item Bank, Pokédex, achievements, HOME, Cobblemon data, game saves, pinned saves and settings sync with the PKForge folder in your Drive.",
                 [.. options]);
             switch (choice)
             {

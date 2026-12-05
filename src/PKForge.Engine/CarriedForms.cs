@@ -133,6 +133,49 @@ public sealed class FileCarriedForms(string path) : ICarriedFormStore
         }
     }
 
+    /// <summary>The file as it is on disk, or null when there is none yet.</summary>
+    public byte[]? ReadBytes()
+    {
+        lock (_gate)
+        {
+            try { return File.Exists(path) ? File.ReadAllBytes(path) : null; }
+            catch (IOException) { return null; }
+        }
+    }
+
+    /// <summary>True when <paramref name="bytes"/> is a carried forms file.</summary>
+    public static bool IsCarriedForms(byte[] bytes) => Parse(bytes) is not null;
+
+    /// <summary>
+    /// Takes in another device's copy: its forms, plus any only this device has. When it already has
+    /// all of this device's, it is kept byte for byte, so two devices settle on one file.
+    /// </summary>
+    public void MergeIn(byte[] theirs)
+    {
+        var incoming = Parse(theirs) ?? throw new InvalidDataException("Not a carried forms file.");
+        lock (_gate)
+        {
+            var extra = Load().Where(pair => !incoming.ContainsKey(pair.Key)).ToList();
+            foreach (var (key, form) in extra) incoming[key] = form;
+            _forms = incoming;
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+            var temp = path + ".tmp";
+            if (extra.Count == 0) File.WriteAllBytes(temp, theirs);
+            else File.WriteAllText(temp, JsonSerializer.Serialize(incoming, Json));
+            File.Move(temp, path, overwrite: true);
+        }
+    }
+
+    private static Dictionary<string, CarriedForm>? Parse(byte[] bytes)
+    {
+        try
+        {
+            var forms = JsonSerializer.Deserialize<Dictionary<string, CarriedForm>>(bytes, Json);
+            return forms is not null && forms.Values.All(form => form is { Name: not null }) ? forms : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
     private Dictionary<string, CarriedForm> Load()
     {
         if (_forms is not null) return _forms;

@@ -1,3 +1,4 @@
+using PKForge.App.Services;
 using PKForge.Domain;
 using PKForge.Engine.Cobblemon;
 
@@ -14,12 +15,17 @@ public static class CobblemonMenu
     private static CobblemonSaveStore Store => IPlatformApplication.Current!.Services.GetRequiredService<CobblemonSaveStore>();
 
     /// <summary>The entry to open, or null when the player backed out.</summary>
-    public static async Task<CobblemonEntry?> ShowAsync(Grid host)
+    public static async Task<PickedDocument?> ShowAsync(Grid host)
     {
         while (true)
         {
             var entries = Store.All;
             var options = entries.Select(e => new PadOption(e.Name, IconPath: e.Kind == CobblemonPackKind.Legacy ? "folder" : "ball", Detail: Describe(e))).ToList();
+            // The other PCs' Cobblemon worlds, from Google Drive: opened and edited here, saved back to Drive.
+            var cloud = (IPlatformApplication.Current?.Services.GetService<DriveMirror>()?.CloudShelf ?? []).Where(c => c.IsCobblemon).ToList();
+            var cloudLabels = cloud.Select(c => $"{c.Card?.GameLabel ?? Path.GetFileNameWithoutExtension(c.FileName)} ({c.Device})").ToList();
+            options.AddRange(cloud.Select((c, i) => new PadOption(cloudLabels[i], IconPath: "cloud",
+                Detail: $"On {c.Device}, from Google Drive · {c.Modified.ToLocalTime():MMM d, HH:mm}")));
             options.Add(new("Add…", IconPath: "create", Detail: "A Cobblemon save, or a Legacy Transporter folder."));
             if (entries.Count > 0) options.Add(new("Manage…", IconPath: "rename", Detail: "Rename, change files, set boxes, or remove from this list."));
             var choice = await PadMenu.ShowAsync(host, "Cobblemon Transporter 2",
@@ -28,7 +34,7 @@ public static class CobblemonMenu
             if (choice is null) return null;
             if (choice == "Add…")
             {
-                if (await AddAsync(host) is { } added) return added;
+                if (await AddAsync(host) is { } added) return new PickedDocument(added.DocumentId, added.Name);
                 continue;
             }
             if (choice == "Manage…")
@@ -37,7 +43,8 @@ public static class CobblemonMenu
                 continue;
             }
             var index = options.FindIndex(o => o.Label == choice);
-            if (index >= 0 && index < entries.Count) return entries[index];
+            if (index >= 0 && index < entries.Count) return new PickedDocument(entries[index].DocumentId, entries[index].Name);
+            if (index >= entries.Count && index < entries.Count + cloud.Count) return new PickedDocument(cloud[index - entries.Count].DocumentId, choice);
         }
     }
 

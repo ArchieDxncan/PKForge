@@ -4,7 +4,24 @@ using PKForge.Domain;
 namespace PKForge.Infrastructure;
 
 /// <summary>A save in this device's library that can go to the cloud.</summary>
-public sealed record CloudSaveCandidate(string DocumentId, string GameLabel, string FileName);
+public sealed record CloudSaveCandidate(string DocumentId, string GameLabel, string FileName, CloudShelfCard? Card = null);
+
+/// <summary>
+/// What the other PCs' Home shows of a save, so they draw its cartridge without reading the save:
+/// its name, the game behind it (for the art), color, trainer and play time. Kept per PC in
+/// <c>Saves/&lt;device&gt;/.shelf.json</c>, by each save's path below that folder.
+/// </summary>
+public sealed record CloudShelfCard(string GameLabel, string? Game = null, string? ArtLabel = null, string? ColorKey = null,
+    string? ArtKey = null, int Generation = 0, string? TrainerName = null, string? PlayTime = null, DateTime? LastSavedInGame = null)
+{
+    public const string FileName = ".shelf.json";
+
+    public static Dictionary<string, CloudShelfCard> Read(byte[] bytes)
+    {
+        try { return JsonSerializer.Deserialize<Dictionary<string, CloudShelfCard>>(bytes) ?? []; }
+        catch (JsonException) { return []; }
+    }
+}
 
 /// <summary>The device side of the saves sync: its saves, read and written back through the app's own safe path.</summary>
 public interface ICloudSaveHost
@@ -107,6 +124,7 @@ public sealed class GameSavesMirrorSource(ICloudSaveHost host, CloudSaveChoices 
     public const string Root = "Saves/";
 
     private Dictionary<string, string> _byPath = new(MirrorPlan.PathComparer);
+    private readonly SortedDictionary<string, CloudShelfCard> _cards = new(StringComparer.Ordinal);
 
     public string Prefix => DeviceRoot(device);
 
@@ -114,7 +132,10 @@ public sealed class GameSavesMirrorSource(ICloudSaveHost host, CloudSaveChoices 
 
     public async ValueTask<IReadOnlyList<LocalMirrorFile>> SnapshotAsync(IReadOnlyDictionary<string, MirrorRecord> records, CancellationToken cancellationToken)
     {
-        var paths = choices.PathsFor(host.Saves(), Prefix);
+        var saves = host.Saves();
+        var paths = choices.PathsFor(saves, Prefix);
+        var cards = saves.Where(s => s.Card is not null).ToDictionary(s => s.DocumentId, s => s.Card!, StringComparer.Ordinal);
+        _cards.Clear();
         var byPath = new Dictionary<string, string>(MirrorPlan.PathComparer);
         var files = new List<LocalMirrorFile>();
         foreach (var (documentId, path) in paths)
@@ -124,6 +145,7 @@ public sealed class GameSavesMirrorSource(ICloudSaveHost host, CloudSaveChoices 
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { continue; } // gone or locked: next time
             if (bytes.Length == 0) continue;
             byPath[path] = documentId;
+            if (cards.TryGetValue(documentId, out var card)) _cards[path[Prefix.Length..]] = card;
             var held = bytes;
             files.Add(new LocalMirrorFile(path, MirrorPlan.Hash(held), () => held));
         }
@@ -154,6 +176,10 @@ public sealed class GameSavesMirrorSource(ICloudSaveHost host, CloudSaveChoices 
         // Deleted in the cloud: the game's save stays, and goes up again next sync.
         return new MirrorApplied(leftAlone, 0);
     }
+
+    /// <summary>The shelf cards of this PC's saves, for the other PCs' Home.</summary>
+    public IReadOnlyList<(string Path, byte[] Bytes)> Extras() =>
+        _cards.Count == 0 ? [] : [(Prefix + CloudShelfCard.FileName, JsonSerializer.SerializeToUtf8Bytes(_cards))];
 }
 
 /// <summary>A save changed in the game and in the cloud at once: the game's copy kept the path, the cloud's

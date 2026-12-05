@@ -77,6 +77,47 @@ public sealed class DriveMirror
 
     public bool IsSyncing => _syncing;
 
+    private static string CloudShelfPath => Path.Combine(PkforgeFolder.Root, "cloud-shelf.json");
+    private IReadOnlyList<CloudSave>? _cloudShelf;
+
+    /// <summary>Raised (on any thread) when the other PCs' saves in Drive changed.</summary>
+    public event Action? CloudShelfChanged;
+
+    /// <summary>
+    /// The other PCs' saves and Cobblemon worlds as last seen in Drive, for Home's shelf and the Cobblemon
+    /// section. Kept on disk too, so they show at launch (and offline) before the first sync; none signed out.
+    /// </summary>
+    public IReadOnlyList<CloudSave> CloudShelf
+    {
+        get
+        {
+            if (!_drive.IsSignedIn) return [];
+            if (_cloudShelf is { } known) return known;
+            try { _cloudShelf = File.Exists(CloudShelfPath) ? JsonSerializer.Deserialize<List<CloudSave>>(File.ReadAllBytes(CloudShelfPath)) ?? [] : []; }
+            catch (Exception error) when (error is IOException or JsonException) { _cloudShelf = []; }
+            return _cloudShelf;
+        }
+    }
+
+    /// <summary>Looks at the other PCs' saves in Drive again (after each sync); tells Home only when they changed.</summary>
+    private async Task RefreshCloudShelfAsync()
+    {
+        if (CloudSaves is not { } cloud) return;
+        try
+        {
+            var now = await cloud.ListAsync().ConfigureAwait(false);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(now);
+            if (bytes.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(CloudShelf))) return;
+            _cloudShelf = now;
+            AtomicFile.Write(CloudShelfPath, bytes);
+            CloudShelfChanged?.Invoke();
+        }
+        catch (Exception error) when (error is IOException or HttpRequestException or TaskCanceledException or GoogleAuthException)
+        {
+            AppLog.Warn("google", $"The other PCs' saves could not be listed ({error.Message})");
+        }
+    }
+
     public PkforgeFolder.Stored? LastReport
     {
         get
@@ -121,11 +162,14 @@ public sealed class DriveMirror
             File.Delete(StatePath);
             File.Delete(ItemBankCommonPath);
             File.Delete(SettingsLedgerPath); // signed in again, Drive's settings win again
+            File.Delete(CloudShelfPath); // another account's PCs are not this one's
         }
         catch (IOException error) { AppLog.Error("google", "Drive's sync state could not be cleared", error); }
         Preferences.Default.Remove(StateFolderKey);
         Preferences.Default.Remove(ReportKey);
+        _cloudShelf = null;
         Changed?.Invoke();
+        CloudShelfChanged?.Invoke();
     }
 
     private void OnWrite(object sender, FileSystemEventArgs change)
@@ -174,6 +218,7 @@ public sealed class DriveMirror
                     // its new id starts a first sync, rather than reading as everything deleted.
                     var folder = await _drive.EnsureFolderAsync().ConfigureAwait(false);
                     report = await SyncAsync(tree, folder, progress).ConfigureAwait(false);
+                    await RefreshCloudShelfAsync().ConfigureAwait(false);
                 }
                 catch (Exception error)
                 {

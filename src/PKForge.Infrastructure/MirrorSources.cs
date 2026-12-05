@@ -270,7 +270,7 @@ public sealed class BankMirrorSource(
 /// the file is not mirrored / is left alone), and <paramref name="accepts"/> checks a pulled copy.</summary>
 public sealed class DirectoryMirrorSource(string prefix, string localDirectory, RecentlyRemovedStore removed,
     Func<DateTimeOffset>? clock = null, Func<string, string?>? toFolder = null, Func<string, string?>? fromFolder = null,
-    Func<byte[], bool>? accepts = null) : IMirrorSource
+    Func<byte[], bool>? accepts = null, bool keepOwnOnConflict = false) : IMirrorSource
 {
     private string? ToFolder(string name) => toFolder is null ? name : toFolder(name);
 
@@ -330,6 +330,15 @@ public sealed class DirectoryMirrorSource(string prefix, string localDirectory, 
         return ValueTask.FromResult(new MirrorApplied(leftAlone, holding));
     }
 
+    /// <summary>With <c>keepOwnOnConflict</c>, a file changed on both sides keeps this device's copy (for
+    /// files that are equally good either way, such as one Pokémon's stored data): no conflict copy.</summary>
+    public ValueTask<byte[]?> MergeConflictAsync(string path, byte[] theirs, CancellationToken cancellationToken)
+    {
+        if (!keepOwnOnConflict || FromFolder(path[prefix.Length..]) is not { } name || Inside(name) is not { } target || !File.Exists(target))
+            return ValueTask.FromResult<byte[]?>(null);
+        return ValueTask.FromResult<byte[]?>(File.ReadAllBytes(target));
+    }
+
     /// <summary>The private file a folder name maps to, or null when it would land outside the folder
     /// (a name the folder's provider allowed but this file system reads as a path).</summary>
     private string? Inside(string name)
@@ -371,6 +380,50 @@ public sealed class FileMirrorSource(string folderPath, string localPath, Recent
             return ValueTask.FromResult(new MirrorApplied([], 1));
         }
         return ValueTask.FromResult(MirrorApplied.Nothing);
+    }
+}
+
+/// <summary>
+/// One private file that is merged, never replaced: a copy that comes in is taken in by
+/// <paramref name="takeIn"/> (a pull: this side had not changed), or by <paramref name="mergeIn"/> when
+/// both sides changed (<paramref name="takeIn"/> if not given). A deletion in the folder is not
+/// followed: the file is sent back at the next sync.
+/// </summary>
+public sealed class MergingFileMirrorSource(string folderPath, Func<byte[]?> read, Func<byte[], bool> accepts,
+    Action<byte[]> takeIn, Action<byte[]>? mergeIn = null) : IMirrorSource
+{
+    public string Prefix => folderPath;
+
+    public ValueTask<IReadOnlyList<LocalMirrorFile>> SnapshotAsync(IReadOnlyDictionary<string, MirrorRecord> records, CancellationToken cancellationToken)
+    {
+        var bytes = read();
+        return ValueTask.FromResult<IReadOnlyList<LocalMirrorFile>>(bytes is null ? [] : [new LocalMirrorFile(folderPath, MirrorPlan.Hash(bytes), () => bytes)]);
+    }
+
+    public ValueTask<MirrorApplied> ApplyAsync(IReadOnlyList<IncomingFile> pulled, IReadOnlyList<string> deleted, CancellationToken cancellationToken)
+    {
+        var leftAlone = new List<(string, string)>();
+        foreach (var file in pulled)
+        {
+            if (!accepts(file.Bytes)) { leftAlone.Add((file.Path, "PKForge cannot read this file")); continue; }
+            try { takeIn(file.Bytes); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                leftAlone.Add((file.Path, $"the copy here could not be written ({error.Message})"));
+            }
+        }
+        return ValueTask.FromResult(new MirrorApplied(leftAlone, 0));
+    }
+
+    public ValueTask<byte[]?> MergeConflictAsync(string path, byte[] theirs, CancellationToken cancellationToken)
+    {
+        if (!accepts(theirs)) return ValueTask.FromResult<byte[]?>(null);
+        try { (mergeIn ?? takeIn)(theirs); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return ValueTask.FromResult<byte[]?>(null);
+        }
+        return ValueTask.FromResult(read());
     }
 }
 

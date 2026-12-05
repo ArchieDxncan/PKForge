@@ -17,9 +17,12 @@ public sealed class LibraryCloudSaveHost(IServiceProvider services) : ICloudSave
     {
         var shelf = MainThread.InvokeOnMainThreadAsync(() =>
             services.GetService<SavePickerViewModel>()?.Saves.Where(s => !s.IsCopy && !CloudSave.IsCloud(s.DocumentId))
-                .Select(s => new CloudSaveCandidate(s.DocumentId, s.GameLabel, s.FileName)).ToList() ?? []).GetAwaiter().GetResult();
+                .Select(s => new CloudSaveCandidate(s.DocumentId, s.GameLabel, s.FileName,
+                    // What the other PCs' shelves draw: the art and color follow the game, never the name.
+                    new CloudShelfCard(s.GameLabel, s.Identity?.GameLabel ?? s.Guess?.Label, s.ArtLabel, s.Identity?.ColorKey, s.CustomArtKey,
+                        s.Generation, s.TrainerName, s.PlayTime, s.LastSavedInGame))).ToList() ?? []).GetAwaiter().GetResult();
         var cobblemon = services.GetService<CobblemonSaveStore>()?.All
-            .Select(e => new CloudSaveCandidate(e.DocumentId, "Cobblemon", $"{e.Name}.cobblemon")) ?? [];
+            .Select(e => new CloudSaveCandidate(e.DocumentId, CloudSave.CobblemonFolder, $"{e.Name}.cobblemon", new CloudShelfCard(e.Name))) ?? [];
         return [.. shelf, .. cobblemon];
     }
 
