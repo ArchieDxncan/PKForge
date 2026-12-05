@@ -142,9 +142,11 @@ public sealed class PkforgeFolder
     }
 
     /// <summary>Runs one sync now (waiting for one already running). Never throws.</summary>
-    public async Task<Stored?> SyncNowAsync()
+    /// <param name="progress">What the sync is doing, file by file, for a progress bar.</param>
+    public async Task<Stored?> SyncNowAsync(IProgress<MirrorProgress>? progress = null)
     {
         if (Folder is not { } folder) return null;
+        if (OneSyncAtATime.CurrentCount == 0) progress?.Report(new MirrorProgress("Waiting for the sync already running…", 0));
         await OneSyncAtATime.WaitAsync().ConfigureAwait(false);
         _syncing = true;
         Changed?.Invoke();
@@ -157,7 +159,7 @@ public sealed class PkforgeFolder
                 {
                     RecentlyRemoved.Prune(DateTimeOffset.UtcNow);
                     var access = (IFolderTreeAccess)_services.GetRequiredService<IFolderFileAccess>();
-                    var (result, state) = await FolderMirrorSync.SyncAsync(access, folder.TreeId, SourcesFor(_services, Path.Combine(Root, "mirror-item-bank.json")), MirrorState.Load(StatePath), DateTimeOffset.Now).ConfigureAwait(false);
+                    var (result, state) = await FolderMirrorSync.SyncAsync(access, folder.TreeId, SourcesFor(_services, Path.Combine(Root, "mirror-item-bank.json")), MirrorState.Load(StatePath), DateTimeOffset.Now, progress: progress).ConfigureAwait(false);
                     state.Save(StatePath);
                     report = result;
                     AppLog.Info("folder", $"PKForge folder synced: {report.Summary}");

@@ -29,6 +29,12 @@ public sealed class GoogleDriveTests : IDisposable
         public void Clear() => Saved = null;
     }
 
+    /// <summary>Reports straight away, on the sync's own thread (Progress&lt;T&gt; would post them later).</summary>
+    private sealed class Inline<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
+    }
+
     private GoogleDriveTreeAccess Drive() => new(_http, (force, _) => Task.FromResult(_google.ValidToken));
 
     [Fact]
@@ -88,9 +94,16 @@ public sealed class GoogleDriveTests : IDisposable
         Directory.CreateDirectory(first);
         File.WriteAllBytes(Path.Combine(first, "a.png"), [1, 2]);
         File.WriteAllBytes(Path.Combine(first, "b.png"), [3]);
-        var (report, state) = await FolderMirrorSync.SyncAsync(drive, tree, [new DirectoryMirrorSource("Album/", first, removed)], null, DateTimeOffset.Now);
+        var steps = new List<MirrorProgress>();
+        var (report, state) = await FolderMirrorSync.SyncAsync(drive, tree, [new DirectoryMirrorSource("Album/", first, removed)], null, DateTimeOffset.Now,
+            progress: new Inline<MirrorProgress>(steps.Add));
         Assert.Null(report.Error);
         Assert.Equal(2, report.Pushed);
+        // Each file on the progress screen as it goes, the bar only ever moving forward.
+        Assert.Contains(steps, s => s.Text == "Sending Album › a.png (1 of 2)");
+        Assert.Contains(steps, s => s.Text == "Sending Album › b.png (2 of 2)");
+        Assert.Equal(1, steps[^1].Fraction);
+        Assert.Equal(steps.Select(s => s.Fraction).Order(), steps.Select(s => s.Fraction));
 
         // The second PC, with no album, takes it down.
         var second = Path.Combine(_root, "second");

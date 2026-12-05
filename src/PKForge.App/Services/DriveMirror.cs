@@ -153,9 +153,11 @@ public sealed class DriveMirror
     }
 
     /// <summary>Runs one sync now (waiting for any mirror sync already running). Never throws; null when signed out.</summary>
-    public async Task<PkforgeFolder.Stored?> SyncNowAsync()
+    /// <param name="progress">What the sync is doing, file by file, for a progress bar.</param>
+    public async Task<PkforgeFolder.Stored?> SyncNowAsync(IProgress<MirrorProgress>? progress = null)
     {
         if (!_drive.IsSignedIn) return null;
+        if (PkforgeFolder.OneSyncAtATime.CurrentCount == 0) progress?.Report(new MirrorProgress("Waiting for the sync already running…", 0));
         await PkforgeFolder.OneSyncAtATime.WaitAsync().ConfigureAwait(false);
         _syncing = true;
         Changed?.Invoke();
@@ -171,7 +173,7 @@ public sealed class DriveMirror
                     // Looked up every time (one request): a PKForge folder binned in Drive is made again, and
                     // its new id starts a first sync, rather than reading as everything deleted.
                     var folder = await _drive.EnsureFolderAsync().ConfigureAwait(false);
-                    report = await SyncAsync(tree, folder).ConfigureAwait(false);
+                    report = await SyncAsync(tree, folder, progress).ConfigureAwait(false);
                 }
                 catch (Exception error)
                 {
@@ -276,7 +278,7 @@ public sealed class DriveMirror
         }
     }
 
-    private async Task<MirrorReport> SyncAsync(GoogleDriveTreeAccess tree, string folder)
+    private async Task<MirrorReport> SyncAsync(GoogleDriveTreeAccess tree, string folder, IProgress<MirrorProgress>? progress)
     {
         // Where Drive's change feed stands before this sync: the live check asks from here, so a change
         // made while the sync runs is never missed (the sync's own writes cost one quiet sync more).
@@ -306,7 +308,7 @@ public sealed class DriveMirror
             // another PC edited the cloud copy and the game's file is unchanged.
             new GameSavesMirrorSource(new LibraryCloudSaveHost(_services), SaveChoices, DeviceName),
         ];
-        var result = await FolderMirrorSync.SyncAsync(tree, folder, sources, previous, DateTimeOffset.Now).ConfigureAwait(false);
+        var result = await FolderMirrorSync.SyncAsync(tree, folder, sources, previous, DateTimeOffset.Now, progress: progress).ConfigureAwait(false);
         result.State.Save(StatePath);
         Preferences.Default.Set(StateFolderKey, folder);
         _changesToken = token;

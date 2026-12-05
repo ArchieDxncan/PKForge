@@ -1,5 +1,6 @@
 using PKForge.App.Services;
 using PKForge.Domain;
+using PKForge.Infrastructure;
 
 namespace PKForge.App.Views;
 
@@ -81,7 +82,7 @@ public sealed partial class HomePage
     {
         var overlay = LoadingOverlay.Show(_hostGrid, "Syncing the PKForge folder…", mirror.Folder?.DisplayName ?? "");
         PkforgeFolder.Stored? report;
-        try { report = await mirror.SyncNowAsync(); }
+        try { report = await mirror.SyncNowAsync(new Progress<MirrorProgress>(step => overlay.Report(step.Text, step.Fraction))); }
         finally { overlay.Close(); }
         if (report is null) return;
         _viewModel.Status = report.Summary;

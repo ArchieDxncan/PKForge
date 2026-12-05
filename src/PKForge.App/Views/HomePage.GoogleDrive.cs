@@ -189,7 +189,8 @@ public sealed partial class HomePage
         if (DriveSync is not { } mirror) return;
         var overlay = LoadingOverlay.Show(_hostGrid, "Syncing with Google Drive…", Drive?.Email ?? "");
         PkforgeFolder.Stored? report;
-        try { report = await mirror.SyncNowAsync(); }
+        // Each file as it goes, on the bar: a first sync sends everything and can take a while.
+        try { report = await mirror.SyncNowAsync(new Progress<MirrorProgress>(step => overlay.Report(step.Text, step.Fraction))); }
         finally { overlay.Close(); }
         if (report is null) return;
         _viewModel.Status = report.Summary;

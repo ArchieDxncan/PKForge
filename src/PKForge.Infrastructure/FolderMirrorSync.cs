@@ -83,14 +83,19 @@ public sealed class MirrorState
 /// and the PKForge folder. Paths no source owns, hidden files, README.txt and Exports/ are
 /// never touched by the plan.
 /// </summary>
+/// <summary>How far a sync is: what it is doing now ("Sending Bank/Box 1/025 - Pikachu.pk7") and 0-1 of the way.</summary>
+public sealed record MirrorProgress(string Text, double Fraction);
+
 public static class FolderMirrorSync
 {
     public const string ReadmePath = "README.txt";
 
     public static async Task<(MirrorReport Report, MirrorState State)> SyncAsync(
         IFolderTreeAccess folder, string treeId, IReadOnlyList<IMirrorSource> sources, MirrorState? previous,
-        DateTimeOffset now, CancellationToken cancellationToken = default)
+        DateTimeOffset now, CancellationToken cancellationToken = default, IProgress<MirrorProgress>? progress = null)
     {
+        // Reading the folder is the first 30% of the bar, sending and bringing in the rest.
+        progress?.Report(new MirrorProgress("Looking at what is there…", 0));
         var records = new Dictionary<string, MirrorRecord>(previous?.Records ?? [], MirrorPlan.PathComparer);
         var firstSync = previous is null;
         int pushed = 0, pulled = 0, deletedRemote = 0, removed = 0;
@@ -99,6 +104,10 @@ public static class FolderMirrorSync
         var today = DateOnly.FromDateTime(now.LocalDateTime);
 
         var listing = await folder.ListTreeAsync(treeId, cancellationToken).ConfigureAwait(false);
+        // Only files whose stamps changed are read: all of them the first time, few after.
+        var toRead = listing.Count(file => OwnerOf(sources, file.Path) is not null
+            && !(records.TryGetValue(file.Path, out var seen) && seen.RemoteSize == file.Size && seen.RemoteModifiedMs == file.Modified.ToUnixTimeMilliseconds()));
+        var read = 0;
         var remoteBytes = new Dictionary<string, byte[]>(MirrorPlan.PathComparer);
         var remote = new Dictionary<string, string>(MirrorPlan.PathComparer);
         // The stamps the hashes above belong to, and the paths this sync writes: only those
@@ -115,6 +124,7 @@ public static class FolderMirrorSync
                 remote[file.Path] = known.Hash;
                 continue;
             }
+            progress?.Report(new MirrorProgress($"Reading {Shown(file.Path)} ({++read} of {toRead})", 0.3 * read / Math.Max(1, toRead)));
             var bytes = await folder.ReadAsync(treeId, file.Path, cancellationToken).ConfigureAwait(false);
             remoteBytes[file.Path] = bytes;
             remote[file.Path] = MirrorPlan.Hash(bytes);
@@ -123,6 +133,7 @@ public static class FolderMirrorSync
         // A second pass settles what the first one changed (a dropped .pk takes its Bank name).
         for (var pass = 0; pass < 2; pass++)
         {
+            if (pass == 0) progress?.Report(new MirrorProgress("Looking at your data here…", 0.3));
             var localFiles = new Dictionary<string, LocalMirrorFile>(MirrorPlan.PathComparer);
             foreach (var source in sources)
                 foreach (var file in await source.SnapshotAsync(records, cancellationToken).ConfigureAwait(false))
@@ -151,9 +162,21 @@ public static class FolderMirrorSync
                 ? cached
                 : remoteBytes[path] = await folder.ReadAsync(treeId, path, cancellationToken).ConfigureAwait(false);
 
+            var step = 0;
             foreach (var action in plan)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (pass == 0)
+                {
+                    var doing = action.Kind switch
+                    {
+                        MirrorActionKind.Push => "Sending",
+                        MirrorActionKind.Pull => "Bringing in",
+                        MirrorActionKind.DeleteRemote or MirrorActionKind.DeleteLocal => "Removing",
+                        _ => "Keeping both copies of",
+                    };
+                    progress?.Report(new MirrorProgress($"{doing} {Shown(action.Path)} ({++step} of {plan.Count})", 0.3 + 0.7 * (step - 1) / plan.Count));
+                }
                 switch (action.Kind)
                 {
                     case MirrorActionKind.Push:
@@ -241,6 +264,7 @@ public static class FolderMirrorSync
             }
         }
 
+        progress?.Report(new MirrorProgress("Finishing…", 1));
         // The folder's stamps, so the next sync reads only what changed there. A path read at the
         // start keeps the stamp its hash was taken under; a path this sync wrote gets none, so the
         // next sync reads it once (a stamp listed now could already belong to someone else's edit).
@@ -271,6 +295,13 @@ public static class FolderMirrorSync
     private static MirrorRecord Stamped(Dictionary<string, MirrorRecord> records, string path, string hash, LocalMirrorFile local) =>
         new(hash, records.TryGetValue(path, out var old) ? old.RemoteSize : -1, records.TryGetValue(path, out old) ? old.RemoteModifiedMs : -1,
             local.Size, local.ModifiedMs);
+
+    /// <summary>A path short enough for one line of a progress screen: "Bank › 025 - Pikachu.pk7".</summary>
+    public static string Shown(string path)
+    {
+        var parts = path.Split('/');
+        return parts.Length == 1 ? path : $"{parts[0]} › {parts[^1]}";
+    }
 
     private static bool Hidden(string path) => path.Split('/').Any(segment => segment.StartsWith('.'));
 
