@@ -139,7 +139,11 @@ public sealed class PkforgeFolder
         {
             try { await Task.Delay(delay, next.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
-            await SyncNowAsync().ConfigureAwait(false);
+            // Shown over whatever is in front, only once something comes in: a sync that finds nothing,
+            // or only sends, stays out of sight.
+            var shown = new Views.BackgroundSyncOverlay("Syncing the PKForge folder…", Folder?.DisplayName);
+            try { await SyncNowAsync(shown).ConfigureAwait(false); }
+            finally { shown.Close(); }
         });
     }
 

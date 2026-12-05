@@ -84,7 +84,9 @@ public sealed class MirrorState
 /// never touched by the plan.
 /// </summary>
 /// <summary>How far a sync is: what it is doing now ("Sending Bank/Box 1/025 - Pikachu.pk7") and 0-1 of the way.</summary>
-public sealed record MirrorProgress(string Text, double Fraction);
+/// <summary>One step of a sync for a progress bar. <paramref name="Incoming"/>: this step changes PKForge's own
+/// data (something came in from the other side), not just the folder.</summary>
+public sealed record MirrorProgress(string Text, double Fraction, bool Incoming = false);
 
 public static class FolderMirrorSync
 {
@@ -178,7 +180,8 @@ public static class FolderMirrorSync
                         MirrorActionKind.DeleteRemote or MirrorActionKind.DeleteLocal => "Removing",
                         _ => "Keeping both copies of",
                     };
-                    progress?.Report(new MirrorProgress($"{doing} {Shown(action.Path)} ({++step} of {plan.Count})", 0.3 + 0.7 * (step - 1) / plan.Count));
+                    progress?.Report(new MirrorProgress($"{doing} {Shown(action.Path)} ({++step} of {plan.Count})", 0.3 + 0.7 * (step - 1) / plan.Count,
+                        Incoming: action.Kind is not (MirrorActionKind.Push or MirrorActionKind.DeleteRemote)));
                 }
                 switch (action.Kind)
                 {

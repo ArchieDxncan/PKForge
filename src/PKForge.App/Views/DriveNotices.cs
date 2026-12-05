@@ -73,7 +73,7 @@ internal static class DriveNotices
     }
 
     /// <summary>The root grid of the page in front.</summary>
-    private static Grid? Host()
+    internal static Grid? Host()
     {
         var windows = Application.Current?.Windows;
         if (windows is not { Count: > 0 } || windows[0].Page is not { } root) return null;
