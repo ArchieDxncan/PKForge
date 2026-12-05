@@ -64,7 +64,7 @@ public static class CobblemonConverter
             _ => new PK9(),
         };
         pk.Species = species;
-        pk.Form = CobblemonTables.Form(species, mon.GetString("FormId"));
+        pk.Form = FormOf(mon, species);
         var personal = pk.PersonalInfo;
 
         // Identity: Transporter 1's record, else made from the Pokémon's UUID and its trainer's.
@@ -104,6 +104,9 @@ public static class CobblemonConverter
             pk.Language = (int)LanguageID.English;
         }
         MatchShiny(pk, mon.GetBool("Shiny"));
+        // A form only older games have (a cosplay Pikachu): carried, to be that form again in those games.
+        if (pk.Form == 0 && CobblemonTables.OlderForm(species, CobblemonFormId(mon, species)) is { } older)
+            CarriedForms.Keep(pk, new CarriedForm(species, older.Name));
 
         pk.Gender = CobblemonTables.GenderFrom(mon.GetString("Gender"));
         if (pk.Gender == 2 && personal.Genderless is false) pk.Gender = (byte)(personal.OnlyFemale ? 1 : 0);
@@ -360,13 +363,25 @@ public static class CobblemonConverter
         // Species and form: the template's own ids while they still mean the same Pokémon.
         var oldSpecies = CobblemonTables.Species(mon.GetString("Species") ?? "");
         if (oldSpecies != pk.Species) mon.SetString("Species", CobblemonTables.SpeciesId(pk.Species));
-        var oldFormId = mon.GetString("FormId");
-        if (oldSpecies != pk.Species || CobblemonTables.Form(pk.Species, oldFormId) != pk.Form)
+        // The form Cobblemon shows now (by its aspects), before anything here changes it.
+        var oldFormId = oldSpecies == 0 ? "normal" : CobblemonFormId(mon, oldSpecies);
+        // A form from an older game the games' format could not hold, which Cobblemon has (Rock Star Pikachu).
+        var carried = pk.Form == 0 && CarriedForms.Find(pk) is { } kept && kept.Species == pk.Species
+            ? CobblemonTables.FormIdNamed(pk.Species, kept.Name) : null;
+        if (carried is not null && carried != oldFormId)
+        {
+            mon.SetString("FormId", carried);
+            SetFormAspects(mon, oldSpecies == 0 ? pk.Species : oldSpecies, oldFormId, pk.Species, carried);
+        }
+        else if (carried is null && (template is null || oldSpecies != pk.Species || FormOf(mon, pk.Species) != pk.Form))
         {
             var formId = CobblemonTables.FormId(pk.Species, pk.Form);
             mon.SetString("FormId", formId);
-            SetFormAspects(mon, oldSpecies == 0 ? pk.Species : oldSpecies, oldFormId ?? "normal", pk.Species, formId);
+            SetFormAspects(mon, oldSpecies == 0 ? pk.Species : oldSpecies, oldFormId, pk.Species, formId);
         }
+        WriteMiniorColor(mon, pk);
+        WriteCosplay(mon, pk);
+        WriteGameForm(mon, pk);
 
         mon.SetInt("Level", pk.CurrentLevel);
         mon.SetInt("Experience", (int)Math.Min(pk.EXP, int.MaxValue));
@@ -682,24 +697,159 @@ public static class CobblemonConverter
     private static byte[] FlagsOf(PKM pk) =>
         pk is ITechRecord tr ? [.. Enumerable.Range(0, tr.Permit.RecordCountUsed).Select(i => tr.GetMoveRecordFlag(i) ? (byte)1 : (byte)0)] : [];
 
-    /// <summary>Cobblemon chooses a form by its aspects: the old form's are taken away, the new one's forced.</summary>
+    private static readonly string[] MiniorColors = ["red", "orange", "yellow", "green", "blue", "indigo", "violet"];
+    private const string GameFormKey = "PKForgeForm";
+    private const string GameFormSpeciesKey = "PKForgeFormSpecies";
+
+    /// <summary>
+    /// The games' form of a Cobblemon Pokémon: its FormId; for a Meteor Form Minior, the colour of its core
+    /// feature; and when Cobblemon could not keep a form the games have (it shows, and saves, the base form
+    /// for one it lacks, such as a Pikachu cap or a Scatterbug's pattern), the form PKForge saved beside it.
+    /// </summary>
+    public static byte FormOf(NbtCompound mon, ushort species)
+    {
+        var form = ShownForm(mon, species);
+        if (form == 0 && mon.GetCompound("PersistentData") is { } pd && pd.GetNumber(GameFormKey) is { } saved and > 0
+            && pd.GetNumber(GameFormSpeciesKey) == species && saved < FormConverter.GetFormList(species, GameInfo.GetStrings("en").Types, GameInfo.GetStrings("en").forms, ["", "F", ""], EntityContext.Gen9).Length)
+            return (byte)saved;
+        return form;
+    }
+
+    /// <summary>The games' form for the form Cobblemon shows (a Meteor Minior by its core's colour).</summary>
+    private static byte ShownForm(NbtCompound mon, ushort species)
+    {
+        var formId = CobblemonFormId(mon, species);
+        var form = CobblemonTables.Form(species, formId);
+        if (species == (ushort)Species.Minior && formId == "meteor")
+            return (byte)Math.Max(0, Array.IndexOf(MiniorColors, Feature(mon, "core_color") ?? ""));
+        return form;
+    }
+
+    /// <summary>
+    /// The form Cobblemon shows: chosen, as Cobblemon chooses, by the Pokémon's aspects (its features' and its
+    /// forced ones, and its gender's), for Cobblemon saves a Vivillon's pattern or a Minior's shield as a
+    /// feature beside a FormId of "normal". Its FormId when no form's aspects match (a form an add-on gives).
+    /// </summary>
+    public static string CobblemonFormId(NbtCompound mon, ushort species)
+    {
+        var aspects = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var forced in mon.GetList("ForcedAspects")?.Items.OfType<NbtString>() ?? []) aspects.Add(forced.Value);
+        foreach (var feature in mon.GetList("Features")?.Items.OfType<NbtCompound>() ?? [])
+            if (feature.GetString("cobblemon:feature_id") is { } id && feature.Get(id) is { } value && CobblemonTables.FeatureAspect(id, value) is { } aspect)
+                aspects.Add(aspect);
+        aspects.Add((mon.GetString("Gender") ?? "").ToLowerInvariant());
+        return CobblemonTables.FormIdForAspects(species, aspects) ?? mon.GetString("FormId") ?? "normal";
+    }
+
+    /// <summary>A string feature's value ("core_color": "red"), or null.</summary>
+    private static string? Feature(NbtCompound mon, string id) =>
+        mon.GetList("Features")?.Items.OfType<NbtCompound>().FirstOrDefault(f => f.GetString("cobblemon:feature_id") == id)?.GetString(id)
+        ?? mon.GetString(id);
+
+    /// <summary>Minior's colour, as its core_color feature (the form is "meteor" or the colour).</summary>
+    private static void WriteMiniorColor(NbtCompound mon, PKM pk)
+    {
+        if (pk.Species != (ushort)Species.Minior || pk.Form > 13) return;
+        var color = MiniorColors[pk.Form % 7];
+        if (Feature(mon, "core_color") != color) SetFeature(mon, "core_color", color);
+    }
+
+    /// <summary>A cosplay Pikachu (an add-on's form) is shown by its "cosplay" feature: "rock_star" for Rock Star.</summary>
+    private static void WriteCosplay(NbtCompound mon, PKM pk)
+    {
+        if (pk.Species != (ushort)Species.Pikachu) return;
+        var formId = mon.GetString("FormId") ?? "normal";
+        if (CobblemonTables.OlderForm(pk.Species, formId) is not { Context: EntityContext.Gen6 } cosplay) return;
+        var value = new string([.. cosplay.Name.ToLowerInvariant().Replace(' ', '_').Where(c => char.IsLetterOrDigit(c) || c == '_')]);
+        if (Feature(mon, "cosplay") != value) SetFeature(mon, "cosplay", value);
+    }
+
+    /// <summary>Sets a string feature ("core_color": "blue"), adding it when the Pokémon has none.</summary>
+    private static void SetFeature(NbtCompound mon, string id, string value)
+    {
+        var features = mon.GetList("Features");
+        var feature = features?.Items.OfType<NbtCompound>().FirstOrDefault(f => f.GetString("cobblemon:feature_id") == id);
+        if (feature is not null)
+        {
+            feature.SetString(id, value);
+            return;
+        }
+        var added = new NbtCompound();
+        added.SetString("cobblemon:feature_id", id);
+        added.SetString(id, value);
+        var items = features?.Items.ToList() ?? [];
+        items.Add(added);
+        mon.Set("Features", new NbtList(NbtType.Compound, items));
+    }
+
+    /// <summary>A form the games have and Cobblemon does not is saved beside the Pokémon, so it survives
+    /// Cobblemon saving the base form in its place; one Cobblemon has needs no such note.</summary>
+    private static void WriteGameForm(NbtCompound mon, PKM pk)
+    {
+        var pd = mon.GetCompound("PersistentData");
+        // Needed when what Cobblemon shows is not the form (or Cobblemon would show its base form instead).
+        var needed = pk.Form != 0 && (ShownForm(mon, pk.Species) != pk.Form || !CobblemonTables.HasForm(pk.Species, CobblemonFormId(mon, pk.Species)));
+        if (!needed)
+        {
+            pd?.Remove(GameFormKey);
+            pd?.Remove(GameFormSpeciesKey);
+            return;
+        }
+        if (pd is null)
+        {
+            pd = new NbtCompound();
+            mon.Set("PersistentData", pd);
+        }
+        pd.SetInt(GameFormKey, pk.Form);
+        pd.SetInt(GameFormSpeciesKey, pk.Species);
+    }
+
+    /// <summary>
+    /// Cobblemon chooses a form by its aspects, which come from its features (a Vivillon's vivillon_wings, a
+    /// Minior's meteor_shield and core_color, a regional flag) or are forced. The new form's aspects are given
+    /// through the feature that makes each (forced only when none does); the old form's are taken away: a
+    /// flag turned off, a choice set to a value that shows no form (or removed), a forced aspect dropped.
+    /// </summary>
     private static void SetFormAspects(NbtCompound mon, ushort oldSpecies, string oldFormId, ushort species, string formId)
     {
         var oldAspects = CobblemonTables.FormAspects(oldSpecies, oldFormId);
         var newAspects = CobblemonTables.FormAspects(species, formId);
         var forced = mon.GetList("ForcedAspects")?.Items.OfType<NbtString>().Select(s => s.Value).ToList() ?? [];
-        forced.RemoveAll(a => oldAspects.Contains(a) && !newAspects.Contains(a));
-        foreach (var aspect in newAspects) if (!forced.Contains(aspect)) forced.Add(aspect);
+        var features = mon.GetList("Features")?.Items.OfType<NbtCompound>().ToList() ?? [];
+        NbtCompound? FeatureNamed(string name) => features.FirstOrDefault(f => f.GetString("cobblemon:feature_id") == name);
+        var setByNew = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var aspect in newAspects)
+        {
+            if (CobblemonTables.FeatureGiving(aspect) is not { } giving)
+            {
+                if (!forced.Contains(aspect)) forced.Add(aspect);
+                continue;
+            }
+            setByNew.Add(giving.Feature);
+            var feature = FeatureNamed(giving.Feature);
+            if (feature is null)
+            {
+                feature = new NbtCompound();
+                feature.SetString("cobblemon:feature_id", giving.Feature);
+                features.Add(feature);
+            }
+            if (giving.Choice is { } choice) feature.SetString(giving.Feature, choice);
+            else feature.Set(giving.Feature, new NbtByte(1));
+        }
+        foreach (var aspect in oldAspects.Where(a => !newAspects.Contains(a)))
+        {
+            forced.Remove(aspect);
+            if (CobblemonTables.FeatureGiving(aspect) is not { } giving || setByNew.Contains(giving.Feature) || FeatureNamed(giving.Feature) is not { } feature) continue;
+            if (giving.Choice is null) feature.Set(giving.Feature, new NbtByte(0));
+            else if (CobblemonTables.NeutralChoice(species, giving.Feature) is { } neutral) feature.SetString(giving.Feature, neutral);
+            else features.Remove(feature);
+        }
+
         if (forced.Count > 0 || mon.Has("ForcedAspects"))
             mon.Set("ForcedAspects", new NbtList(NbtType.String, forced.Select(a => (NbtTag)new NbtString(a))));
-        // Flag features ("alolan": 0/1) follow too.
-        foreach (var feature in mon.GetList("Features")?.Items.OfType<NbtCompound>() ?? [])
-        {
-            var id = feature.GetString("cobblemon:feature_id");
-            if (id is null || feature.Get(id) is not NbtByte) continue;
-            if (newAspects.Contains(id)) feature.SetBool(id, true);
-            else if (oldAspects.Contains(id)) feature.SetBool(id, false);
-        }
+        if (features.Count > 0 || mon.Has("Features"))
+            mon.Set("Features", new NbtList(NbtType.Compound, features.Select(f => (NbtTag)f)));
     }
 
     // ---- Helpers -----------------------------------------------------------------------------

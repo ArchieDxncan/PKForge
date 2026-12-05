@@ -42,6 +42,16 @@ public static class CrossFormatConverter
     /// game, so it is always fitted to the target's own data.</param>
     public static TransferConversion? Convert(PKM source, SaveFile target, out string? refusal, string? hack = null)
     {
+        var converted = ConvertCore(source, target, out refusal, hack);
+        // Forms by name, not number: a form the target has keeps its name, one it has not is carried.
+        if (converted is not null && hack is null) CarriedForms.Fit(source, converted.Entity);
+        return converted;
+    }
+
+    [UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "PKM subclasses are preserved: PKHeX.Core is consumed whole and every entity type is referenced by EntityBlank.")]
+    private static TransferConversion? ConvertCore(PKM source, SaveFile target, out string? refusal, string? hack)
+    {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
         refusal = null;

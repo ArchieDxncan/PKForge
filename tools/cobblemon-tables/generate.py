@@ -19,6 +19,7 @@ def showdown_id(text):
     return re.sub(r'[^a-z0-9]', '', text.lower())
 
 # Species: id (the file name) -> national number and forms (showdown form id -> name and the aspects that choose it).
+# species_additions (other mods' forms) are not read: Cobblemon's own files only.
 species = {}
 for root, _, files in os.walk(os.path.join(data, 'species')):
     for f in files:
@@ -27,7 +28,8 @@ for root, _, files in os.walk(os.path.join(data, 'species')):
         d = json.load(open(os.path.join(root, f), encoding='utf-8'))
         forms = {showdown_id(form['name']): {'name': form['name'], 'aspects': form.get('aspects', [])}
                  for form in d.get('forms', []) if form.get('name')}
-        species[f[:-5]] = {'dex': d['nationalPokedexNumber'], 'forms': dict(sorted(forms.items()))}
+        # In the species file's order: Cobblemon shows the LAST form whose aspects a Pokémon has.
+        species[f[:-5]] = {'dex': d['nationalPokedexNumber'], 'forms': forms}
 
 # Showdown tables: the first `num` of each top-level entry.
 zf = zipfile.ZipFile(os.path.join(data, 'showdown.zip'))
@@ -63,8 +65,31 @@ for f in sorted(os.listdir(os.path.join(data, 'marks'))):
         if 'indexNumber' in d:
             marks['cobblemon:' + f[:-5]] = d['indexNumber']
 
+# Species features that make aspects (Cobblemon chooses a form by its aspects): the feature's NBT name ->
+# its kind, aspect format and choices. A flag's aspect is its name; a choice's, its format with the choice.
+features = {}
+for folder in ('species_features', 'global_species_features'):
+    root = os.path.join(data, folder)
+    if not os.path.isdir(root):
+        continue
+    for f in sorted(os.listdir(root)):
+        if not f.endswith('.json'):
+            continue
+        d = json.load(open(os.path.join(root, f), encoding='utf-8'))
+        kind = d.get('type')
+        if kind not in ('choice', 'weighted_choice', 'flag') or not d.get('isAspect', True) or not d.get('keys'):
+            continue
+        choices = d.get('choices', [])
+        choices = [c if isinstance(c, str) else c.get('value') for c in choices]
+        features[d['keys'][0]] = {
+            'kind': 'flag' if kind == 'flag' else 'choice',
+            'format': d.get('aspectFormat', '{{choice}}'),
+            'choices': [c for c in choices if c],
+        }
+
 table = {
     'species': dict(sorted(species.items())),
+    'features': dict(sorted(features.items())),
     'moves': moves, 'abilities': abilities, 'items': items,
     'itemPaths': dict(sorted(item_paths.items())), 'marks': marks,
 }

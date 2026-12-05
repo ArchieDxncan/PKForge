@@ -133,6 +133,8 @@ public static class MauiProgram
         // each Cobblemon Pokémon's own data, kept so it goes back to Minecraft exactly as it came.
         builder.Services.AddSingleton(_ => new PKForge.Engine.Cobblemon.CobblemonSaveStore(Path.Combine(FileSystem.AppDataDirectory, "cobblemon-saves.json")));
         PKForge.Engine.Cobblemon.CobblemonOriginals.Store = new PKForge.Engine.Cobblemon.FileCobblemonOriginals(Path.Combine(FileSystem.AppDataDirectory, "cobblemon", "originals"));
+        // Forms a format cannot hold (a Rock Star Pikachu in Scarlet's format), kept to come back in a game that has them.
+        PKForge.Engine.CarriedForms.Store = new PKForge.Engine.FileCarriedForms(Path.Combine(FileSystem.AppDataDirectory, "carried-forms.json"));
         builder.Services.AddSingleton<Services.MusicPlayer>();
         builder.Services.AddSingleton<IMusicPlayer>(sp => sp.GetRequiredService<Services.MusicPlayer>());
 #if ANDROID
