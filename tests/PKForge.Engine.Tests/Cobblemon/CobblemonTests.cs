@@ -444,13 +444,25 @@ public sealed class CobblemonTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void ArchieDxncan_is_MiniDuncan_with_MiniDuncans_trainer_ID()
+    public void MiniDuncan_shows_as_ArchieDxncan_with_MiniDuncans_trainer_ID()
     {
         Assert.Equal(CobblemonConverter.TransporterIds("MiniDuncan"), CobblemonConverter.TransporterIds("ArchieDxncan"));
         var mon = Mons(Nbt.Read(File.ReadAllBytes(Fixture("harvey-pc.dat"))))
             .First(m => m.GetString("PokemonOriginalTrainerType") == "PLAYER" && m.GetCompound("PersistentData")?.Has("TID") != true);
-        var pk = CobblemonConverter.ToPkm(mon, new CobblemonNames([new(mon.GetString("PokemonOriginalTrainer")!, "ArchieDxncan")]))!;
-        Assert.Equal("MiniDuncan", pk.OriginalTrainerName);
-        Assert.Equal((26957, 26990), (pk.TID16, pk.SID16));
+        foreach (var name in new[] { "ArchieDxncan", "MiniDuncan" })
+        {
+            var pk = CobblemonConverter.ToPkm(mon, new CobblemonNames([new(mon.GetString("PokemonOriginalTrainer")!, name)]))!;
+            Assert.Equal("ArchieDxncan", pk.OriginalTrainerName);
+            Assert.Equal((26957, 26990), (pk.TID16, pk.SID16));
+        }
+        // A Transporter 1 file of MiniDuncan's: shown as ArchieDxncan, and written back as MiniDuncan's.
+        var sav = new SAVCobblemon(JsonPack());
+        var aromatisse = sav.GetBoxSlotAtIndex(1, 3);
+        Assert.Equal("ArchieDxncan", aromatisse.OriginalTrainerName);
+        aromatisse.Nickname = "Changed";
+        aromatisse.IsNicknamed = true;
+        sav.SetBoxSlotAtIndex(aromatisse, 1, 3);
+        var written = CobblemonPack.Read(sav.Write().Span).Files.First(f => f.Name.StartsWith("aromatisse_"));
+        Assert.Contains("\"original_trainer\": \"MiniDuncan\"", System.Text.Encoding.UTF8.GetString(written.Bytes));
     }
 }

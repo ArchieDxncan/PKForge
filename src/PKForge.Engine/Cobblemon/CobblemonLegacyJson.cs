@@ -157,7 +157,8 @@ public static class CobblemonLegacyJson
             ["ivs"] = Stats(pk.IV_HP, pk.IV_ATK, pk.IV_DEF, pk.IV_SPA, pk.IV_SPD, pk.IV_SPE),
             ["evs"] = Stats(pk.EV_HP, pk.EV_ATK, pk.EV_DEF, pk.EV_SPA, pk.EV_SPD, pk.EV_SPE),
             ["nature"] = pk.Nature.ToString(),
-            ["original_trainer"] = pk.OriginalTrainerName,
+            // A Cobblemon catch: the name Transporter 1 makes its trainer ID from ("MiniDuncan", not "ArchieDxncan").
+            ["original_trainer"] = fromGames ? pk.OriginalTrainerName : CobblemonConverter.IdName(pk.OriginalTrainerName),
             ["health"] = mon.GetInt("Health", pk.Stat_HPCurrent),
             ["experience"] = pk.EXP,
             ["shiny"] = pk.IsShiny ? 1 : 0,

@@ -921,7 +921,7 @@ public static class CobblemonConverter
     {
         // A player whose name could not be found: no name to make the IDs from.
         if (trainerType.Equals("PLAYER", StringComparison.OrdinalIgnoreCase) && names?.Player(trainer) is null) return null;
-        name = Renamed.GetValueOrDefault(name.Trim(), name);
+        name = IdName(name);
         var text = name.Length > 4 ? name[..4] : name;
         var bytes = Encoding.UTF8.GetBytes(text);
         if (bytes.Length < 2) return null;
@@ -930,21 +930,27 @@ public static class CobblemonConverter
     }
 
     /// <summary>
-    /// Players who changed their Minecraft name, by new name → the name their Pokémon already carry.
-    /// The trainer ID is made from the name, so the old one keeps every Pokémon on the same trainer ID
-    /// (and the games hold 12 characters, too few for "ArchieDxncan (MiniDuncan)").
+    /// Players who changed their Minecraft name: each of their names → the name their trainer ID is made
+    /// from (the old one, so every Pokémon keeps one trainer ID), and the name shown (the new one).
     /// </summary>
-    private static readonly Dictionary<string, string> Renamed = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, (string Ids, string Shown)> Renamed = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["ArchieDxncan"] = "MiniDuncan",
+        ["MiniDuncan"] = ("MiniDuncan", "ArchieDxncan"),
+        ["ArchieDxncan"] = ("MiniDuncan", "ArchieDxncan"),
     };
+
+    /// <summary>The name a trainer's IDs are made from: their old name when they changed it.</summary>
+    public static string IdName(string name) => Renamed.TryGetValue(name.Trim(), out var r) ? r.Ids : name;
+
+    /// <summary>The name shown for a trainer: their new name when they changed it.</summary>
+    public static string ShownName(string name) => Renamed.TryGetValue(name.Trim(), out var r) ? r.Shown : name;
 
     private static string TrainerName(string trainer, string type, CobblemonNames names)
     {
         var name = type.Equals("PLAYER", StringComparison.OrdinalIgnoreCase)
             ? names.Player(trainer) ?? "Trainer"
             : string.IsNullOrWhiteSpace(trainer) ? "Cobblemon" : trainer;
-        return Renamed.GetValueOrDefault(name.Trim(), name);
+        return ShownName(name);
     }
 
     private static string Trim(string text, PKM pk, bool nickname = false)
