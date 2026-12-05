@@ -390,6 +390,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             // The PKForge folder syncs once per launch, then on resume and after data writes:
             // coming back to Home (from the boxes, the Bank, the park) is neither.
             IPlatformApplication.Current?.Services.GetService<PkforgeFolder>()?.Start(syncNow: !_folderSyncedThisLaunch);
+            IPlatformApplication.Current?.Services.GetService<DriveMirror>()?.Start(syncNow: !_folderSyncedThisLaunch);
             _folderSyncedThisLaunch = true;
             // The achievements wake 5 s later, in the background: Home's first frame never waits for them.
             if (AchievementService.Current is { } achievements)

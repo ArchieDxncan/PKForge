@@ -152,6 +152,7 @@ public static class MauiProgram
         // Google Drive (Windows only for now): the sign-in kept encrypted for this Windows user.
         builder.Services.AddSingleton(_ => new GoogleDriveService(
             new Platforms.Windows.WindowsGoogleTokenStore(Path.Combine(FileSystem.AppDataDirectory, "google", "account.bin"))));
+        builder.Services.AddSingleton<DriveMirror>();
         builder.Services.AddSingleton<IDocumentPicker, Platforms.Windows.WindowsDocumentPicker>();
         builder.Services.AddSingleton<ISecondaryDisplayHost, Platforms.Windows.WindowsSecondaryDisplayHost>();
         builder.Services.AddSingleton<IFolderPicker, Platforms.Windows.WindowsFolderPicker>();

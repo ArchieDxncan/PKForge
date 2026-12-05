@@ -89,23 +89,24 @@ public sealed partial class HomePage
             await ShowSyncDetailsAsync(report);
     }
 
-    private async Task ShowSyncDetailsAsync(PkforgeFolder.Stored report)
+    /// <summary>A sync's conflicts and leftovers; <paramref name="drive"/> for Google Drive's, else the PKForge folder's.</summary>
+    private async Task ShowSyncDetailsAsync(PkforgeFolder.Stored report, bool drive = false)
     {
         var lines = new List<string> { report.Summary };
-        if (report.Error is not null)
+        if (report.Error is not null && !drive)
             lines.Add("Choose the folder again from Change folder.");
         if (report.Conflicts.Count > 0)
         {
-            lines.Add("\nChanged in both places (the folder's version was kept as \"(conflict …)\"):");
+            lines.Add($"\nChanged in both places ({(drive ? "Drive" : "the folder")}'s version was kept as \"(conflict …)\"):");
             lines.AddRange(report.Conflicts.Take(8).Select(c => "• " + c));
         }
         if (report.LeftAlone.Count > 0)
         {
-            lines.Add("\nLeft as they are in the folder:");
+            lines.Add($"\nLeft as they are in {(drive ? "Drive" : "the folder")}:");
             lines.AddRange(report.LeftAlone.Take(8).Select(c => "• " + c));
             if (report.LeftAlone.Count > 8) lines.Add($"…and {report.LeftAlone.Count - 8} more (in Share logs).");
         }
-        await PadMenu.ShowAsync(_hostGrid, "PKForge folder sync", string.Join("\n", lines), "OK");
+        await PadMenu.ShowAsync(_hostGrid, drive ? "Google Drive sync" : "PKForge folder sync", string.Join("\n", lines), "OK");
     }
 
     private async Task ShowRecentlyRemovedAsync()

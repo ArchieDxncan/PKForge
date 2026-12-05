@@ -1,4 +1,5 @@
 using System.Web;
+using PKForge.Domain;
 using PKForge.Infrastructure;
 using PKForge.Infrastructure.GoogleDrive;
 using Xunit;
@@ -105,6 +106,66 @@ public sealed class GoogleDriveTests : IDisposable
         Assert.Equal(0, quiet.Pushed + quiet.Pulled);
         Assert.DoesNotContain(_google.Items, i => i.Trashed);
         Assert.True(_google.Requests - reads < 10);
+    }
+
+    /// <summary>One PC's PKForge data, as the Drive mirror sees it: an album folder and a presets file.</summary>
+    private sealed class Pc(string root)
+    {
+        public string Album { get; } = Directory.CreateDirectory(Path.Combine(root, "album")).FullName;
+        public string Presets { get; } = Path.Combine(root, "item-presets.json");
+        public RecentlyRemovedStore Removed { get; } = new(Path.Combine(root, "removed"));
+        public MirrorState? State { get; private set; }
+
+        public async Task<MirrorReport> SyncAsync(GoogleDriveTreeAccess drive, string tree)
+        {
+            IMirrorSource[] sources = [new DirectoryMirrorSource("Album/", Album, Removed), new FileMirrorSource("Items/item-presets.json", Presets, Removed)];
+            var (report, state) = await FolderMirrorSync.SyncAsync(drive, tree, sources, State, DateTimeOffset.Now);
+            Assert.Null(report.Error);
+            State = state;
+            return report;
+        }
+    }
+
+    [Fact]
+    public async Task Two_PCs_keep_in_step_through_Drive()
+    {
+        var tree = await Drive().EnsureFolderAsync();
+        var first = new Pc(Path.Combine(_root, "first"));
+        var second = new Pc(Path.Combine(_root, "second"));
+        File.WriteAllBytes(Path.Combine(first.Album, "a.png"), [1]);
+        File.WriteAllText(first.Presets, "{\"a\":1}");
+        File.WriteAllBytes(Path.Combine(second.Album, "c.png"), [7]);
+
+        // The first PC goes up; the second PC's first sync is a union: it takes Drive's, sends its own, deletes nothing.
+        Assert.Equal(2, (await first.SyncAsync(Drive(), tree)).Pushed);
+        var union = await second.SyncAsync(Drive(), tree);
+        Assert.Equal((1, 2, 0), (union.Pushed, union.Pulled, union.DeletedRemote + union.MovedToRecentlyRemoved));
+        Assert.Equal("{\"a\":1}", File.ReadAllText(second.Presets));
+        Assert.Equal(1, (await first.SyncAsync(Drive(), tree)).Pulled);
+        Assert.Equal(new byte[] { 7 }, File.ReadAllBytes(Path.Combine(first.Album, "c.png")));
+
+        // An edit and a delete on the second PC reach the first: the deleted photo goes to Drive's bin
+        // and to the first PC's Recently removed, never straight away.
+        File.WriteAllText(second.Presets, "{\"a\":1,\"b\":2}");
+        File.Delete(Path.Combine(second.Album, "a.png"));
+        var sent = await second.SyncAsync(Drive(), tree);
+        Assert.Equal((1, 1), (sent.Pushed, sent.DeletedRemote));
+        Assert.True(_google.Items.Single(i => i.Name == "a.png").Trashed);
+        var taken = await first.SyncAsync(Drive(), tree);
+        Assert.Equal((1, 1), (taken.Pulled, taken.MovedToRecentlyRemoved));
+        Assert.Equal("{\"a\":1,\"b\":2}", File.ReadAllText(first.Presets));
+        Assert.False(File.Exists(Path.Combine(first.Album, "a.png")));
+        Assert.Single(first.Removed.List(), i => i.FolderPath == "Album/a.png");
+
+        // Changed on both PCs: each keeps its own, and the one that synced second finds the other's beside it in Drive.
+        File.WriteAllBytes(Path.Combine(first.Album, "c.png"), [8, 8]);
+        File.WriteAllBytes(Path.Combine(second.Album, "c.png"), [9, 9, 9]);
+        await first.SyncAsync(Drive(), tree);
+        var clash = await second.SyncAsync(Drive(), tree);
+        Assert.Equal(["Album/c.png"], clash.Conflicts);
+        Assert.Equal(new byte[] { 9, 9, 9 }, File.ReadAllBytes(Path.Combine(second.Album, "c.png")));
+        var copy = Assert.Single(_google.Items, i => !i.Trashed && i.Name.StartsWith("c (conflict ", StringComparison.Ordinal));
+        Assert.Equal(new byte[] { 8, 8 }, copy.Bytes);
     }
 
     [Fact]

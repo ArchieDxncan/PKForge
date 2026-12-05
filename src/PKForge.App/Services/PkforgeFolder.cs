@@ -18,7 +18,8 @@ public sealed class PkforgeFolder
     private static readonly TimeSpan Debounce = TimeSpan.FromSeconds(3);
 
     private readonly IServiceProvider _services;
-    private readonly SemaphoreSlim _one = new(1, 1);
+    /// <summary>One mirror sync at a time, across the PKForge folder and Google Drive: both read and write the same private data.</summary>
+    internal static SemaphoreSlim OneSyncAtATime { get; } = new(1, 1);
     private readonly Lock _gate = new();
     private CancellationTokenSource? _pending;
     private FileSystemWatcher? _watcher;
@@ -30,7 +31,7 @@ public sealed class PkforgeFolder
     /// <summary>Raised (on any thread) when a sync starts or ends.</summary>
     public event Action? Changed;
 
-    private static string Root => FileSystem.AppDataDirectory;
+    internal static string Root => FileSystem.AppDataDirectory;
     private static string StatePath => Path.Combine(Root, "mirror-state.json");
     public static RecentlyRemovedStore RecentlyRemoved { get; } = new(Path.Combine(Root, "mirror-removed"));
 
@@ -111,10 +112,15 @@ public sealed class PkforgeFolder
     private void OnWrite(object sender, FileSystemEventArgs change)
     {
         if (_syncing || Folder is null) return;
-        var path = Path.GetRelativePath(Root, change.FullPath).Replace('\\', '/');
-        if (path.StartsWith("bank/") || path.StartsWith("pokepark-album/") || path.StartsWith("backups/") || path.StartsWith(CustomGameArt.Folder + "/") || path == "item-presets.json" || path == "item-bank/item-bank.json" || path == "mon-presets.json"
-            || path == AchievementStore.Folder + "/" + AchievementStore.FileName)
-            RequestSync(Debounce);
+        if (IsMirroredWrite(change.FullPath)) RequestSync(Debounce);
+    }
+
+    /// <summary>True when a write to <paramref name="fullPath"/> (in PKForge's data folder) changes what the mirrors hold.</summary>
+    internal static bool IsMirroredWrite(string fullPath)
+    {
+        var path = Path.GetRelativePath(Root, fullPath).Replace('\\', '/');
+        return path.StartsWith("bank/") || path.StartsWith("pokepark-album/") || path.StartsWith("backups/") || path.StartsWith(CustomGameArt.Folder + "/") || path == "item-presets.json" || path == "item-bank/item-bank.json" || path == "mon-presets.json"
+            || path == AchievementStore.Folder + "/" + AchievementStore.FileName;
     }
 
     /// <summary>Syncs after <paramref name="delay"/>; a newer request replaces a waiting one.</summary>
@@ -139,7 +145,7 @@ public sealed class PkforgeFolder
     public async Task<Stored?> SyncNowAsync()
     {
         if (Folder is not { } folder) return null;
-        await _one.WaitAsync().ConfigureAwait(false);
+        await OneSyncAtATime.WaitAsync().ConfigureAwait(false);
         _syncing = true;
         Changed?.Invoke();
         try
@@ -151,7 +157,7 @@ public sealed class PkforgeFolder
                 {
                     RecentlyRemoved.Prune(DateTimeOffset.UtcNow);
                     var access = (IFolderTreeAccess)_services.GetRequiredService<IFolderFileAccess>();
-                    var (result, state) = await FolderMirrorSync.SyncAsync(access, folder.TreeId, Sources(), MirrorState.Load(StatePath), DateTimeOffset.Now).ConfigureAwait(false);
+                    var (result, state) = await FolderMirrorSync.SyncAsync(access, folder.TreeId, SourcesFor(_services, Path.Combine(Root, "mirror-item-bank.json")), MirrorState.Load(StatePath), DateTimeOffset.Now).ConfigureAwait(false);
                     state.Save(StatePath);
                     report = result;
                     AppLog.Info("folder", $"PKForge folder synced: {report.Summary}");
@@ -174,15 +180,17 @@ public sealed class PkforgeFolder
             // Writes the sync itself made (pulled Pokémon, photos) must not schedule another.
             await Task.Delay(500).ConfigureAwait(false);
             _syncing = false;
-            _one.Release();
+            OneSyncAtATime.Release();
             Changed?.Invoke();
         }
     }
 
-    private IReadOnlyList<IMirrorSource> Sources()
+    /// <summary>What a mirror holds: the same for the PKForge folder and Google Drive. Each mirror gives the
+    /// Item Bank its own last-agreed copy (<paramref name="itemBankCommonPath"/>), the base of its merges.</summary>
+    internal static IReadOnlyList<IMirrorSource> SourcesFor(IServiceProvider services, string itemBankCommonPath)
     {
-        var engine = _services.GetRequiredService<ISaveEngine>();
-        var bank = _services.GetRequiredService<IBankService>();
+        var engine = services.GetRequiredService<ISaveEngine>();
+        var bank = services.GetRequiredService<IBankService>();
         var names = new BankBoxNames(Path.Combine(Root, "bank"));
         var species = PKHeX.Core.GameInfo.GetStrings("en").specieslist;
         return
@@ -196,13 +204,13 @@ public sealed class PkforgeFolder
             new FileMirrorSource("Items/item-presets.json", Path.Combine(Root, "item-presets.json"), RecentlyRemoved, ItemPresetStore.IsLibrary),
             new FileMirrorSource("Pokemon/mon-presets.json", Path.Combine(Root, "mon-presets.json"), RecentlyRemoved, MonPresetStore.IsLibrary),
             // The Item Bank merges item by item through its store (and its lock), never replaced whole.
-            new ItemBankMirrorSource(_services.GetRequiredService<ItemBankStore>(), Path.Combine(Root, "mirror-item-bank.json"), RecentlyRemoved),
+            new ItemBankMirrorSource(services.GetRequiredService<ItemBankStore>(), itemBankCommonPath, RecentlyRemoved),
             // The National Pokédex merges as a union: it only grows, on every device.
-            new NationalDexMirrorSource(_services.GetRequiredService<NationalDexStore>()),
+            new NationalDexMirrorSource(services.GetRequiredService<NationalDexStore>()),
             // The achievements too: every unlock and ledger entry of every device.
-            new AchievementMirrorSource(_services.GetRequiredService<AchievementStore>()),
+            new AchievementMirrorSource(services.GetRequiredService<AchievementStore>()),
             new FileMirrorSource("Walker/walk.json", PokewalkerStrolls.FilePath, RecentlyRemoved, IsJson),
-            new PinnedSavesMirrorSource(_services.GetRequiredService<IBackupService>()),
+            new PinnedSavesMirrorSource(services.GetRequiredService<IBackupService>()),
         ];
     }
 

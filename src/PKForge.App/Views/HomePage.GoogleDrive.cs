@@ -10,12 +10,14 @@ public sealed partial class HomePage
 
     private static GoogleDriveService? Drive => IPlatformApplication.Current?.Services.GetService<GoogleDriveService>();
 
+    private static DriveMirror? DriveSync => IPlatformApplication.Current?.Services.GetService<DriveMirror>();
+
     /// <summary>The Google Drive row, or null where Drive is not offered (Android for now).</summary>
     private (PadOption, Func<Task<bool>>)? GoogleDriveRow()
     {
         if (Drive is not { } drive) return null;
         var label = drive.IsSignedIn ? $"{DriveTitle}: {drive.Email ?? "signed in"}" : $"{DriveTitle}: Sign in…";
-        var detail = drive.IsSignedIn ? "Cloud saves and settings (syncing comes next)." : "Keep your saves and settings in your Google Drive.";
+        var detail = drive.IsSignedIn ? DriveSyncLine() : "A synced copy of your Bank, photos and saves in your Google Drive.";
         return (new PadOption(label, IconPath: "storage", Detail: detail), Stay(ShowGoogleDriveAsync));
     }
 
@@ -39,15 +41,21 @@ public sealed partial class HomePage
 
         while (true)
         {
+            var options = new List<PadOption> { new("Sync now", IconPath: "refresh", Detail: DriveSyncLine()) };
+            if (DriveSync?.LastReport is { } last && (last.Conflicts.Count > 0 || last.LeftAlone.Count > 0 || last.Error is not null))
+                options.Add(new("Last sync details", IconPath: "report", Detail: $"{last.Conflicts.Count} conflict(s), {last.LeftAlone.Count} file(s) left alone"));
+            options.Add(new("Open in Drive", IconPath: "link", Detail: "The PKForge folder, in your browser."));
+            options.Add(new("Sign out", IconPath: "unlink", Detail: "Syncing stops. Nothing in your Drive is deleted."));
             var choice = await PadMenu.ShowAsync(_hostGrid, DriveTitle,
-                $"Signed in as {drive.Email ?? "your Google account"}. PKForge's cloud copy goes in the PKForge folder of your Drive.",
-                new PadOption("Check connection", IconPath: "check", Detail: "Finds or makes the PKForge folder in your Drive."),
-                new PadOption("Open in Drive", IconPath: "link", Detail: "The PKForge folder, in your browser."),
-                new PadOption("Sign out", IconPath: "unlink", Detail: "Nothing in your Drive is deleted."));
+                $"Signed in as {drive.Email ?? "your Google account"}. Your Bank, photos, presets, Item Bank, Pokédex, achievements and pinned saves sync with the PKForge folder in your Drive.",
+                [.. options]);
             switch (choice)
             {
-                case "Check connection":
-                    await CheckDriveAsync(drive);
+                case "Sync now":
+                    await SyncDriveAsync();
+                    break;
+                case "Last sync details":
+                    if (DriveSync?.LastReport is { } report) await ShowSyncDetailsAsync(report, drive: true);
                     break;
                 case "Open in Drive":
                     var id = drive.FolderId ?? await CheckDriveAsync(drive);
@@ -56,6 +64,7 @@ public sealed partial class HomePage
                 case "Sign out":
                     if (!await PadMenu.ConfirmAsync(_hostGrid, "Sign out of Google Drive?", "PKForge stops using your Drive. Nothing in it is deleted.", "Sign out")) break;
                     await drive.SignOutAsync();
+                    DriveSync?.Forget();
                     _viewModel.Status = "Signed out of Google Drive.";
                     return;
                 default:
@@ -73,7 +82,10 @@ public sealed partial class HomePage
         {
             var account = await drive.SignInAsync(timeout.Token);
             _viewModel.Status = $"Signed in to Google Drive as {account.Email ?? "your account"}.";
-            await CheckDriveAsync(drive);
+            // The first sync is a union: what is here goes up, what is in Drive comes down, nothing is deleted.
+            DriveSync?.Forget();
+            DriveSync?.Start(syncNow: false);
+            await SyncDriveAsync();
         }
         catch (OperationCanceledException)
         {
@@ -85,6 +97,28 @@ public sealed partial class HomePage
             _viewModel.Status = "";
             await PadMenu.ShowAsync(_hostGrid, DriveTitle, error.Message, "OK");
         }
+    }
+
+    private static string DriveSyncLine()
+    {
+        if (DriveSync is not { } mirror) return "";
+        if (mirror.IsSyncing) return "Syncing…";
+        return mirror.LastReport is { } last
+            ? $"{(last.Error is null ? "Synced" : "Tried")} {last.FinishedUtc.ToLocalTime():MMM d, HH:mm}: {last.Summary}"
+            : "Not synced yet";
+    }
+
+    private async Task SyncDriveAsync()
+    {
+        if (DriveSync is not { } mirror) return;
+        var overlay = LoadingOverlay.Show(_hostGrid, "Syncing with Google Drive…", Drive?.Email ?? "");
+        PkforgeFolder.Stored? report;
+        try { report = await mirror.SyncNowAsync(); }
+        finally { overlay.Close(); }
+        if (report is null) return;
+        _viewModel.Status = report.Summary;
+        if (report.Error is not null || report.Conflicts.Count > 0 || report.LeftAlone.Count > 0)
+            await ShowSyncDetailsAsync(report, drive: true);
     }
 
     /// <summary>Finds or makes the PKForge folder and says so; its id, or null when Drive could not be reached.</summary>
