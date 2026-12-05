@@ -18,6 +18,12 @@ internal static class SaveParser
 
     internal static bool TryGetSaveFile(byte[] data, out SaveFile? save)
     {
+        // A Cobblemon entry (its party and PC files, or a Transporter 1 folder) packed as one document.
+        if (Cobblemon.CobblemonPack.IsPack(data))
+        {
+            save = new Cobblemon.SAVCobblemon(Cobblemon.CobblemonPack.Read(data));
+            return true;
+        }
         data = RetroArchSaveContainer.Decode(data);
         if (SaveUtil.TryGetSaveFile(data, out save))
             return true;
@@ -327,6 +333,7 @@ internal static class SaveParser
     /// Chronicles, CFRU, Recharged Yellow, Quetzal, Soul Gold, expansion, Elite Redux, Fire Red Extended / Crystal Advance Redux), or null for stock PKHeX.</summary>
     internal static SaveFormat? HackRoute(ReadOnlySpan<byte> data)
     {
+        if (Cobblemon.CobblemonPack.IsPack(data)) return null;
         if (IsPokemonOriginHeartGold(data)) return SaveFormat.OriginHeartGold;
         if (IsPokemonUnbound(data)) return SaveFormat.Unbound;
         if (IsPokemonGsChronicles(data)) return SaveFormat.GsChronicles;

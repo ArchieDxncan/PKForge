@@ -1,0 +1,107 @@
+using System.Text.Json;
+
+namespace PKForge.Engine.Cobblemon;
+
+/// <summary>
+/// One named Cobblemon entry on Home's Transporter list: a Cobblemon save (its party file, its PC
+/// file, or both) or a Legacy Transporter folder of .json files.
+/// </summary>
+public sealed record CobblemonEntry
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public CobblemonPackKind Kind { get; init; }
+    public string? PartyPath { get; init; }
+    public string? PcPath { get; init; }
+    public string? FolderId { get; init; }
+
+    /// <summary>The boxes to show; 0 for what the files hold (Cobblemon's 40 at least for a save).</summary>
+    public int Boxes { get; init; }
+
+    /// <summary>The document id PKForge opens it by.</summary>
+    public string DocumentId => CobblemonSaveStore.Prefix + Id;
+}
+
+/// <summary>The Transporter list, kept in one small json file in PKForge's own folder.</summary>
+public sealed class CobblemonSaveStore(string path)
+{
+    public const string Prefix = "cobblemon:";
+
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+    private readonly Lock _gate = new();
+    private List<CobblemonEntry>? _entries;
+
+    public static bool IsEntry(string documentId) => documentId.StartsWith(Prefix, StringComparison.Ordinal);
+
+    public IReadOnlyList<CobblemonEntry> All
+    {
+        get { lock (_gate) return [.. Load()]; }
+    }
+
+    public CobblemonEntry? Get(string idOrDocumentId)
+    {
+        var id = IsEntry(idOrDocumentId) ? idOrDocumentId[Prefix.Length..] : idOrDocumentId;
+        lock (_gate) return Load().FirstOrDefault(e => e.Id == id);
+    }
+
+    public CobblemonEntry Add(string name, CobblemonPackKind kind, string? partyPath, string? pcPath, string? folderId)
+    {
+        var entry = new CobblemonEntry
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Name = string.IsNullOrWhiteSpace(name) ? "Cobblemon" : name.Trim(),
+            Kind = kind,
+            PartyPath = partyPath,
+            PcPath = pcPath,
+            FolderId = folderId,
+        };
+        lock (_gate)
+        {
+            Load().Add(entry);
+            Save();
+        }
+        return entry;
+    }
+
+    public void Update(CobblemonEntry entry)
+    {
+        lock (_gate)
+        {
+            var list = Load();
+            var at = list.FindIndex(e => e.Id == entry.Id);
+            if (at < 0) return;
+            list[at] = entry;
+            Save();
+        }
+    }
+
+    public void Remove(string id)
+    {
+        lock (_gate)
+        {
+            if (Load().RemoveAll(e => e.Id == id) > 0) Save();
+        }
+    }
+
+    private List<CobblemonEntry> Load()
+    {
+        if (_entries is not null) return _entries;
+        try
+        {
+            _entries = File.Exists(path) ? JsonSerializer.Deserialize<List<CobblemonEntry>>(File.ReadAllText(path), Json) ?? [] : [];
+        }
+        catch (Exception error) when (error is JsonException or IOException)
+        {
+            _entries = [];
+        }
+        return _entries;
+    }
+
+    private void Save()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        var temp = path + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(_entries, Json));
+        File.Move(temp, path, overwrite: true);
+    }
+}

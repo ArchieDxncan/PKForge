@@ -117,7 +117,9 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var settings = new DsCard("settings", "Settings") { Tapped = () => _ = ShowSettingsAsync() };
         _home = new DsCard("storage", "HOME") { Tapped = () => _ = ShowHomeTrackerAsync() };
         var home = _home;
-        _allCards = [bank, home, saves, autopilot, park, events, settings];
+        // Cobblemon Transporter 2: Cobblemon saves and Transporter folders, opened like games.
+        var cobblemon = new DsCard("ball", "Cobblemon") { Tapped = () => _ = ShowCobblemonAsync() };
+        _allCards = [bank, home, cobblemon, saves, autopilot, park, events, settings];
         _optionalCards = [autopilot, events];
         foreach (var card in _allCards) BlockNativeFocus(card);
         var cards = _cardRow = new Grid { ColumnSpacing = 10 };
@@ -327,6 +329,28 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         {
             AppLog.Warn("home", $"The background HOME check failed: {error.Message}");
         }
+    }
+
+    /// <summary>The Cobblemon Transporter list; the entry picked opens in the boxes like a game.</summary>
+    private async Task ShowCobblemonAsync()
+    {
+        if (await CobblemonMenu.ShowAsync(_hostGrid) is not { } entry) return;
+        var services = IPlatformApplication.Current?.Services;
+        if (services?.GetService<ISaveSessionService>() is not { } sessions || services.GetService<BoxBrowserViewModel>() is not { } boxes) return;
+        try
+        {
+            _viewModel.Status = $"Opening {entry.Name}…";
+            await sessions.OpenAsync(new PickedDocument(entry.DocumentId, entry.Name));
+            boxes.RefreshFromCurrentSession();
+            _viewModel.Status = $"Opened {entry.Name}.";
+        }
+        catch (Exception error)
+        {
+            AppLog.Error("cobblemon", $"Opening {entry.Name} failed", error);
+            await PadMenu.ShowAsync(_hostGrid, "Could not open", Domain.ErrorText.Plain(error), "OK");
+            return;
+        }
+        await PushStorageAsync(StorageScreens.GamePage);
     }
 
     private async Task ShowHomeTrackerAsync()

@@ -2472,7 +2472,9 @@ public sealed class SaveEngineSession : ISaveEngineSession
         var met = e.MetDate;
         var eggDate = e.EggMetDate;
         // HOME's stand-in for a Pokémon from another game: the real place is not kept in Sword/Shield.
-        var metName = Home.HomeOrigin.IsStandIn(e)
+        var cobblemon = Cobblemon.CobblemonConverter.IsCobblemonCatch(e);
+        var metName = cobblemon ? Cobblemon.CobblemonConverter.MetPlace(e)
+            : Home.HomeOrigin.IsStandIn(e)
             ? $"{Loc(false, e.MetLocation)} (exact place not kept in Sword/Shield)"
             : Loc(false, e.MetLocation);
         return new MetInfo(
@@ -2481,7 +2483,7 @@ public sealed class SaveEngineSession : ISaveEngineSession
             e.IsEgg, e.EggLocation, Loc(true, e.EggLocation),
             eggDate?.ToString("yyyy-MM-dd") ?? "", eggDate is not null || SupportsDate(e, egg: true),
             // The number stays the stored one (the met editor writes it back); the name is the real game.
-            (int)e.Version, GameInfo.GetVersionName(Home.HomeOrigin.ShownVersion(e)),
+            (int)e.Version, cobblemon ? "Cobblemon" : GameInfo.GetVersionName(Home.HomeOrigin.ShownVersion(e)),
             e.Language, LanguageName(e),
             e is IFatefulEncounter { FatefulEncounter: true },
             e.TID16, e.SID16,

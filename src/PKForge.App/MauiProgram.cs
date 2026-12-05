@@ -129,10 +129,15 @@ public static class MauiProgram
         // Pokémon HOME, read only: PKForge's own copy of it and the links to the games.
         builder.Services.AddSingleton(_ => new HomeStore(Path.Combine(FileSystem.AppDataDirectory, "home")));
         builder.Services.AddSingleton<HomeTrackerService>();
+        // Cobblemon Transporter 2: the named Cobblemon saves and Transporter folders on Home, and
+        // each Cobblemon Pokémon's own data, kept so it goes back to Minecraft exactly as it came.
+        builder.Services.AddSingleton(_ => new PKForge.Engine.Cobblemon.CobblemonSaveStore(Path.Combine(FileSystem.AppDataDirectory, "cobblemon-saves.json")));
+        PKForge.Engine.Cobblemon.CobblemonOriginals.Store = new PKForge.Engine.Cobblemon.FileCobblemonOriginals(Path.Combine(FileSystem.AppDataDirectory, "cobblemon", "originals"));
         builder.Services.AddSingleton<Services.MusicPlayer>();
         builder.Services.AddSingleton<IMusicPlayer>(sp => sp.GetRequiredService<Services.MusicPlayer>());
 #if ANDROID
-        builder.Services.AddSingleton<ISaveFileAccess, AndroidSafFileAccess>();
+        builder.Services.AddSingleton<AndroidSafFileAccess>();
+        builder.Services.AddSingleton<ISaveFileAccess>(sp => CobblemonAccess(sp, sp.GetRequiredService<AndroidSafFileAccess>()));
         builder.Services.AddSingleton<IDocumentPicker, AndroidDocumentPicker>();
         builder.Services.AddSingleton<ISecondaryDisplayHost, AndroidSecondaryDisplayHost>();
         builder.Services.AddSingleton<IFolderPicker, AndroidFolderPicker>();
@@ -140,7 +145,8 @@ public static class MauiProgram
         builder.Services.AddSingleton<IEmulatorDetectionService, AndroidEmulatorScanner>();
 #elif WINDOWS
         // Save documents and linked folders are plain paths; the scanner walks the file system.
-        builder.Services.AddSingleton<ISaveFileAccess, Platforms.Windows.WindowsFileAccess>();
+        builder.Services.AddSingleton<Platforms.Windows.WindowsFileAccess>();
+        builder.Services.AddSingleton<ISaveFileAccess>(sp => CobblemonAccess(sp, sp.GetRequiredService<Platforms.Windows.WindowsFileAccess>()));
         builder.Services.AddSingleton<IDocumentPicker, Platforms.Windows.WindowsDocumentPicker>();
         builder.Services.AddSingleton<ISecondaryDisplayHost, Platforms.Windows.WindowsSecondaryDisplayHost>();
         builder.Services.AddSingleton<IFolderPicker, Platforms.Windows.WindowsFolderPicker>();
@@ -167,4 +173,10 @@ public static class MauiProgram
         Services.PerfTrace.Log("start.maui-build", buildWatch);
         return app;
     }
+
+    /// <summary>The platform's save access, with Home's Cobblemon entries opened as documents too.</summary>
+    private static ISaveFileAccess CobblemonAccess(IServiceProvider services, ISaveFileAccess platform) =>
+        new PKForge.Engine.Cobblemon.CobblemonFileAccess(platform,
+            services.GetRequiredService<PKForge.Engine.Cobblemon.CobblemonSaveStore>(),
+            services.GetService<IFolderFileAccess>());
 }

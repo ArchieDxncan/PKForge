@@ -55,3 +55,6 @@ research/
 
 # Sound effects ripped from the games: the player imports them in Settings, they are never published.
 /sfx/
+
+# Cobblemon Transporter 2 research material (saves, source, the old app): local only
+Cobblemon Transporter 2 Development/

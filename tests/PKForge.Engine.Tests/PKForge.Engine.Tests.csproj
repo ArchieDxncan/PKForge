@@ -14,4 +14,7 @@
     <ProjectReference Include="../../src/PKForge.Engine/PKForge.Engine.csproj" />
     <ProjectReference Include="../../src/PKForge.Infrastructure/PKForge.Infrastructure.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="Cobblemon/Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
