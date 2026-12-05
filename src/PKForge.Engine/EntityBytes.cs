@@ -86,7 +86,7 @@ public static partial class EntityBytes
     /// </summary>
     public static (bool IsEgg, int Gender, int Ball, int HeldItem)? StoredFacts(BankEntry entry, byte[] bytes)
     {
-        if (HackEntity.Recognize(entry.Info.Format, bytes) is { } hack)
+        if (HackEntity.Recognize(entry.Info.Format, bytes) is { } hack && !HackEntity.ReadsWhole(hack))
             return HackEntity.Facts(bytes, hack);
         return Parse(entry, bytes) is { } pk ? (pk.IsEgg, pk.Gender, pk.Ball, pk.HeldItem) : null;
     }
@@ -100,7 +100,7 @@ public static partial class EntityBytes
     /// </summary>
     public static BankMonFacts? AchievementFacts(BankEntry entry, byte[] bytes)
     {
-        if (HackEntity.Recognize(entry.Info.Format, bytes) is { } hack)
+        if (HackEntity.Recognize(entry.Info.Format, bytes) is { } hack && !HackEntity.ReadsWhole(hack))
             return HackEntity.Facts(bytes, hack) is { } own ? BankMonFacts.Unknown with { IsEgg = own.IsEgg, Ball = own.Ball } : null;
         if (Parse(entry, bytes) is not { } pk) return null;
         int ribbons = 0;

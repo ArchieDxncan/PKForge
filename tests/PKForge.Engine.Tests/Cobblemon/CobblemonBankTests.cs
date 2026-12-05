@@ -1,3 +1,4 @@
+using PKForge.Domain;
 using PKForge.Engine.Cobblemon;
 using PKHeX.Core;
 using Xunit;
@@ -70,5 +71,49 @@ public sealed class CobblemonBankTests
         pk.Tracker = 0x1234_5678_9ABC;
         sav.SetBoxSlotAtIndex(pk, box, slot);
         Assert.Equal("PK9", session.ExportSlot(box, slot).Format);
+    }
+
+    private static (SlotExport Export, PKM Pk) Banked()
+    {
+        var sav = Pc();
+        using var session = new SaveEngineSession(sav, "Cobblemon");
+        var (box, slot) = Find(sav, pk => pk is not IHomeTrack { Tracker: not 0 } && pk.CurrentLevel < 90 && !pk.IsEgg);
+        return (session.ExportSlot(box, slot), sav.GetBoxSlotAtIndex(box, slot));
+    }
+
+    [Fact]
+    public void Achievements_read_a_Cobblemon_record_whole()
+    {
+        var (export, pk) = Banked();
+        var entry = new PKForge.Domain.BankEntry(Guid.NewGuid(), 0, 0, new SaveEngine().TryDescribeEntity(export.Data, "Cobblemon", export.Format)!, DateTimeOffset.UtcNow);
+        var facts = EntityBytes.AchievementFacts(entry, export.Data)!;
+        Assert.Equal(pk.Ball, facts.Ball);
+        Assert.Equal(9, facts.Format);
+        Assert.Equal(pk.OriginalTrainerName, facts.Trainer);
+        Assert.Equal(pk.Move1, facts.Move1);
+        Assert.Equal((pk.IsEgg, pk.Gender, pk.Ball, pk.HeldItem), EntityBytes.StoredFacts(entry, export.Data));
+    }
+
+    [Fact]
+    public void The_Pokepark_knows_a_Cobblemon_Pokemon_as_the_same_one_in_the_Bank_and_in_its_entry()
+    {
+        var (export, pk) = Banked();
+        Assert.Equal(PokemonHistoryService.Soul(pk), ParkSourceReader.Soul(export.Data, export.Format));
+        // Scarlet and Violet's rules: no EXP from the daycare, eggs with a partner.
+        Assert.Equal(ParkDaycareService.RulesFor(pk), ParkDaycareService.RulesFor(export.Data, export.Format));
+        Assert.Equal(export.Data, ParkDaycareService.GrowBytes(export.Data, export.Format, 5000)!.Value.Data);
+    }
+
+    [Fact]
+    public void A_walk_grows_a_Cobblemon_record_in_its_own_compound()
+    {
+        var (export, pk) = Banked();
+        var grown = HackEntity.Grow(export.Data, CobblemonEntity.Format, 500, 10, level => level + 1)!.Value;
+        Assert.True(grown.Exp > 0);
+        var after = EntityBytes.Parse(grown.Data, CobblemonEntity.Format)!;
+        Assert.Equal(pk.EXP + grown.Exp, after.EXP);
+        Assert.Equal(pk.EncryptionConstant, after.EncryptionConstant);
+        Assert.Equal(Math.Min(255, pk.CurrentFriendship + grown.Friendship), after.CurrentFriendship);
+        Assert.Equal(CobblemonEntity.Open(export.Data)!.Value.Mon.GetString("UUID"), CobblemonEntity.Open(grown.Data)!.Value.Mon.GetString("UUID"));
     }
 }

@@ -73,8 +73,23 @@ internal sealed class CobblemonEntity : IHackRecord
     public ISaveEngineSession? Host(byte[] bytes, string? displayName) =>
         Open(bytes) is var (mon, players) ? new SaveEngineSession(SAVCobblemon.Holding(mon, players), displayName) : null;
 
-    /// <summary>Not grown in the Bank: the compound's own fields would have to follow.</summary>
-    public (byte[] Data, int LevelBefore, int LevelAfter, uint Exp, int Friendship)? Grow(byte[] bytes, uint exp, int friendship, Func<int, int>? maxLevel) => null;
+    /// <summary>EXP and friendship added to the compound itself (the Poképark daycare, a Pokéwalker walk).</summary>
+    public (byte[] Data, int LevelBefore, int LevelAfter, uint Exp, int Friendship)? Grow(byte[] bytes, uint exp, int friendship, Func<int, int>? maxLevel)
+    {
+        if (Open(bytes) is not var (mon, players) || View(bytes) is not { Species: > 0, IsEgg: false } pk) return null;
+        var before = pk.CurrentLevel;
+        var growth = pk.PersonalInfo.EXPGrowth;
+        var cap = Experience.GetEXP((byte)HackMon.LevelCap(maxLevel, before), growth);
+        var (gained, closer) = HackMon.Gain(pk.EXP, pk.CurrentFriendship, exp, friendship, cap);
+        if (gained == 0 && closer == 0) return (bytes, before, before, 0, 0);
+        pk.EXP += gained;
+        pk.CurrentFriendship = (byte)Math.Min(255, pk.CurrentFriendship + closer);
+        pk.Stat_Level = Experience.GetLevel(pk.EXP, growth);
+        pk.ResetPartyStats();
+        pk.RefreshChecksum();
+        var grown = CobblemonConverter.ToCobblemon(pk, mon, mon.GetInt("cobblemon:data_version", 2));
+        return (Pack(grown, players), before, pk.CurrentLevel, gained, closer);
+    }
 
     public CfruTraveler.Reading? Read(byte[] bytes, GameVersion origin, out string? refusal)
     {

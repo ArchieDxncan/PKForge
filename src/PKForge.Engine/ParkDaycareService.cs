@@ -34,7 +34,7 @@ public static class ParkDaycareService
     // A CFRU hack's daycare is FireRed's: it gives EXP, and eggs where the pair has a Generation 3 reading.
     // The other hacks' records only grow: an egg made from what official games read would not be their game's.
     public static ParkDaycareRules RulesFor(byte[] data, string? format) =>
-        HackEntity.Recognize(format, data) is { } hack
+        HackEntity.Recognize(format, data) is { } hack && !HackEntity.ReadsWhole(hack)
             ? new(HackEntity.Describe(data, hack, "") is not null, CfruEntity.Recognize(format) is not null && EntityBytes.Parse(data, format) is not null)
             : EntityBytes.Parse(data, format) is { } pk ? RulesFor(pk) : new(false, false);
 
@@ -49,7 +49,7 @@ public static class ParkDaycareService
     }
 
     public static ParkDaycareGrowth Preview(byte[] data, string? format, uint exp) =>
-        HackEntity.Recognize(format, data) is not null ? GrowBytes(data, format, exp)?.Growth ?? new(0, 0, 0)
+        HackEntity.Recognize(format, data) is { } own && !HackEntity.ReadsWhole(own) ? GrowBytes(data, format, exp)?.Growth ?? new(0, 0, 0)
             : EntityBytes.Parse(data, format) is { } pk ? Preview(pk, exp) : new(0, 0, 0);
 
     /// <summary>Adds the EXP to a save slot, surgically (no dex or record side effects).</summary>
@@ -71,8 +71,13 @@ public static class ParkDaycareService
     public static (byte[] Data, ParkDaycareGrowth Growth)? GrowBytes(byte[] data, string? format, uint exp)
     {
         if (HackEntity.Recognize(format, data) is { } hack)
+        {
+            // A Cobblemon record grows as its game reading would, in its own compound.
+            if (HackEntity.ReadsWhole(hack) && (EntityBytes.Parse(data, format) is not { } whole || Preview(whole, exp).ExpGained == 0))
+                return EntityBytes.Parse(data, format) is { } still ? (data, Preview(still, exp)) : null;
             return HackEntity.Grow(data, hack, exp, 0) is { } grown
                 ? (grown.Data, new ParkDaycareGrowth(grown.LevelBefore, grown.LevelAfter, grown.Exp)) : null;
+        }
         if (EntityBytes.Parse(data, format) is not { } pk) return null;
         var growth = Grow(pk, exp);
         pk.RefreshChecksum();

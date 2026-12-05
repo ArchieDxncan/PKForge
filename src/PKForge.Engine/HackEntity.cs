@@ -65,6 +65,10 @@ internal static class HackEntity
     public static string? Recognize(string? format, byte[] bytes) =>
         CfruEntity.Recognize(format, bytes) ?? (RecordOf(Recognize(format)) is { } record && record.Fits(bytes) ? record.Format : null);
 
+    /// <summary>True when the games' reading of the record is the whole Pokémon (Cobblemon's: a PK9 with
+    /// every fact a game has), so facts, rules and eggs come from it as from any game's Pokémon.</summary>
+    public static bool ReadsWhole(string? format) => format == Cobblemon.CobblemonEntity.Format;
+
     public static string GameName(string format) => RecordOf(format)?.Game ?? CfruEntity.GameName(format);
 
     /// <summary>The format of the game whose snapshot reports <paramref name="snapshotTag"/>, else null.</summary>
