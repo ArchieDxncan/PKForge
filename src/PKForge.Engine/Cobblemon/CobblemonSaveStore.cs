@@ -15,6 +15,12 @@ public sealed record CobblemonEntry
     public string? PcPath { get; init; }
     public string? FolderId { get; init; }
 
+    /// <summary>
+    /// A world with no Minecraft files on this PC (another PC's, come in through the PKForge folder): PKForge
+    /// keeps it whole in this one file, and an edit goes back out the same way. Null for every other entry.
+    /// </summary>
+    public string? CopyPath { get; init; }
+
     /// <summary>The boxes to show; 0 for what the files hold (Cobblemon's 40 at least for a save).</summary>
     public int Boxes { get; init; }
 
@@ -60,6 +66,14 @@ public sealed class CobblemonSaveStore(string path)
             Load().Add(entry);
             Save();
         }
+        return entry;
+    }
+
+    /// <summary>Adds a world kept only as PKForge's own copy (<see cref="CobblemonEntry.CopyPath"/>).</summary>
+    public CobblemonEntry AddCopy(string name, CobblemonPackKind kind, string copyPath, int boxes)
+    {
+        var entry = Add(name, kind, null, null, null) with { CopyPath = copyPath, Boxes = boxes };
+        Update(entry);
         return entry;
     }
 

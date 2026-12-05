@@ -11,10 +11,18 @@ namespace PKForge.App.Services;
 /// written through the same file access PKForge edits them with. A copy from the cloud goes into a game
 /// only after a restore point of what the game had, and never into a save open in PKForge right now.
 /// </summary>
-public sealed class LibraryCloudSaveHost(IServiceProvider services) : ICloudSaveHost
+/// <remarks>With <paramref name="cobblemonOnly"/>, just the Cobblemon worlds (the PKForge folder carries those); <paramref name="from"/>
+/// names where copies come from, for restore points and messages.</remarks>
+public sealed class LibraryCloudSaveHost(IServiceProvider services, string from = "Google Drive", bool cobblemonOnly = false) : ICloudSaveHost
 {
     public IReadOnlyList<CloudSaveCandidate> Saves()
     {
+        if (cobblemonOnly)
+        {
+            // Worlds with Minecraft files first: a name they share with a kept copy is theirs.
+            var worlds = services.GetService<CobblemonSaveStore>()?.All ?? [];
+            return [.. worlds.OrderBy(e => e.CopyPath is null ? 0 : 1).Select(e => new CloudSaveCandidate(e.DocumentId, CloudSave.CobblemonFolder, $"{e.Name}.cobblemon"))];
+        }
         var shelf = MainThread.InvokeOnMainThreadAsync(() =>
             services.GetService<SavePickerViewModel>()?.Saves.Where(s => !s.IsCopy && !CloudSave.IsCloud(s.DocumentId))
                 .Select(s => new CloudSaveCandidate(s.DocumentId, s.GameLabel, s.FileName,
@@ -32,7 +40,7 @@ public sealed class LibraryCloudSaveHost(IServiceProvider services) : ICloudSave
     public async ValueTask<string?> WriteBackAsync(string documentId, byte[] bytes, CancellationToken cancellationToken)
     {
         if (services.GetService<ISaveSessionService>()?.Current?.Document.DocumentId == documentId)
-            return "open in PKForge now: the copy from Google Drive goes into the game after you open another save";
+            return $"open in PKForge now: the copy from {from} goes into the game after you open another save";
         var engine = services.GetRequiredService<ISaveEngine>();
         var access = services.GetRequiredService<ISaveFileAccess>();
         if (CobblemonSaveStore.IsEntry(documentId))
@@ -46,7 +54,7 @@ public sealed class LibraryCloudSaveHost(IServiceProvider services) : ICloudSave
         var current = await access.ReadAsync(documentId, cancellationToken).ConfigureAwait(false);
         try
         {
-            await services.GetRequiredService<IBackupService>().CreateAsync(engine.Open(current), "Before the copy from Google Drive", documentId, cancellationToken).ConfigureAwait(false);
+            await services.GetRequiredService<IBackupService>().CreateAsync(engine.Open(current), $"Before the copy from {from}", documentId, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -54,8 +62,30 @@ public sealed class LibraryCloudSaveHost(IServiceProvider services) : ICloudSave
             return "no restore point could be made first, so it was not written";
         }
         await access.WriteAtomicallyAsync(documentId, bytes, cancellationToken).ConfigureAwait(false);
-        AppLog.Info("google", $"Wrote the copy from Google Drive into {documentId}");
+        AppLog.Info("sync", $"Wrote the copy from {from} into {documentId}");
         return null;
+    }
+
+    /// <summary>
+    /// A Cobblemon world that came in through the folder and is no world here (another PC's): kept as
+    /// PKForge's own copy and added to the Cobblemon menu under its name. Null when added, else why not.
+    /// </summary>
+    public ValueTask<string?> AdoptCobblemonAsync(string path, byte[] bytes, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var fileName = path[(path.LastIndexOf('/') + 1)..];
+        if (!fileName.EndsWith(".cobblemon", StringComparison.OrdinalIgnoreCase)) return ValueTask.FromResult<string?>("not a Cobblemon world (.cobblemon)");
+        CobblemonPack pack;
+        try { pack = CobblemonPack.Read(bytes); }
+        catch (Exception error) when (error is not OperationCanceledException) { return ValueTask.FromResult<string?>("not a Cobblemon world PKForge can read"); }
+        if (services.GetService<CobblemonSaveStore>() is not { } store) return ValueTask.FromResult<string?>("Cobblemon is not available here");
+        var copy = Path.Combine(FileSystem.AppDataDirectory, "cobblemon", "copies", Guid.NewGuid().ToString("N") + ".cobblemon");
+        Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+        AtomicFile.Write(copy, bytes);
+        var name = Path.GetFileNameWithoutExtension(fileName);
+        store.AddCopy(name, pack.Kind, copy, pack.Boxes);
+        AppLog.Info("sync", $"{name} came in from {from}: added to the Cobblemon menu");
+        return ValueTask.FromResult<string?>(null);
     }
 }
 

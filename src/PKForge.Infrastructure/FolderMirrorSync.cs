@@ -396,7 +396,9 @@ public static class FolderMirrorSync
         Restore points/  Your pinned restore points, as ordinary .sav files, by game.
         Items/     Item presets.
         HOME/      PKForge's copy of your Pokémon HOME: one record per Pokémon, and an index.
-        Cobblemon/ What PKForge keeps of each Cobblemon Pokémon so it goes back to Minecraft whole.
+        Cobblemon/ Saves/: your Cobblemon worlds, one .cobblemon file each, matched by name on every PC
+                   (a newer copy here goes back into Minecraft; one a PC lacks joins its Cobblemon list).
+                   Originals/: what PKForge keeps of each Pokémon so it goes back to Minecraft whole.
         Pokemon/   Presets, the forms a game could not hold, and which Pokémon are one Pokémon.
         Exports/   Where PKForge puts .pk exports and full data archives.
 

@@ -69,8 +69,15 @@ public sealed class DriveMirror
 
     private CloudSaveLibrary? _cloud;
 
+    /// <summary>
+    /// Cloud saves (game saves in Drive, opened and edited on other PCs, shown on their shelves) are shelved:
+    /// off, and every screen for them hidden. The code stays; true brings them back. Cobblemon saves travel
+    /// through the PKForge folder instead (see <see cref="PkforgeFolder"/>).
+    /// </summary>
+    public static bool CloudSavesOn => false;
+
     /// <summary>Other PCs' saves in Drive, to open and edit here; null when signed out.</summary>
-    public CloudSaveLibrary? CloudSaves => !_drive.IsSignedIn ? null
+    public CloudSaveLibrary? CloudSaves => !CloudSavesOn || !_drive.IsSignedIn ? null
         : _cloud ??= new CloudSaveLibrary(new SignedInDriveTree(_drive),
             async token => _drive.FolderId ?? await _drive.EnsureFolderAsync(token).ConfigureAwait(false),
             Path.Combine(FileSystem.CacheDirectory, "cloud-saves"), DeviceName);
@@ -91,7 +98,7 @@ public sealed class DriveMirror
     {
         get
         {
-            if (!_drive.IsSignedIn) return [];
+            if (!CloudSavesOn || !_drive.IsSignedIn) return [];
             if (_cloudShelf is { } known) return known;
             try { _cloudShelf = File.Exists(CloudShelfPath) ? JsonSerializer.Deserialize<List<CloudSave>>(File.ReadAllBytes(CloudShelfPath)) ?? [] : []; }
             catch (Exception error) when (error is IOException or JsonException) { _cloudShelf = []; }
@@ -265,7 +272,7 @@ public sealed class DriveMirror
             if (!_drive.IsSignedIn || _syncing) continue;
             try
             {
-                var stamp = GamesStamp();
+                var stamp = CloudSavesOn ? GamesStamp() : null;
                 var gamesChanged = _gamesStamp is not null && stamp != _gamesStamp;
                 _gamesStamp = stamp;
                 var driveChanged = false;
@@ -349,19 +356,19 @@ public sealed class DriveMirror
         var previous = MirrorState.Load(StatePath);
         // Everything the PKForge folder holds, and the settings and game saves (only Drive carries
         // those: they are for PKForge on other PCs, and the folder is a place to see and drop files).
-        IReadOnlyList<IMirrorSource> sources =
+        List<IMirrorSource> sources =
         [
             .. PkforgeFolder.SourcesFor(_services, ItemBankCommonPath),
             new SettingsMirrorSource(new PreferencesSettingsAccess(), SettingsLedgerPath),
-            // This PC's game saves: up when the game or PKForge changes them, back into the game when
-            // another PC edited the cloud copy and the game's file is unchanged.
-            new GameSavesMirrorSource(new LibraryCloudSaveHost(_services), SaveChoices, DeviceName),
         ];
+        // This PC's game saves: up when the game or PKForge changes them, back into the game when
+        // another PC edited the cloud copy and the game's file is unchanged.
+        if (CloudSavesOn) sources.Add(new GameSavesMirrorSource(new LibraryCloudSaveHost(_services), SaveChoices, DeviceName));
         var result = await FolderMirrorSync.SyncAsync(tree, folder, sources, previous, DateTimeOffset.Now, progress: progress).ConfigureAwait(false);
         result.State.Save(StatePath);
         Preferences.Default.Set(StateFolderKey, folder);
         _changesToken = token;
-        _gamesStamp = GamesStamp();
+        _gamesStamp = CloudSavesOn ? GamesStamp() : null;
         if (result.Report.Conflicts.Any(path => path.StartsWith(GameSavesMirrorSource.Root, StringComparison.OrdinalIgnoreCase)))
             SaveConflictsFound?.Invoke();
         AppLog.Info("google", $"Google Drive synced: {result.Report.Summary}");

@@ -199,3 +199,76 @@ public sealed class MoreDataTests : IDisposable
         Assert.Equal(shelf.Modified, (await Drive().ListTreeAsync(tree)).Single(f => f.Path == shelf.Path).Modified);
     }
 }
+
+/// <summary>Cobblemon worlds through a shared folder: matched by name, and one this PC lacks joins its list.</summary>
+public sealed class CobblemonWorldsThroughTheFolderTests : IDisposable
+{
+    private const string Prefix = "Cobblemon/Saves/";
+    private readonly FakeGoogle _google = new();
+    private readonly HttpClient _http;
+
+    public CobblemonWorldsThroughTheFolderTests() => _http = new HttpClient(_google);
+
+    public void Dispose() => _http.Dispose();
+
+    private GoogleDriveTreeAccess Folder() => new(_http, (force, _) => Task.FromResult(_google.ValidToken));
+
+    /// <summary>A PC's Cobblemon list: world name to its bytes; a world from the folder joins it.</summary>
+    private sealed class Worlds : ICloudSaveHost
+    {
+        public Dictionary<string, byte[]> ByName { get; } = [];
+        public List<string> Written { get; } = [];
+
+        public IReadOnlyList<CloudSaveCandidate> Saves() => [.. ByName.Keys.Select(name => new CloudSaveCandidate(name, "Cobblemon", $"{name}.cobblemon"))];
+
+        public ValueTask<byte[]> ReadAsync(string documentId, CancellationToken cancellationToken) => ValueTask.FromResult(ByName[documentId]);
+
+        public ValueTask<string?> WriteBackAsync(string documentId, byte[] bytes, CancellationToken cancellationToken)
+        {
+            ByName[documentId] = bytes;
+            Written.Add(documentId);
+            return ValueTask.FromResult<string?>(null);
+        }
+
+        public ValueTask<string?> AdoptAsync(string path, byte[] bytes, CancellationToken cancellationToken)
+        {
+            ByName[Path.GetFileNameWithoutExtension(path)] = bytes;
+            return ValueTask.FromResult<string?>(null);
+        }
+
+        public GameSavesMirrorSource Source() => new(this, Prefix, saves => GameSavesMirrorSource.PathsByName(saves, Prefix), AdoptAsync);
+    }
+
+    private static async Task<MirrorState> SyncAsync(GoogleDriveTreeAccess folder, string tree, Worlds worlds, MirrorState? state)
+    {
+        var (report, next) = await FolderMirrorSync.SyncAsync(folder, tree, [worlds.Source()], state, DateTimeOffset.Now);
+        Assert.Null(report.Error);
+        Assert.Empty(report.LeftAlone);
+        return next;
+    }
+
+    [Fact]
+    public async Task A_world_reaches_the_other_PC_and_an_edit_there_comes_back()
+    {
+        var tree = await Folder().EnsureFolderAsync();
+        var gaming = new Worlds();
+        gaming.ByName["Survival"] = [1, 1];
+        var laptop = new Worlds();
+
+        var gamingState = await SyncAsync(Folder(), tree, gaming, null);
+        var laptopState = await SyncAsync(Folder(), tree, laptop, null);
+        Assert.Equal(new byte[] { 1, 1 }, laptop.ByName["Survival"]); // joined the laptop's list
+
+        laptop.ByName["Survival"] = [2, 2];
+        laptopState = await SyncAsync(Folder(), tree, laptop, laptopState);
+        gamingState = await SyncAsync(Folder(), tree, gaming, gamingState);
+        Assert.Equal(new byte[] { 2, 2 }, gaming.ByName["Survival"]);
+        Assert.Equal(["Survival"], gaming.Written);
+
+        // Settled: nothing more either way, and one file in the folder.
+        await SyncAsync(Folder(), tree, laptop, laptopState);
+        await SyncAsync(Folder(), tree, gaming, gamingState);
+        Assert.Equal(["Cobblemon/Saves/Survival.cobblemon"], (await Folder().ListTreeAsync(tree)).Select(f => f.Path).Where(p => p.StartsWith(Prefix, StringComparison.Ordinal)));
+        Assert.Single(gaming.Written);
+    }
+}

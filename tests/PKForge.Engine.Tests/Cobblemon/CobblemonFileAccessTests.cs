@@ -194,4 +194,22 @@ public sealed class CobblemonFileAccessTests : IDisposable
             if (sav.GetBoxSlotAtIndex(box, slot).Species != 0) return (box, slot);
         throw new InvalidOperationException("No Pokémon.");
     }
+
+    [Fact]
+    public async Task A_world_kept_as_PKForges_own_copy_reads_and_writes_that_file()
+    {
+        var store = new CobblemonSaveStore(Path.Combine(_root, "cobblemon-saves.json"));
+        var copy = Path.Combine(_root, "copies", "world.cobblemon");
+        var first = new CobblemonPack { Kind = CobblemonPackKind.Save, Files = [new CobblemonPackFile(CobblemonPackFile.Party, "party.dat", [1, 2])] }.Write();
+        Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+        File.WriteAllBytes(copy, first);
+        var entry = store.AddCopy("World", CobblemonPackKind.Save, copy, 0);
+        var access = new CobblemonFileAccess(new PathAccess(), store, null);
+
+        Assert.Equal(first, (await access.ReadAsync(entry.DocumentId)).ToArray());
+        var edited = new CobblemonPack { Kind = CobblemonPackKind.Save, Files = [new CobblemonPackFile(CobblemonPackFile.Party, "party.dat", [3, 4])] }.Write();
+        await access.WriteAtomicallyAsync(entry.DocumentId, edited);
+        Assert.Equal(edited, File.ReadAllBytes(copy));
+        Assert.Equal(copy, new CobblemonSaveStore(Path.Combine(_root, "cobblemon-saves.json")).Get(entry.Id)?.CopyPath);
+    }
 }

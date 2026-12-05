@@ -50,7 +50,7 @@ public static class SaveIdentitySheet
         else if (flaggedHack)
             options.Add(new PadOption(RomHackNotice.EditOption, Glyph: "!", Accent: UiTokens.Bad, Detail: $"{RomHackNotice.Marker} · read-only now"));
         // Signed in to Google Drive: every save goes up unless turned off here.
-        var drive = IPlatformApplication.Current?.Services.GetService<GoogleDriveService>()?.IsSignedIn == true
+        var drive = DriveMirror.CloudSavesOn && IPlatformApplication.Current?.Services.GetService<GoogleDriveService>()?.IsSignedIn == true
             && !Infrastructure.CloudSave.IsCloud(save.DocumentId);
         var synced = drive && DriveMirror.SaveChoices.IsOn(save.DocumentId);
         if (drive)

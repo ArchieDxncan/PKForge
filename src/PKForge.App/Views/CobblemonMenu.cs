@@ -20,7 +20,8 @@ public static class CobblemonMenu
         while (true)
         {
             var entries = Store.All;
-            var options = entries.Select(e => new PadOption(e.Name, IconPath: e.Kind == CobblemonPackKind.Legacy ? "folder" : "ball", Detail: Describe(e))).ToList();
+            // A world from another PC (through the PKForge folder) carries a cloud.
+            var options = entries.Select(e => new PadOption(e.Name, IconPath: e.CopyPath is not null ? "cloud" : e.Kind == CobblemonPackKind.Legacy ? "folder" : "ball", Detail: Describe(e))).ToList();
             // The other PCs' Cobblemon worlds, from Google Drive: opened and edited here, saved back to Drive.
             var cloud = (IPlatformApplication.Current?.Services.GetService<DriveMirror>()?.CloudShelf ?? []).Where(c => c.IsCobblemon).ToList();
             var cloudLabels = cloud.Select(c => $"{c.Card?.GameLabel ?? Path.GetFileNameWithoutExtension(c.FileName)} ({c.Device})").ToList();
@@ -48,7 +49,9 @@ public static class CobblemonMenu
         }
     }
 
-    private static string Describe(CobblemonEntry entry) => entry.Kind == CobblemonPackKind.Legacy
+    private static string Describe(CobblemonEntry entry) => entry.CopyPath is not null
+        ? "From another PC, through the PKForge folder" + (entry.Boxes > 0 ? $" · {entry.Boxes} boxes" : "")
+        : entry.Kind == CobblemonPackKind.Legacy
         ? "Legacy Transporter folder"
         : (entry.PartyPath, entry.PcPath) switch
         {
@@ -182,12 +185,14 @@ public static class CobblemonMenu
 
     private static async Task EditAsync(Grid host, CobblemonEntry entry)
     {
-        var choice = await PadMenu.ShowAsync(host, entry.Name, Describe(entry),
-            new PadOption("Rename", IconPath: "rename"),
-            new PadOption("Files", IconPath: entry.Kind == CobblemonPackKind.Legacy ? "folder" : "file",
-                Detail: entry.Kind == CobblemonPackKind.Legacy ? Shown(entry.FolderId) : "Change the party or PC file."),
-            new PadOption("Boxes", IconPath: "box", Detail: entry.Boxes > 0 ? $"{entry.Boxes} boxes" : "As the save has them (Cobblemon starts with 40)."),
-            new PadOption("Remove from list", IconPath: "delete", Detail: "The files stay where they are."));
+        var options = new List<PadOption> { new("Rename", IconPath: "rename") };
+        // Another PC's world has no Minecraft files here: PKForge keeps it whole.
+        if (entry.CopyPath is null)
+            options.Add(new("Files", IconPath: entry.Kind == CobblemonPackKind.Legacy ? "folder" : "file",
+                Detail: entry.Kind == CobblemonPackKind.Legacy ? Shown(entry.FolderId) : "Change the party or PC file."));
+        options.Add(new("Boxes", IconPath: "box", Detail: entry.Boxes > 0 ? $"{entry.Boxes} boxes" : "As the save has them (Cobblemon starts with 40)."));
+        options.Add(new("Remove from list", IconPath: "delete", Detail: entry.CopyPath is null ? "The files stay where they are." : "PKForge stops syncing it here. The folder keeps its copy."));
+        var choice = await PadMenu.ShowAsync(host, entry.Name, Describe(entry), [.. options]);
         switch (choice)
         {
             case "Rename":

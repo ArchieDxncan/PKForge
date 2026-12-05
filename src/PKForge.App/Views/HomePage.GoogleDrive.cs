@@ -44,19 +44,18 @@ public sealed partial class HomePage
 
         while (true)
         {
-            var options = new List<PadOption>
-            {
-                new("Cloud saves", IconPath: "sdcard", Detail: "Your other PCs' saves: open and edit them here."),
-                new("Sync now", IconPath: "refresh", Detail: DriveSyncLine()),
-            };
-            if (DriveSync?.LastReport?.Conflicts.Any(c => c.StartsWith(GameSavesMirrorSource.Root, StringComparison.OrdinalIgnoreCase)) == true)
+            var options = new List<PadOption>();
+            if (DriveMirror.CloudSavesOn)
+                options.Add(new("Cloud saves", IconPath: "sdcard", Detail: "Your other PCs' saves: open and edit them here."));
+            options.Add(new("Sync now", IconPath: "refresh", Detail: DriveSyncLine()));
+            if (DriveMirror.CloudSavesOn && DriveSync?.LastReport?.Conflicts.Any(c => c.StartsWith(GameSavesMirrorSource.Root, StringComparison.OrdinalIgnoreCase)) == true)
                 options.Add(new("Save conflicts", IconPath: "report", Detail: "A save changed here and on another PC: pick which the game keeps."));
             if (DriveSync?.LastReport is { } last && (last.Conflicts.Count > 0 || last.LeftAlone.Count > 0 || last.Error is not null))
                 options.Add(new("Last sync details", IconPath: "report", Detail: $"{last.Conflicts.Count} conflict(s), {last.LeftAlone.Count} file(s) left alone"));
             options.Add(new("Open in Drive", IconPath: "link", Detail: "The PKForge folder, in your browser."));
             options.Add(new("Sign out", IconPath: "unlink", Detail: "Syncing stops. Nothing in your Drive is deleted."));
             var choice = await PadMenu.ShowAsync(_hostGrid, DriveTitle,
-                $"Signed in as {drive.Email ?? "your Google account"}. Your Bank, photos, presets, Item Bank, Pokédex, achievements, HOME, Cobblemon data, game saves, pinned saves and settings sync with the PKForge folder in your Drive.",
+                $"Signed in as {drive.Email ?? "your Google account"}. Your Bank, photos, presets, Item Bank, Pokédex, achievements, HOME, Cobblemon data, pinned saves and settings sync with the PKForge folder in your Drive.",
                 [.. options]);
             switch (choice)
             {

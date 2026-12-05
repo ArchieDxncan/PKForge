@@ -117,8 +117,31 @@ public sealed class CloudSaveChoices(string path)
 /// beside it as a conflict copy. Saves never merge. A save deleted in the cloud is sent again; the
 /// game's file is never deleted. A save turned off (or gone from the library) leaves its cloud copy as it is.
 /// </summary>
-public sealed class GameSavesMirrorSource(ICloudSaveHost host, CloudSaveChoices choices, string device) : IMirrorSource
+public sealed class GameSavesMirrorSource : IMirrorSource
 {
+    private readonly ICloudSaveHost _host;
+    private readonly string _prefix;
+    private readonly Func<IReadOnlyList<CloudSaveCandidate>, IReadOnlyDictionary<string, string>> _paths;
+    private readonly Func<string, byte[], CancellationToken, ValueTask<string?>>? _adopt;
+
+    /// <summary>This device's saves in the cloud, under <c>Saves/&lt;device&gt;/</c>, each where <paramref name="choices"/> put it.</summary>
+    public GameSavesMirrorSource(ICloudSaveHost host, CloudSaveChoices choices, string device)
+        : this(host, DeviceRoot(device), saves => choices.PathsFor(saves, DeviceRoot(device))) { }
+
+    /// <summary>
+    /// Saves under <paramref name="prefix"/>, each at the path <paramref name="paths"/> gives it. A copy in the folder
+    /// that is no save here goes to <paramref name="adopt"/> (its path and bytes), which may make it one: null
+    /// when it did, else why not. Without it such a copy is left alone.
+    /// </summary>
+    public GameSavesMirrorSource(ICloudSaveHost host, string prefix, Func<IReadOnlyList<CloudSaveCandidate>, IReadOnlyDictionary<string, string>> paths,
+        Func<string, byte[], CancellationToken, ValueTask<string?>>? adopt = null)
+    {
+        _host = host;
+        _prefix = prefix;
+        _paths = paths;
+        _adopt = adopt;
+    }
+
     /// <summary>Not "Games/": that is the custom game art's folder, and the first source whose folder a
     /// path is in takes it. Pinned restore points have their own folder (<see cref="PinnedSavesMirrorSource.Root"/>).</summary>
     public const string Root = "Saves/";
@@ -126,14 +149,28 @@ public sealed class GameSavesMirrorSource(ICloudSaveHost host, CloudSaveChoices 
     private Dictionary<string, string> _byPath = new(MirrorPlan.PathComparer);
     private readonly SortedDictionary<string, CloudShelfCard> _cards = new(StringComparer.Ordinal);
 
-    public string Prefix => DeviceRoot(device);
+    public string Prefix => _prefix;
 
     public static string DeviceRoot(string device) => $"{Root}{PkFileExport.SafeFileName(device)}/";
 
+    /// <summary>
+    /// Each save at its own file name below <paramref name="prefix"/> ("Cobblemon/Saves/My world.cobblemon"), the
+    /// same on every PC: one name is one world everywhere. Two saves of one name here: the first in
+    /// <paramref name="saves"/> takes it, the next gets a free name.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> PathsByName(IReadOnlyList<CloudSaveCandidate> saves, string prefix)
+    {
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var save in saves)
+            result[save.DocumentId] = prefix + PkFileExport.Unique(PkFileExport.SafeFileName(save.FileName), taken);
+        return result;
+    }
+
     public async ValueTask<IReadOnlyList<LocalMirrorFile>> SnapshotAsync(IReadOnlyDictionary<string, MirrorRecord> records, CancellationToken cancellationToken)
     {
-        var saves = host.Saves();
-        var paths = choices.PathsFor(saves, Prefix);
+        var saves = _host.Saves();
+        var paths = _paths(saves);
         var cards = saves.Where(s => s.Card is not null).ToDictionary(s => s.DocumentId, s => s.Card!, StringComparer.Ordinal);
         _cards.Clear();
         var byPath = new Dictionary<string, string>(MirrorPlan.PathComparer);
@@ -141,7 +178,7 @@ public sealed class GameSavesMirrorSource(ICloudSaveHost host, CloudSaveChoices 
         foreach (var (documentId, path) in paths)
         {
             byte[] bytes;
-            try { bytes = await host.ReadAsync(documentId, cancellationToken).ConfigureAwait(false); }
+            try { bytes = await _host.ReadAsync(documentId, cancellationToken).ConfigureAwait(false); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { continue; } // gone or locked: next time
             if (bytes.Length == 0) continue;
             byPath[path] = documentId;
@@ -165,11 +202,17 @@ public sealed class GameSavesMirrorSource(ICloudSaveHost host, CloudSaveChoices 
         {
             if (!_byPath.TryGetValue(file.Path, out var documentId))
             {
-                leftAlone.Add((file.Path, "a cloud copy of a save that is not in this PC's library (a conflict copy, or a save turned off)"));
+                string? notTaken = "a copy of a save that is not in this PC's library (a conflict copy, or a save turned off)";
+                if (_adopt is not null)
+                {
+                    try { notTaken = await _adopt(file.Path, file.Bytes, cancellationToken).ConfigureAwait(false); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { notTaken = $"it could not be kept here ({error.Message})"; }
+                }
+                if (notTaken is not null) leftAlone.Add((file.Path, notTaken));
                 continue;
             }
             string? refused;
-            try { refused = await host.WriteBackAsync(documentId, file.Bytes, cancellationToken).ConfigureAwait(false); }
+            try { refused = await _host.WriteBackAsync(documentId, file.Bytes, cancellationToken).ConfigureAwait(false); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { refused = $"the save could not be written ({error.Message})"; }
             if (refused is not null) leftAlone.Add((file.Path, refused));
         }

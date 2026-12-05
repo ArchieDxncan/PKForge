@@ -21,6 +21,7 @@ public sealed class CobblemonFileAccess(ISaveFileAccess inner, CobblemonSaveStor
     {
         if (!CobblemonSaveStore.IsEntry(documentId)) return await inner.ReadAsync(documentId, cancellationToken).ConfigureAwait(false);
         var entry = Entry(documentId);
+        if (entry.CopyPath is { } copy) return await File.ReadAllBytesAsync(copy, cancellationToken).ConfigureAwait(false);
         var pack = entry.Kind == CobblemonPackKind.Legacy
             ? await ReadLegacyAsync(entry, cancellationToken).ConfigureAwait(false)
             : await ReadSaveAsync(entry, cancellationToken).ConfigureAwait(false);
@@ -36,6 +37,14 @@ public sealed class CobblemonFileAccess(ISaveFileAccess inner, CobblemonSaveStor
         }
         var entry = Entry(documentId);
         var pack = CobblemonPack.Read(bytes.Span);
+        if (entry.CopyPath is { } copy)
+        {
+            // PKForge's own copy: the whole pack, replaced in one step.
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(copy))!);
+            await File.WriteAllBytesAsync(copy + ".tmp", bytes.ToArray(), cancellationToken).ConfigureAwait(false);
+            File.Move(copy + ".tmp", copy, overwrite: true);
+            return;
+        }
         if (entry.Kind == CobblemonPackKind.Legacy) await WriteLegacyAsync(entry, pack, cancellationToken).ConfigureAwait(false);
         else await WriteSaveAsync(entry, pack, cancellationToken).ConfigureAwait(false);
     }

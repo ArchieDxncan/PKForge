@@ -723,7 +723,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         yield return new PadOption("Nintendo Switch", IconPath: "eden");
         yield return new PadOption("Single save file", IconPath: "file");
         // A PC without the games: the saves the others keep in Google Drive.
-        if (Drive?.IsSignedIn == true) yield return new PadOption(CloudSavesOption, IconPath: "storage", Detail: "Your other PCs' saves, from Google Drive.");
+        if (DriveMirror.CloudSavesOn && Drive?.IsSignedIn == true) yield return new PadOption(CloudSavesOption, IconPath: "storage", Detail: "Your other PCs' saves, from Google Drive.");
     }
 
     private async Task ShowLinkMenuAsync()

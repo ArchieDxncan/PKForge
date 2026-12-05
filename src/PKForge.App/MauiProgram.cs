@@ -185,8 +185,8 @@ public static class MauiProgram
 
     /// <summary>The platform's save access, with Home's Cobblemon entries opened as documents too.</summary>
     private static ISaveFileAccess CobblemonAccess(IServiceProvider services, ISaveFileAccess platform) =>
-        new PKForge.Engine.Cobblemon.CobblemonFileAccess(platform,
+        new Services.CobblemonWorldWrites(new PKForge.Engine.Cobblemon.CobblemonFileAccess(platform,
             services.GetRequiredService<PKForge.Engine.Cobblemon.CobblemonSaveStore>(),
             services.GetService<IFolderFileAccess>(),
-            new PKForge.Engine.Cobblemon.CobblemonPlayerNames(Path.Combine(FileSystem.AppDataDirectory, "cobblemon", "players.json")));
+            new PKForge.Engine.Cobblemon.CobblemonPlayerNames(Path.Combine(FileSystem.AppDataDirectory, "cobblemon", "players.json"))), services);
 }

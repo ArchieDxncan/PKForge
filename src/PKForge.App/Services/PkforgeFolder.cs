@@ -122,7 +122,14 @@ public sealed class PkforgeFolder
         return path.StartsWith("bank/") || path.StartsWith("pokepark-album/") || path.StartsWith("backups/") || path.StartsWith(CustomGameArt.Folder + "/") || path == "item-presets.json" || path == "item-bank/item-bank.json" || path == "mon-presets.json"
             || path == AchievementStore.Folder + "/" + AchievementStore.FileName
             || (path.StartsWith("cobblemon/originals/") && path.EndsWith(".nbt")) || path == "carried-forms.json" || path == FileIdentityTrail.FileName
-            || path.StartsWith("home/entries/") || path == "home/index.json";
+            || path.StartsWith("home/entries/") || path == "home/index.json"
+            || path.StartsWith("cobblemon/copies/") || path == "cobblemon-saves.json";
+    }
+
+    /// <summary>A write the watcher cannot see (a Cobblemon world, in Minecraft's folder): syncs a moment later, like any data write.</summary>
+    public void RequestSyncAfterWrite()
+    {
+        if (!_syncing) RequestSync(Debounce);
     }
 
     /// <summary>Syncs after <paramref name="delay"/>; a newer request replaces a waiting one.</summary>
@@ -165,7 +172,9 @@ public sealed class PkforgeFolder
                 {
                     RecentlyRemoved.Prune(DateTimeOffset.UtcNow);
                     var access = (IFolderTreeAccess)_services.GetRequiredService<IFolderFileAccess>();
-                    var (result, state) = await FolderMirrorSync.SyncAsync(access, folder.TreeId, SourcesFor(_services, Path.Combine(Root, "mirror-item-bank.json")), MirrorState.Load(StatePath), DateTimeOffset.Now, progress: progress).ConfigureAwait(false);
+                    // The Cobblemon worlds go through the folder only (Drive does not carry saves).
+                    IReadOnlyList<IMirrorSource> sources = [.. SourcesFor(_services, Path.Combine(Root, "mirror-item-bank.json")), CobblemonWorlds(_services)];
+                    var (result, state) = await FolderMirrorSync.SyncAsync(access, folder.TreeId, sources, MirrorState.Load(StatePath), DateTimeOffset.Now, progress: progress).ConfigureAwait(false);
                     state.Save(StatePath);
                     report = result;
                     AppLog.Info("folder", $"PKForge folder synced: {report.Summary}");
@@ -239,6 +248,21 @@ public sealed class PkforgeFolder
     }
 
     private const string CobblemonOriginalsFolder = "Cobblemon/Originals/";
+
+    /// <summary>Where the Cobblemon worlds go in the folder: one <c>&lt;name&gt;.cobblemon</c> file each.</summary>
+    public const string CobblemonWorldsFolder = "Cobblemon/Saves/";
+
+    /// <summary>
+    /// The Cobblemon worlds, both ways, matched by name on every PC. A world changed here goes to the folder; a
+    /// newer copy there goes back into Minecraft's files (a restore point first, never while it is open in
+    /// PKForge). A world this PC does not have is kept as PKForge's own copy and added to the Cobblemon menu.
+    /// Changed on both sides: the folder's copy stays beside it as a conflict copy, which comes in as its own world.
+    /// </summary>
+    private static GameSavesMirrorSource CobblemonWorlds(IServiceProvider services)
+    {
+        var host = new LibraryCloudSaveHost(services, "the PKForge folder", cobblemonOnly: true);
+        return new GameSavesMirrorSource(host, CobblemonWorldsFolder, saves => GameSavesMirrorSource.PathsByName(saves, CobblemonWorldsFolder), host.AdoptCobblemonAsync);
+    }
 
     /// <summary>The name when it is a 16-hex-digit key file ("0123abcd0123abcd.nbt"), otherwise null: nothing else in those folders is PKForge's.</summary>
     private static string? KeyFile(string name, string extension) =>
