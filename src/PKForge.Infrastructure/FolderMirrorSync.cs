@@ -94,6 +94,9 @@ public static class FolderMirrorSync
         IFolderTreeAccess folder, string treeId, IReadOnlyList<IMirrorSource> sources, MirrorState? previous,
         DateTimeOffset now, CancellationToken cancellationToken = default, IProgress<MirrorProgress>? progress = null)
     {
+        // Two sources in one folder would fight over its files (the first one takes them all): never sync like that.
+        if (Overlap(sources.Select(source => source.Prefix)) is { } clash)
+            throw new InvalidOperationException($"Two kinds of data would share {clash.Item1} and {clash.Item2}; nothing was synced.");
         // Reading the folder is the first 30% of the bar, sending and bringing in the rest.
         progress?.Report(new MirrorProgress("Looking at what is there…", 0));
         var records = new Dictionary<string, MirrorRecord>(previous?.Records ?? [], MirrorPlan.PathComparer);
@@ -295,6 +298,23 @@ public static class FolderMirrorSync
     private static MirrorRecord Stamped(Dictionary<string, MirrorRecord> records, string path, string hash, LocalMirrorFile local) =>
         new(hash, records.TryGetValue(path, out var old) ? old.RemoteSize : -1, records.TryGetValue(path, out old) ? old.RemoteModifiedMs : -1,
             local.Size, local.ModifiedMs);
+
+    /// <summary>Two folders (or a folder and a file) where one holds the other, or null when every one stands apart.</summary>
+    public static (string, string)? Overlap(IEnumerable<string> prefixes)
+    {
+        var all = prefixes.ToList();
+        for (var i = 0; i < all.Count; i++)
+            for (var j = i + 1; j < all.Count; j++)
+            {
+                var (a, b) = (all[i], all[j]);
+                if (Holds(a, b) || Holds(b, a)) return (a, b);
+            }
+        return null;
+
+        static bool Holds(string folder, string path) => folder.EndsWith('/')
+            ? path.StartsWith(folder, StringComparison.OrdinalIgnoreCase)
+            : string.Equals(folder, path, StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>A path short enough for one line of a progress screen: "Bank › 025 - Pikachu.pk7".</summary>
     public static string Shown(string path)

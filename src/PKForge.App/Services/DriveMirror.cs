@@ -54,7 +54,7 @@ public sealed class DriveMirror
     /// <summary>Which saves go to Drive, and the path each was given.</summary>
     public static CloudSaveChoices SaveChoices { get; } = new(Path.Combine(PkforgeFolder.Root, "cloud-saves.json"));
 
-    /// <summary>This PC's name in Drive (Games/&lt;name&gt;/), chosen once so a renamed PC keeps its folder.</summary>
+    /// <summary>This PC's name in Drive (Cloud saves/&lt;name&gt;/), chosen once so a renamed PC keeps its folder.</summary>
     public static string DeviceName
     {
         get
