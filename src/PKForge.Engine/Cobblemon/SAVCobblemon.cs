@@ -81,7 +81,7 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
         {
             var mons = pack.Files.Where(f => f.Role == CobblemonPackFile.Mon).Select(f => CobblemonLegacyJson.Read(f.Bytes)).OfType<CobblemonLegacyJson.LegacyMon>().ToList();
             var needed = Math.Max(mons.Count == 0 ? 0 : mons.Max(m => m.Box) + 1, (mons.Count + BoxSlots - 1) / BoxSlots);
-            var legacyBoxes = Math.Clamp(Math.Max(pack.Boxes, Math.Max(needed, 1)), 1, 500);
+            var legacyBoxes = Math.Clamp(Math.Max(pack.Boxes, Math.Max(needed, DefaultBoxes)), 1, 500);
             return new Layout(CobblemonPackKind.Legacy, legacyBoxes, false, false, null, false, "", null, false, "", 2, "");
         }
 

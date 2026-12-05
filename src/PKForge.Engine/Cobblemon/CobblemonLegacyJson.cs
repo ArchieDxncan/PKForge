@@ -80,7 +80,8 @@ public static class CobblemonLegacyJson
 
         mon.Set("PersistentData", Record(json));
         mon.SetInt("cobblemon:data_version", 2);
-        return new LegacyMon(mon, (int)(Long(json["box_number"]) ?? -1), (int)(Long(json["slot_number"]) ?? -1));
+        // Transporter 1 counts boxes and slots from 1 (its file names from 0); unplaced is -1.
+        return new LegacyMon(mon, (int)(Long(json["box_number"]) ?? 0) - 1, (int)(Long(json["slot_number"]) ?? 0) - 1);
     }
 
     /// <summary>The persistent data Transporter 1's exporter wrote: its whole record for a Pokémon from the
@@ -219,8 +220,8 @@ public static class CobblemonLegacyJson
             ["relearn_move2"] = pk.RelearnMove2,
             ["relearn_move3"] = pk.RelearnMove3,
             ["relearn_move4"] = pk.RelearnMove4,
-            ["box_number"] = box,
-            ["slot_number"] = slot,
+            ["box_number"] = box + 1,
+            ["slot_number"] = slot + 1,
         };
         return JsonSerializer.SerializeToUtf8Bytes(json, new JsonSerializerOptions { WriteIndented = true });
     }

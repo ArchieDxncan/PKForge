@@ -86,10 +86,20 @@ public static class CobblemonConverter
         {
             pk.EncryptionConstant = BitConverter.ToUInt32(seed, 0);
             pk.PID = BitConverter.ToUInt32(seed, 4);
-            // From the Pokémon's own UUID too, so its copy in a save and in a Transporter 1 file are one Pokémon.
-            pk.TID16 = BitConverter.ToUInt16(seed, 12);
-            pk.SID16 = BitConverter.ToUInt16(seed, 14);
-            pk.OriginalTrainerName = Trim(TrainerName(trainer, trainerType, names), pk);
+            var name = TrainerName(trainer, trainerType, names);
+            // Transporter 1's trainer ID: its trainer's name, so every Pokémon of one player shares it.
+            // A trainer whose name is not known gets one from the Pokémon's own UUID.
+            if (TransporterIds(name, trainerType, names, trainer) is var (tid, sid))
+            {
+                pk.TID16 = tid;
+                pk.SID16 = sid;
+            }
+            else
+            {
+                pk.TID16 = BitConverter.ToUInt16(seed, 12);
+                pk.SID16 = BitConverter.ToUInt16(seed, 14);
+            }
+            pk.OriginalTrainerName = Trim(name, pk);
             pk.OriginalTrainerGender = 0;
             pk.Language = (int)LanguageID.English;
         }
@@ -750,6 +760,22 @@ public static class CobblemonConverter
             pk.PID = (high << 16) | low;
         }
         else pk.PID ^= 0x10000000;
+    }
+
+    /// <summary>
+    /// The trainer ID and secret ID Transporter 1 gave a Pokémon caught in Cobblemon: the first four
+    /// characters of its trainer's name as UTF-8, read big-endian, two bytes each ("Mini" → 0x4D69,
+    /// 0x6E69), as in every Transporter 1 file. Null when the name is unknown or too short.
+    /// </summary>
+    public static (ushort Tid, ushort Sid)? TransporterIds(string name, string trainerType = "NPC", CobblemonNames? names = null, string trainer = "")
+    {
+        // A player whose name could not be found: no name to make the IDs from.
+        if (trainerType.Equals("PLAYER", StringComparison.OrdinalIgnoreCase) && names?.Player(trainer) is null) return null;
+        var text = name.Length > 4 ? name[..4] : name;
+        var bytes = Encoding.UTF8.GetBytes(text);
+        if (bytes.Length < 2) return null;
+        var secret = Math.Min(2, bytes.Length - 2);
+        return ((ushort)((bytes[0] << 8) | bytes[1]), (ushort)((bytes[secret] << 8) | bytes[secret + 1]));
     }
 
     private static string TrainerName(string trainer, string type, CobblemonNames names)

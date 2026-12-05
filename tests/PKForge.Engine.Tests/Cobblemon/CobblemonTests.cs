@@ -386,4 +386,60 @@ public sealed class CobblemonTests(ITestOutputHelper output)
         }
         output.WriteLine($"{count} Pokémon read");
     }
+
+    [Fact]
+    public void A_legacy_folder_puts_each_Pokemon_in_its_own_box_and_slot_and_has_40_boxes()
+    {
+        var sav = new SAVCobblemon(JsonPack());
+        Assert.Equal(40, sav.BoxCount);
+        // Transporter 1 counts from 1: Absol's "box_number": 4, "slot_number": 26 is box 4, slot 26.
+        Assert.Equal((ushort)Species.Absol, sav.GetBoxSlotAtIndex(3, 25).Species);
+        Assert.Equal((ushort)Species.Bayleef, sav.GetBoxSlotAtIndex(27, 5).Species);
+        Assert.Equal((ushort)Species.Aromatisse, sav.GetBoxSlotAtIndex(1, 3).Species);
+        // And a Pokémon written back keeps its numbers.
+        var moved = sav.GetBoxSlotAtIndex(3, 25);
+        sav.SetBoxSlotAtIndex(sav.BlankPKM, 3, 25);
+        sav.SetBoxSlotAtIndex(moved, 0, 0);
+        var written = CobblemonPack.Read(sav.Write().Span);
+        var absol = written.Files.Select(f => CobblemonLegacyJson.Read(f.Bytes)).OfType<CobblemonLegacyJson.LegacyMon>()
+            .Single(m => m.Mon.GetString("Species") == "cobblemon:absol");
+        Assert.Equal((0, 0), (absol.Box, absol.Slot));
+        Assert.Contains("\"box_number\": 1", System.Text.Encoding.UTF8.GetString(written.Files.First(f => f.Name.StartsWith("absol_")).Bytes));
+    }
+
+    [Fact]
+    public void A_Cobblemon_catch_gets_Transporter_1s_trainer_ID_from_its_trainers_name()
+    {
+        // Every Transporter 1 file: "Mini" → TID 0x4D69, SID 0x6E69.
+        Assert.Equal(((ushort)19817, (ushort)28265), CobblemonConverter.TransporterIds("MiniDuncan"));
+        var sav = new SAVCobblemon(JsonPack());
+        var absol = sav.GetBoxSlotAtIndex(3, 25);       // tid 19817, sid 28265 in its file
+        var aromatisse = sav.GetBoxSlotAtIndex(1, 3);   // no tid in its file: made from the name
+        Assert.Equal((19817, 28265), (absol.TID16, absol.SID16));
+        Assert.Equal((19817, 28265), (aromatisse.TID16, aromatisse.SID16));
+
+        // A player trainer once their name is known; with no name, the Pokémon's own UUID decides.
+        var mon = Mons(Nbt.Read(File.ReadAllBytes(Fixture("harvey-pc.dat"))))
+            .First(m => m.GetString("PokemonOriginalTrainerType") == "PLAYER" && m.GetCompound("PersistentData")?.Has("TID") != true);
+        var named = CobblemonConverter.ToPkm(mon, new CobblemonNames([new(mon.GetString("PokemonOriginalTrainer")!, "Harvey")]))!;
+        Assert.Equal(CobblemonConverter.TransporterIds("Harvey"), ((ushort)named.TID16, (ushort)named.SID16));
+        var unnamed = CobblemonConverter.ToPkm(mon)!;
+        Assert.Equal(named.EncryptionConstant, unnamed.EncryptionConstant);
+    }
+
+    [Fact]
+    public async Task Originals_kept_on_disk_are_found_before_and_after_they_are_written()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "pkforge-originals-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var mon = AllFixtureMons().First();
+            var store = new FileCobblemonOriginals(folder);
+            store.Keep(1, 2, mon);
+            Assert.True(store.Find(1, 2)!.SameAs(mon));
+            await store.FlushAsync();
+            Assert.True(new FileCobblemonOriginals(folder).Find(1, 2)!.SameAs(mon));
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
 }
