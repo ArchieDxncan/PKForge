@@ -188,7 +188,7 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
         try { converted = CobblemonConverter.ToPkm(mon, Names); }
         catch (Exception e) when (e is InvalidDataException or ArgumentException or IndexOutOfRangeException or FormatException) { converted = null; }
         if (converted is null) return false;
-        var pk = converted as PK9 ?? EntityConverter.ConvertToType(converted, typeof(PK9), out _) as PK9;
+        var pk = converted as PK9 ?? EntityConverter.ConvertToType(converted, typeof(PK9), out _) as PK9 ?? Carried(converted);
         if (pk is null) return false;
 
         var index = Index(box, slot);
@@ -199,6 +199,21 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
         _loaded[index] = span.ToArray();
         CobblemonOriginals.Store.Keep(pk.EncryptionConstant, pk.PID, mon);
         return true;
+    }
+
+    /// <summary>
+    /// A Legends Pokémon of a species Scarlet/Violet lacks (a Legends: Arceus Crobat, Chatot or Wormadam), which
+    /// PKHeX will not convert: held as a PK9 all the same, its fields copied across, since Cobblemon is not
+    /// Scarlet/Violet and has every species. It leaves as Cobblemon keeps it, never as this copy.
+    /// </summary>
+    private static PK9? Carried(PKM legends)
+    {
+        var pk = new PK9();
+        legends.TransferPropertiesWithReflection(pk);
+        if (pk.Species != legends.Species || pk.Form != legends.Form) return null;
+        pk.ResetPartyStats();
+        pk.RefreshChecksum();
+        return pk;
     }
 
     private static int Index(int box, int slot) => box == -1 ? slot : PartySlots + (box * BoxSlots) + slot;

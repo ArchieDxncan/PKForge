@@ -585,4 +585,37 @@ public sealed class CobblemonTests(ITestOutputHelper output)
         Assert.True(CobblemonConverter.AddNativeMet(mon));
         Assert.Equal(12, mon.GetCompound("PokemonMetData")!.GetInt("level"));
     }
+
+    [Theory]
+    [InlineData("cobblemon:crobat", "normal", 169, 0)]
+    [InlineData("cobblemon:chatot", "normal", 441, 0)]
+    [InlineData("cobblemon:wormadam", "trash", 413, 2)]
+    public void A_Legends_Arceus_Pokemon_Scarlet_lacks_still_shows(string species, string form, ushort expected, byte expectedForm)
+    {
+        // A Pokémon from the games with Transporter 1's record, made into a Legends: Arceus one Scarlet/Violet doesn't have.
+        var pc = Nbt.Read(File.ReadAllBytes(Fixture("transporter1-pc.dat")));
+        var mon = Mons(pc).First(m => CobblemonConverter.Transporter1Record(m.GetCompound("PersistentData")) is not null).CloneCompound();
+        mon.SetString("Species", species);
+        mon.SetString("FormId", form);
+        mon.GetCompound("PersistentData")!.SetString("OriginGame", "PLA");
+        Assert.IsType<PA8>(CobblemonConverter.ToPkm(mon));
+
+        var box = new NbtCompound();
+        box.Set("Slot0", mon);
+        var root = new NbtCompound();
+        root.SetInt("BoxCount", 1);
+        root.Set("Box0", box);
+        var pack = new CobblemonPack
+        {
+            Kind = CobblemonPackKind.Save,
+            Files = [new(CobblemonPackFile.Pc, "b531aa6c-002f-432c-8d6d-f84ed3d1f66a.dat", Nbt.Write(root, gzip: true))],
+        };
+
+        var sav = new SAVCobblemon(pack);
+        var shown = sav.GetBoxSlotAtIndex(0, 0);
+        Assert.Equal(expected, shown.Species);
+        Assert.Equal(expectedForm, shown.Form);
+        // Saved untouched, it is the same Pokémon as Cobblemon keeps it.
+        Assert.Equal(pack.File(CobblemonPackFile.Pc)!.Bytes, CobblemonPack.Read(sav.Write().Span).File(CobblemonPackFile.Pc)!.Bytes);
+    }
 }
