@@ -337,11 +337,18 @@ public sealed class PkforgeFolder
     /// newer copy there goes back into Minecraft's files (a restore point first, never while it is open in
     /// PKForge). A world this PC does not have is kept as PKForge's own copy and added to the Cobblemon menu.
     /// Changed on both sides: the folder's copy stays beside it as a conflict copy, which comes in as its own world.
+    /// A world taken off the list leaves the folder, and the other PCs' copies of it go.
     /// </summary>
     private static GameSavesMirrorSource CobblemonWorlds(IServiceProvider services)
     {
         var host = new LibraryCloudSaveHost(services, "the PKForge folder", cobblemonOnly: true);
-        return new GameSavesMirrorSource(host, CobblemonWorldsFolder, saves => GameSavesMirrorSource.PathsByName(saves, CobblemonWorldsFolder), host.AdoptCobblemonAsync);
+        var store = services.GetService<PKForge.Engine.Cobblemon.CobblemonSaveStore>();
+        return new GameSavesMirrorSource(host, CobblemonWorldsFolder, saves => GameSavesMirrorSource.PathsByName(saves, CobblemonWorldsFolder), host.AdoptCobblemonAsync)
+        {
+            // Taken off this PC's list: gone from the folder too, and from the other PCs' copies.
+            Removed = relative => store?.WasRemoved(relative) == true,
+            Dropped = host.DropCobblemonAsync,
+        };
     }
 
     /// <summary>The name when it is a 16-hex-digit key file ("0123abcd0123abcd.nbt"), otherwise null: nothing else in those folders is PKForge's.</summary>

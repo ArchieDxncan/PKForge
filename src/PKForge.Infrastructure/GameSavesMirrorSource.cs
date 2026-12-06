@@ -158,19 +158,32 @@ public sealed class GameSavesMirrorSource : IMirrorSource
 
     public string Prefix => _prefix;
 
+    /// <summary>
+    /// True for a path (below <see cref="Prefix"/>) whose save was taken off this PC's list: it is no longer
+    /// reported, so the sync removes it from the folder. Without it such a copy stays there as it is.
+    /// </summary>
+    public Func<string, bool>? Removed { get; init; }
+
+    /// <summary>
+    /// A save whose copy was removed from the folder elsewhere: true when this PC let it go too (a copy it
+    /// only kept for another PC). Without it, or false, the save goes up again at the next sync.
+    /// </summary>
+    public Func<string, CancellationToken, ValueTask<bool>>? Dropped { get; init; }
+
     public static string DeviceRoot(string device) => $"{Root}{PkFileExport.SafeFileName(device)}/";
 
     /// <summary>
     /// Each save at its own file name below <paramref name="prefix"/> ("Cobblemon/Saves/My world.cobblemon"), the
-    /// same on every PC: one name is one world everywhere. Two saves of one name here: the first in
-    /// <paramref name="saves"/> takes it, the next gets a free name.
+    /// same on every PC: one name is one world everywhere. A name with folders in it ("My world/&lt;uuid&gt;.cobblemon",
+    /// a world's player) keeps them. Two saves of one name here: the first in <paramref name="saves"/> takes it,
+    /// the next gets a free name.
     /// </summary>
     public static IReadOnlyDictionary<string, string> PathsByName(IReadOnlyList<CloudSaveCandidate> saves, string prefix)
     {
         var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var save in saves)
-            result[save.DocumentId] = prefix + PkFileExport.Unique(PkFileExport.SafeFileName(save.FileName), taken);
+            result[save.DocumentId] = prefix + PkFileExport.Unique(string.Join('/', save.FileName.Split('/').Select(PkFileExport.SafeFileName)), taken);
         return result;
     }
 
@@ -196,7 +209,8 @@ public sealed class GameSavesMirrorSource : IMirrorSource
         // A save in the cloud that is not in the library now (turned off, its folder unlinked, the library
         // still loading) is reported as the copy last agreed on: its cloud copy stays as it is, never binned.
         foreach (var (path, record) in records)
-            if (path.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) && !byPath.ContainsKey(path) && !files.Any(f => MirrorPlan.PathComparer.Equals(f.Path, path)))
+            if (path.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) && !byPath.ContainsKey(path) && !files.Any(f => MirrorPlan.PathComparer.Equals(f.Path, path))
+                && Removed?.Invoke(path[Prefix.Length..]) != true)
                 files.Add(new LocalMirrorFile(path, record.Hash, () => throw new InvalidOperationException($"{path} is not in this PC's library.")));
         _byPath = byPath;
         return files;
@@ -223,7 +237,10 @@ public sealed class GameSavesMirrorSource : IMirrorSource
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { refused = $"the save could not be written ({error.Message})"; }
             if (refused is not null) leftAlone.Add((file.Path, refused));
         }
-        // Deleted in the cloud: the game's save stays, and goes up again next sync.
+        // Deleted in the cloud: the game's save stays, and goes up again next sync, unless this PC lets it go too.
+        if (Dropped is not null)
+            foreach (var path in deleted)
+                if (_byPath.TryGetValue(path, out var documentId)) await Dropped(documentId, cancellationToken).ConfigureAwait(false);
         return new MirrorApplied(leftAlone, 0);
     }
 

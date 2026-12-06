@@ -140,4 +140,61 @@ public sealed class CobblemonWorldTests : IDisposable
         Assert.Equal("Harvey", CobblemonWorld.Label(Harvey, names));
         Assert.Equal("1f2e3d4c", CobblemonWorld.Label(Visitor, names));
     }
+    [Fact]
+    public void Another_PCs_world_is_kept_as_one_world_of_copied_players()
+    {
+        var store = new CobblemonSaveStore(Path.Combine(_root, "cobblemon-saves.json"));
+        var copies = Path.Combine(_root, "copies");
+
+        var world = store.WorldCopy("My World", copies);
+        Assert.Same(world, store.WorldCopy("my world", copies));
+        Directory.CreateDirectory(world.CopyPath!);
+        File.WriteAllBytes(CobblemonSaveStore.CopiedPlayerFile(world.CopyPath!, Harvey), [1]);
+        File.WriteAllBytes(CobblemonSaveStore.CopiedPlayerFile(world.CopyPath!, Visitor), [2]);
+
+        var players = store.PlayersOf(world);
+        Assert.Equal([Visitor, Harvey], players.Select(p => CobblemonSaveStore.PlayerOf(p.Id)));
+        Assert.All(players, p => Assert.NotNull(p.CopyPath));
+        Assert.Equal("My World/" + Harvey + ".cobblemon", CobblemonSaveStore.SyncName(players[1]));
+        Assert.Equal(2, store.Openable().Count);
+        Assert.Null(store.Get(CobblemonSaveStore.PlayerDocumentId(world, "..")));
+    }
+
+    [Fact]
+    public void Taking_an_entry_off_the_list_remembers_its_folder_names_until_one_is_added_again()
+    {
+        Populate();
+        var path = Path.Combine(_root, "cobblemon-saves.json");
+        var store = new CobblemonSaveStore(path);
+        var world = store.Add("My World", CobblemonPackKind.World, null, null, World);
+        var save = store.Add("Solo", CobblemonPackKind.Save, "party.dat", null, null);
+
+        store.Remove(world.Id);
+        store.Remove(save.Id);
+
+        Assert.Empty(store.All);
+        // Remembered across restarts.
+        var again = new CobblemonSaveStore(path);
+        Assert.True(again.WasRemoved($"My World/{Harvey}.cobblemon"));
+        Assert.True(again.WasRemoved($"My World/{Visitor}.cobblemon"));
+        Assert.True(again.WasRemoved("Solo.cobblemon"));
+        Assert.False(again.WasRemoved("Other.cobblemon"));
+
+        again.Add("My World", CobblemonPackKind.World, null, null, World);
+        Assert.False(again.WasRemoved($"My World/{Harvey}.cobblemon"));
+        Assert.True(again.WasRemoved("Solo.cobblemon"));
+    }
+
+    [Fact]
+    public void A_renamed_entry_leaves_its_old_name_behind()
+    {
+        var store = new CobblemonSaveStore(Path.Combine(_root, "cobblemon-saves.json"));
+        var save = store.Add("Solo", CobblemonPackKind.Save, "party.dat", null, null);
+
+        store.Update(save with { Name = "Solo run" });
+
+        Assert.True(store.WasRemoved("Solo.cobblemon"));
+        Assert.False(store.WasRemoved("Solo run.cobblemon"));
+        Assert.Equal("Solo run", store.Get(save.Id)!.Name);
+    }
 }

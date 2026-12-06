@@ -59,51 +59,68 @@ public static class CobblemonMenu
     /// <summary>A world's players, by name: the one picked opens. Null when the player backed out.</summary>
     private static async Task<PickedDocument?> PlayersAsync(Grid host, CobblemonEntry world)
     {
-        var players = world.FolderId is { } folder ? CobblemonWorld.Players(folder) : [];
+        var players = Store.PlayersOf(world);
         if (players.Count == 0)
         {
             await PadMenu.ShowAsync(host, world.Name, "No one in this world has Cobblemon Pokémon yet.", "OK");
             return null;
         }
-        var names = await CobblemonWorld.NamesAsync(players, IPlatformApplication.Current!.Services.GetService<CobblemonPlayerNames>());
-        var listed = players.Select(p => (Player: p, Label: CobblemonWorld.Label(p.Uuid, names)))
+        // Names from the world's own name cache (and Mojang); a copy from another PC carries the names that PC knew.
+        var names = world is { CopyPath: null, FolderId: { } folder }
+            ? await CobblemonWorld.NamesAsync(CobblemonWorld.Players(folder), IPlatformApplication.Current!.Services.GetService<CobblemonPlayerNames>())
+            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var player in players)
+            if (Pack(player) is { } pack)
+                foreach (var (uuid, name) in pack.Players) names.TryAdd(uuid, name);
+        var listed = players.Select(p => (Entry: p, Uuid: CobblemonSaveStore.PlayerOf(p.Id)!))
+            .Select(p => (p.Entry, p.Uuid, Label: CobblemonWorld.Label(p.Uuid, names)))
             .OrderBy(p => p.Label, StringComparer.CurrentCultureIgnoreCase).ToList();
         // Two players under one label (both unnamed, their UUIDs alike) still need telling apart.
-        var labels = listed.Select(p => listed.Count(q => q.Label == p.Label) > 1 ? $"{p.Label} ({p.Player.Uuid})" : p.Label).ToList();
-        var options = listed.Select((p, i) => new PadOption(labels[i], IconPath: "trainer",
-            Detail: (p.Player.PartyPath, p.Player.PcPath) switch
-            {
-                (not null, not null) => "Party and PC",
-                (not null, null) => "Party only",
-                _ => "PC only",
-            })).ToArray();
+        var labels = listed.Select(p => listed.Count(q => q.Label == p.Label) > 1 ? $"{p.Label} ({p.Uuid})" : p.Label).ToList();
+        var options = listed.Select((p, i) => new PadOption(labels[i], IconPath: "trainer", Detail: Contents(p.Entry))).ToArray();
         while (true)
         {
             var choice = await PadMenu.ShowAsync(host, world.Name, null, options);
             if (choice is null) return null;
             var index = labels.IndexOf(choice);
             if (index < 0) continue;
-            return new PickedDocument(CobblemonSaveStore.PlayerDocumentId(world, listed[index].Player.Uuid), $"{world.Name} · {listed[index].Label}");
+            return new PickedDocument(listed[index].Entry.DocumentId, $"{world.Name} · {listed[index].Label}");
         }
     }
 
-    private static string Describe(CobblemonEntry entry) => entry.CopyPath is not null
-        ? "From another PC" + (entry.Boxes > 0 ? $" · {entry.Boxes} boxes" : "")
-        : entry.Kind == CobblemonPackKind.Legacy
-        ? "Legacy Transporter folder"
-        : entry.Kind == CobblemonPackKind.World
-        ? (entry.FolderId is { } folder ? CobblemonWorld.Players(folder).Count : 0) switch
+    private static string Describe(CobblemonEntry entry) => entry.Kind switch
+    {
+        CobblemonPackKind.World => Store.PlayersOf(entry).Count switch
         {
             0 => "World · no players yet",
             1 => "World · 1 player",
             var n => $"World · {n} players",
-        }
-        : (entry.PartyPath, entry.PcPath) switch
+        },
+        CobblemonPackKind.Legacy => "Legacy Transporter folder",
+        _ => Contents(entry) + (entry.Boxes > 0 ? $" · {entry.Boxes} boxes" : ""),
+    };
+
+    /// <summary>What a save holds: its files, or for a copy from another PC what its copy carries.</summary>
+    private static string Contents(CobblemonEntry entry)
+    {
+        var (party, pc) = entry.CopyPath is null
+            ? (entry.PartyPath is not null, entry.PcPath is not null)
+            : Pack(entry) is { } pack ? (pack.File(CobblemonPackFile.Party) is not null, pack.File(CobblemonPackFile.Pc) is not null) : (true, true);
+        return (party, pc) switch
         {
-            (not null, not null) => "Party and PC",
-            (not null, null) => "Party only",
+            (true, true) => "Party and PC",
+            (true, false) => "Party only",
             _ => "PC only",
-        } + (entry.Boxes > 0 ? $" · {entry.Boxes} boxes" : "");
+        };
+    }
+
+    /// <summary>A copy's pack, or null for an entry with Minecraft files here or a copy that can't be read.</summary>
+    private static CobblemonPack? Pack(CobblemonEntry entry)
+    {
+        if (entry.CopyPath is not { } copy) return null;
+        try { return CobblemonPack.Read(File.ReadAllBytes(copy)); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { return null; }
+    }
 
     private static async Task<CobblemonEntry?> AddAsync(Grid host)
     {
@@ -250,7 +267,7 @@ public static class CobblemonMenu
             options.Add(new("Files", IconPath: entry.Kind == CobblemonPackKind.Save ? "file" : "folder",
                 Detail: entry.Kind == CobblemonPackKind.Save ? null : Shown(entry.FolderId)));
         options.Add(new("Boxes", IconPath: "box", Detail: entry.Boxes > 0 ? $"{entry.Boxes} boxes" : "As the save has them"));
-        options.Add(new("Remove from list", IconPath: "delete", Detail: entry.CopyPath is null ? "Its files aren't touched." : "The PKForge folder keeps its copy."));
+        options.Add(new("Remove from list", IconPath: "delete", Detail: entry.CopyPath is null ? "Its Minecraft files aren't touched." : null));
         var choice = await PadMenu.ShowAsync(host, entry.Name, Describe(entry), [.. options]);
         switch (choice)
         {
@@ -277,7 +294,9 @@ public static class CobblemonMenu
                 Store.Update(entry with { Boxes = boxes });
                 break;
             case "Remove from list":
-                if (await PadMenu.ConfirmAsync(host, "Remove from list?", $"{entry.Name} is removed from the list. Its files aren't touched.", "Remove"))
+                if (await PadMenu.ConfirmAsync(host, "Remove from list?", entry.CopyPath is null
+                    ? $"{entry.Name} is removed from the list and from sync. Its Minecraft files aren't touched."
+                    : $"{entry.Name} is removed from the list and from sync.", "Remove"))
                     Store.Remove(entry.Id);
                 break;
         }

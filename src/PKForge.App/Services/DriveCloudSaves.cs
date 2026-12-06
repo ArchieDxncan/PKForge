@@ -21,7 +21,7 @@ public sealed class LibraryCloudSaveHost(IServiceProvider services, string from 
         {
             // Worlds with Minecraft files first: a name they share with a kept copy is theirs.
             var worlds = services.GetService<CobblemonSaveStore>()?.Openable() ?? [];
-            return [.. worlds.OrderBy(e => e.CopyPath is null ? 0 : 1).Select(e => new CloudSaveCandidate(e.DocumentId, CloudSave.CobblemonFolder, $"{SyncName(e)}.cobblemon"))];
+            return [.. worlds.OrderBy(e => e.CopyPath is null ? 0 : 1).Select(e => new CloudSaveCandidate(e.DocumentId, CloudSave.CobblemonFolder, CobblemonSaveStore.SyncName(e)))];
         }
         var shelf = MainThread.InvokeOnMainThreadAsync(() =>
             services.GetService<SavePickerViewModel>()?.Saves.Where(s => !s.IsCopy && !CloudSave.IsCloud(s.DocumentId))
@@ -144,24 +144,60 @@ public sealed class LibraryCloudSaveHost(IServiceProvider services, string from 
 
     /// <summary>
     /// A Cobblemon world that came in through the folder and is no world here (another PC's): kept as
-    /// PKForge's own copy and added to the Cobblemon menu under its name. Null when added, else why not.
+    /// PKForge's own copy and added to the Cobblemon menu under its name. A world's player
+    /// ("&lt;world&gt;/&lt;uuid&gt;.cobblemon") joins the copy of that world. Null when added, else why not.
     /// </summary>
     public ValueTask<string?> AdoptCobblemonAsync(string path, byte[] bytes, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var fileName = path[(path.LastIndexOf('/') + 1)..];
-        if (!fileName.EndsWith(".cobblemon", StringComparison.OrdinalIgnoreCase)) return ValueTask.FromResult<string?>("not a Cobblemon world (.cobblemon)");
+        var relative = path.StartsWith(PkforgeFolder.CobblemonWorldsFolder, StringComparison.OrdinalIgnoreCase)
+            ? path[PkforgeFolder.CobblemonWorldsFolder.Length..]
+            : path[(path.LastIndexOf('/') + 1)..];
+        if (!relative.EndsWith(".cobblemon", StringComparison.OrdinalIgnoreCase)) return ValueTask.FromResult<string?>("not a Cobblemon world (.cobblemon)");
+        if (services.GetService<CobblemonSaveStore>() is not { } store) return ValueTask.FromResult<string?>("Cobblemon is not available here");
+        if (store.WasRemoved(relative)) return ValueTask.FromResult<string?>("taken off this PC's Cobblemon list");
+        var parts = relative.Split('/');
+        if (parts.Length > 2) return ValueTask.FromResult<string?>("not where PKForge keeps Cobblemon worlds");
+        var uuid = parts.Length == 2 ? Path.GetFileNameWithoutExtension(parts[1]) : null;
+        if (uuid is not null && !Guid.TryParse(uuid, out _)) return ValueTask.FromResult<string?>("not one of a world's players (a conflict copy, or a file put there by hand)");
         CobblemonPack pack;
         try { pack = CobblemonPack.Read(bytes); }
         catch (Exception error) when (error is not OperationCanceledException) { return ValueTask.FromResult<string?>("not a Cobblemon world PKForge can read"); }
-        if (services.GetService<CobblemonSaveStore>() is not { } store) return ValueTask.FromResult<string?>("Cobblemon is not available here");
-        var copy = Path.Combine(FileSystem.AppDataDirectory, "cobblemon", "copies", Guid.NewGuid().ToString("N") + ".cobblemon");
-        Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+        var copies = Path.Combine(FileSystem.AppDataDirectory, "cobblemon", "copies");
+        if (uuid is not null)
+        {
+            var world = store.WorldCopy(parts[0], copies);
+            var file = CobblemonSaveStore.CopiedPlayerFile(world.CopyPath!, uuid);
+            Directory.CreateDirectory(world.CopyPath!);
+            AtomicFile.Write(file, bytes);
+            AppLog.Info("sync", $"A player of {parts[0]} came in from {from}: added to that world in the Cobblemon menu");
+            return ValueTask.FromResult<string?>(null);
+        }
+        var copy = Path.Combine(copies, Guid.NewGuid().ToString("N") + ".cobblemon");
+        Directory.CreateDirectory(copies);
         AtomicFile.Write(copy, bytes);
-        var name = Path.GetFileNameWithoutExtension(fileName);
+        var name = Path.GetFileNameWithoutExtension(relative);
         store.AddCopy(name, pack.Kind, copy, pack.Boxes);
         AppLog.Info("sync", $"{name} came in from {from}: added to the Cobblemon menu");
         return ValueTask.FromResult<string?>(null);
+    }
+
+    /// <summary>
+    /// A Cobblemon world removed from the folder by another PC: a copy kept here only for the folder goes too
+    /// (a world's copy once its last player has). A world with Minecraft files here, or one open now, stays and goes up again.
+    /// </summary>
+    public ValueTask<bool> DropCobblemonAsync(string documentId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (services.GetService<CobblemonSaveStore>() is not { } store || store.Get(documentId) is not { CopyPath: { } copy } entry) return ValueTask.FromResult(false);
+        if (services.GetService<ISaveSessionService>()?.Current?.Document.DocumentId == documentId) return ValueTask.FromResult(false);
+        try { File.Delete(copy); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return ValueTask.FromResult(false); }
+        var id = documentId[CobblemonSaveStore.Prefix.Length..];
+        if (CobblemonSaveStore.PlayerOf(id) is null) store.Drop(id);
+        else if (store.Get(id[..id.IndexOf(CobblemonSaveStore.PlayerSeparator)]) is { } world && store.PlayersOf(world).Count == 0) store.Drop(world.Id);
+        AppLog.Info("sync", $"{entry.Name} was removed from {from}: taken off the Cobblemon menu here");
+        return ValueTask.FromResult(true);
     }
 }
 

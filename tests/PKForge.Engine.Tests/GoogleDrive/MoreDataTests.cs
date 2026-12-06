@@ -219,6 +219,19 @@ public sealed class CobblemonWorldsThroughTheFolderTests : IDisposable
         public Dictionary<string, byte[]> ByName { get; } = [];
         public List<string> Written { get; } = [];
 
+        /// <summary>Worlds that came in from the folder (no Minecraft files here).</summary>
+        public HashSet<string> Copies { get; } = [];
+
+        /// <summary>Folder names of worlds taken off this PC's list.</summary>
+        public HashSet<string> Removed { get; } = [];
+
+        public void Remove(string name)
+        {
+            ByName.Remove(name);
+            Copies.Remove(name);
+            Removed.Add($"{name}.cobblemon");
+        }
+
         public IReadOnlyList<CloudSaveCandidate> Saves() => [.. ByName.Keys.Select(name => new CloudSaveCandidate(name, "Cobblemon", $"{name}.cobblemon"))];
 
         public ValueTask<byte[]> ReadAsync(string documentId, CancellationToken cancellationToken) => ValueTask.FromResult(ByName[documentId]);
@@ -232,8 +245,19 @@ public sealed class CobblemonWorldsThroughTheFolderTests : IDisposable
 
         public ValueTask<string?> AdoptAsync(string path, byte[] bytes, CancellationToken cancellationToken)
         {
-            ByName[Path.GetFileNameWithoutExtension(path)] = bytes;
+            var relative = path[Prefix.Length..];
+            if (Removed.Contains(relative)) return ValueTask.FromResult<string?>("taken off this PC's list");
+            var name = relative[..^".cobblemon".Length];
+            ByName[name] = bytes;
+            Copies.Add(name);
             return ValueTask.FromResult<string?>(null);
+        }
+
+        public ValueTask<bool> DropAsync(string documentId, CancellationToken cancellationToken)
+        {
+            if (!Copies.Remove(documentId)) return ValueTask.FromResult(false);
+            ByName.Remove(documentId);
+            return ValueTask.FromResult(true);
         }
 
         public ValueTask<bool> TakeIfSameAsync(string documentId, byte[] theirs, CancellationToken cancellationToken)
@@ -243,7 +267,11 @@ public sealed class CobblemonWorldsThroughTheFolderTests : IDisposable
             return ValueTask.FromResult(true);
         }
 
-        public GameSavesMirrorSource Source() => new(this, Prefix, saves => GameSavesMirrorSource.PathsByName(saves, Prefix), AdoptAsync);
+        public GameSavesMirrorSource Source() => new(this, Prefix, saves => GameSavesMirrorSource.PathsByName(saves, Prefix), AdoptAsync)
+        {
+            Removed = Removed.Contains,
+            Dropped = DropAsync,
+        };
     }
 
     private static async Task<MirrorState> SyncAsync(GoogleDriveTreeAccess folder, string tree, Worlds worlds, MirrorState? state)
@@ -311,5 +339,71 @@ public sealed class CobblemonWorldsThroughTheFolderTests : IDisposable
         await SyncAsync(Folder(), tree, gaming, gamingState);
         Assert.Equal(["Cobblemon/Saves/Survival.cobblemon"], (await Folder().ListTreeAsync(tree)).Select(f => f.Path).Where(p => p.StartsWith(Prefix, StringComparison.Ordinal)));
         Assert.Single(gaming.Written);
+    }
+
+    [Fact]
+    public async Task A_world_taken_off_a_list_leaves_the_folder_and_the_other_PCs_copy_goes()
+    {
+        var tree = await Folder().EnsureFolderAsync();
+        var gaming = new Worlds();
+        gaming.ByName["Survival"] = [1, 1];
+        gaming.ByName["Creative"] = [2, 2];
+        var laptop = new Worlds();
+        var gamingState = await SyncAsync(Folder(), tree, gaming, null);
+        var laptopState = await SyncAsync(Folder(), tree, laptop, null);
+        Assert.Equal(["Creative", "Survival"], laptop.Copies.Order());
+
+        gaming.Remove("Survival");
+        gamingState = await SyncAsync(Folder(), tree, gaming, gamingState);
+        Assert.Equal(["Cobblemon/Saves/Creative.cobblemon"], (await Folder().ListTreeAsync(tree)).Select(f => f.Path).Where(p => p.StartsWith(Prefix, StringComparison.Ordinal)));
+
+        // The laptop only had a copy of it: that goes too, and nothing comes back either way.
+        laptopState = await SyncAsync(Folder(), tree, laptop, laptopState);
+        Assert.False(laptop.ByName.ContainsKey("Survival"));
+        await SyncAsync(Folder(), tree, gaming, gamingState);
+        await SyncAsync(Folder(), tree, laptop, laptopState);
+        Assert.False(gaming.ByName.ContainsKey("Survival"));
+        Assert.False(laptop.ByName.ContainsKey("Survival"));
+        Assert.Equal(["Cobblemon/Saves/Creative.cobblemon"], (await Folder().ListTreeAsync(tree)).Select(f => f.Path).Where(p => p.StartsWith(Prefix, StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_world_taken_off_one_list_stays_while_another_PC_has_its_files()
+    {
+        var tree = await Folder().EnsureFolderAsync();
+        var gaming = new Worlds();
+        var laptop = new Worlds();
+        gaming.ByName["Survival"] = [1, 1];
+        laptop.ByName["Survival"] = [1, 1];
+        var gamingState = await SyncAsync(Folder(), tree, gaming, null);
+        var laptopState = await SyncAsync(Folder(), tree, laptop, null);
+
+        gaming.Remove("Survival");
+        gamingState = await SyncAsync(Folder(), tree, gaming, gamingState);
+        laptopState = await SyncAsync(Folder(), tree, laptop, laptopState);
+        // The laptop still has it, so it goes back up, but the gaming PC doesn't take it back.
+        Assert.Equal(new byte[] { 1, 1 }, laptop.ByName["Survival"]);
+        laptopState = await SyncAsync(Folder(), tree, laptop, laptopState);
+        var (report, _) = await FolderMirrorSync.SyncAsync(Folder(), tree, [gaming.Source()], gamingState, DateTimeOffset.Now);
+        Assert.Null(report.Error);
+        Assert.False(gaming.ByName.ContainsKey("Survival"));
+    }
+
+    [Fact]
+    public async Task A_worlds_players_sit_in_a_folder_named_after_it()
+    {
+        var tree = await Folder().EnsureFolderAsync();
+        var gaming = new Worlds();
+        gaming.ByName["My: World/b531aa6c-002f-432c-8d6d-f84ed3d1f66a"] = [1];
+        gaming.ByName["My: World/1f2e3d4c-5b6a-4789-8abc-def012345678"] = [2];
+        var laptop = new Worlds();
+
+        await SyncAsync(Folder(), tree, gaming, null);
+        await SyncAsync(Folder(), tree, laptop, null);
+
+        var paths = (await Folder().ListTreeAsync(tree)).Select(f => f.Path).Where(p => p.StartsWith(Prefix, StringComparison.Ordinal)).Order().ToList();
+        Assert.Equal(2, paths.Count);
+        Assert.All(paths, p => Assert.Equal(2, p[Prefix.Length..].Split('/').Length));
+        Assert.Equal(2, laptop.Copies.Count);
     }
 }
