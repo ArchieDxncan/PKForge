@@ -4,8 +4,9 @@ using System.Text.Json;
 
 namespace PKForge.Engine.Cobblemon;
 
-/// <summary>What a Cobblemon entry reads: Cobblemon's own save files, or a folder of Transporter 1's .json files.</summary>
-public enum CobblemonPackKind { Save, Legacy }
+/// <summary>What a Cobblemon entry reads: Cobblemon's own save files, a folder of Transporter 1's .json files,
+/// or a whole world (a list of players, each opened as a save; a pack itself is never a world).</summary>
+public enum CobblemonPackKind { Save, Legacy, World }
 
 /// <summary>One file of a pack: the party or PC .dat of a Cobblemon save, or one Pokémon's .json.</summary>
 public sealed record CobblemonPackFile(string Role, string Name, byte[] Bytes)

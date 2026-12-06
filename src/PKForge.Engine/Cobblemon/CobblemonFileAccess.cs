@@ -60,7 +60,7 @@ public sealed class CobblemonFileAccess(ISaveFileAccess inner, CobblemonSaveStor
         if (entry.PcPath is { } pc)
             files.Add(new(CobblemonPackFile.Pc, FileName(pc), (await inner.ReadAsync(pc, cancellationToken).ConfigureAwait(false)).ToArray()));
         if (files.Count == 0) throw new InvalidDataException("This Cobblemon save has no party or PC file.");
-        var players = PlayerNames(entry.PartyPath, entry.PcPath);
+        var players = NamesBeside(entry.PartyPath, entry.PcPath);
         // Trainers no name cache beside the save knows: asked of Mojang, as Transporter 1 did.
         if (playerNames is not null)
         {
@@ -176,7 +176,7 @@ public sealed class CobblemonFileAccess(ISaveFileAccess inner, CobblemonSaveStor
 
     /// <summary>Players' names from the world's server: the usercache.json in a folder above the
     /// save files (or a hyphens.json from Transporter 1). Paths that are not plain files give none.</summary>
-    private static Dictionary<string, string> PlayerNames(params string?[] paths)
+    public static Dictionary<string, string> NamesBeside(params string?[] paths)
     {
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var path in paths)

@@ -178,7 +178,8 @@ public sealed class PkforgeFolder
     private string WorldsStamp()
     {
         var stamp = new System.Text.StringBuilder();
-        foreach (var entry in _services.GetService<PKForge.Engine.Cobblemon.CobblemonSaveStore>()?.All ?? [])
+        // A world's players stand in for the world: their party and PC files are what change.
+        foreach (var entry in _services.GetService<PKForge.Engine.Cobblemon.CobblemonSaveStore>()?.Openable() ?? [])
             foreach (var path in new[] { entry.PartyPath, entry.PcPath, entry.FolderId }.OfType<string>())
             {
                 try

@@ -20,8 +20,8 @@ public sealed class LibraryCloudSaveHost(IServiceProvider services, string from 
         if (cobblemonOnly)
         {
             // Worlds with Minecraft files first: a name they share with a kept copy is theirs.
-            var worlds = services.GetService<CobblemonSaveStore>()?.All ?? [];
-            return [.. worlds.OrderBy(e => e.CopyPath is null ? 0 : 1).Select(e => new CloudSaveCandidate(e.DocumentId, CloudSave.CobblemonFolder, $"{e.Name}.cobblemon"))];
+            var worlds = services.GetService<CobblemonSaveStore>()?.Openable() ?? [];
+            return [.. worlds.OrderBy(e => e.CopyPath is null ? 0 : 1).Select(e => new CloudSaveCandidate(e.DocumentId, CloudSave.CobblemonFolder, $"{SyncName(e)}.cobblemon"))];
         }
         var shelf = MainThread.InvokeOnMainThreadAsync(() =>
             services.GetService<SavePickerViewModel>()?.Saves.Where(s => !s.IsCopy && !CloudSave.IsCloud(s.DocumentId))
@@ -29,10 +29,15 @@ public sealed class LibraryCloudSaveHost(IServiceProvider services, string from 
                     // What the other PCs' shelves draw: the art and color follow the game, never the name.
                     new CloudShelfCard(s.GameLabel, s.Identity?.GameLabel ?? s.Guess?.Label, s.ArtLabel, s.Identity?.ColorKey, s.CustomArtKey,
                         s.Generation, s.TrainerName, s.PlayTime, s.LastSavedInGame))).ToList() ?? []).GetAwaiter().GetResult();
-        var cobblemon = services.GetService<CobblemonSaveStore>()?.All
-            .Select(e => new CloudSaveCandidate(e.DocumentId, CloudSave.CobblemonFolder, $"{e.Name}.cobblemon", new CloudShelfCard(e.Name))) ?? [];
+        var cobblemon = services.GetService<CobblemonSaveStore>()?.Openable()
+            .Select(e => new CloudSaveCandidate(e.DocumentId, CloudSave.CobblemonFolder, $"{SyncName(e)}.cobblemon", new CloudShelfCard(SyncName(e)))) ?? [];
         return [.. shelf, .. cobblemon];
     }
+
+    /// <summary>A Cobblemon entry's name in the folder: a world's player is "World · Player".</summary>
+    private static string SyncName(CobblemonEntry entry) => CobblemonSaveStore.PlayerOf(entry.Id) is { } uuid
+        ? $"{entry.Name} · {CobblemonWorld.Label(uuid, CobblemonFileAccess.NamesBeside(entry.PartyPath, entry.PcPath))}"
+        : entry.Name;
 
     public async ValueTask<byte[]> ReadAsync(string documentId, CancellationToken cancellationToken)
     {

@@ -293,7 +293,7 @@ public sealed class DriveMirror
     private string GamesStamp()
     {
         var paths = new LibraryCloudSaveHost(_services).Saves().Select(s => s.DocumentId)
-            .Concat(_services.GetService<PKForge.Engine.Cobblemon.CobblemonSaveStore>()?.All.SelectMany(e => new[] { e.PartyPath, e.PcPath }).OfType<string>() ?? []);
+            .Concat(_services.GetService<PKForge.Engine.Cobblemon.CobblemonSaveStore>()?.Openable().SelectMany(e => new[] { e.PartyPath, e.PcPath }).OfType<string>() ?? []);
         var stamp = new System.Text.StringBuilder();
         foreach (var path in paths.Order(StringComparer.Ordinal))
             if (Path.IsPathFullyQualified(path) && File.Exists(path)) stamp.Append(path).Append('|').Append(File.GetLastWriteTimeUtc(path).Ticks).Append('\n');

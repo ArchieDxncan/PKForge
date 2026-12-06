@@ -5,8 +5,8 @@ using PKForge.Engine.Cobblemon;
 namespace PKForge.App.Views;
 
 /// <summary>
-/// Cobblemon Transporter 2, from Home's Cobblemon card: the player's named Cobblemon saves and
-/// Legacy Transporter folders. Picking one opens it like a game; Add sets up a new one on one screen
+/// Cobblemon Transporter 2, from Home's Cobblemon card: the player's named Cobblemon worlds, saves and
+/// Legacy Transporter folders. Picking one opens it like a game (a world first lists its players); Add sets up a new one on one screen
 /// (its files and name); Manage renames one, changes its files, sets its boxes or takes it off the
 /// list (its files are never touched).
 /// </summary>
@@ -21,7 +21,7 @@ public static class CobblemonMenu
         {
             var entries = Store.All;
             // A world from another PC (through the PKForge folder) carries a cloud.
-            var options = entries.Select(e => new PadOption(e.Name, IconPath: e.CopyPath is not null ? "cloud" : e.Kind == CobblemonPackKind.Legacy ? "folder" : "ball", Detail: Describe(e))).ToList();
+            var options = entries.Select(e => new PadOption(e.Name, IconPath: e.CopyPath is not null ? "cloud" : e.Kind switch { CobblemonPackKind.Legacy => "folder", CobblemonPackKind.World => "map", _ => "ball" }, Detail: Describe(e))).ToList();
             // The other PCs' Cobblemon worlds, from Google Drive: opened and edited here, saved back to Drive.
             var cloud = (IPlatformApplication.Current?.Services.GetService<DriveMirror>()?.CloudShelf ?? []).Where(c => c.IsCobblemon).ToList();
             var cloudLabels = cloud.Select(c => $"{c.Card?.GameLabel ?? Path.GetFileNameWithoutExtension(c.FileName)} ({c.Device})").ToList();
@@ -35,7 +35,9 @@ public static class CobblemonMenu
             if (choice is null) return null;
             if (choice == "Add…")
             {
-                if (await AddAsync(host) is { } added) return new PickedDocument(added.DocumentId, added.Name);
+                if (await AddAsync(host) is not { } added) continue;
+                if (added.Kind != CobblemonPackKind.World) return new PickedDocument(added.DocumentId, added.Name);
+                if (await PlayersAsync(host, added) is { } first) return first;
                 continue;
             }
             if (choice == "Manage…")
@@ -44,8 +46,44 @@ public static class CobblemonMenu
                 continue;
             }
             var index = options.FindIndex(o => o.Label == choice);
-            if (index >= 0 && index < entries.Count) return new PickedDocument(entries[index].DocumentId, entries[index].Name);
+            if (index >= 0 && index < entries.Count)
+            {
+                if (entries[index].Kind != CobblemonPackKind.World) return new PickedDocument(entries[index].DocumentId, entries[index].Name);
+                if (await PlayersAsync(host, entries[index]) is { } player) return player;
+                continue;
+            }
             if (index >= entries.Count && index < entries.Count + cloud.Count) return new PickedDocument(cloud[index - entries.Count].DocumentId, choice);
+        }
+    }
+
+    /// <summary>A world's players, by name: the one picked opens. Null when the player backed out.</summary>
+    private static async Task<PickedDocument?> PlayersAsync(Grid host, CobblemonEntry world)
+    {
+        var players = world.FolderId is { } folder ? CobblemonWorld.Players(folder) : [];
+        if (players.Count == 0)
+        {
+            await PadMenu.ShowAsync(host, world.Name, "No one in this world has Cobblemon Pokémon yet.", "OK");
+            return null;
+        }
+        var names = await CobblemonWorld.NamesAsync(players, IPlatformApplication.Current!.Services.GetService<CobblemonPlayerNames>());
+        var listed = players.Select(p => (Player: p, Label: CobblemonWorld.Label(p.Uuid, names)))
+            .OrderBy(p => p.Label, StringComparer.CurrentCultureIgnoreCase).ToList();
+        // Two players under one label (both unnamed, their UUIDs alike) still need telling apart.
+        var labels = listed.Select(p => listed.Count(q => q.Label == p.Label) > 1 ? $"{p.Label} ({p.Player.Uuid})" : p.Label).ToList();
+        var options = listed.Select((p, i) => new PadOption(labels[i], IconPath: "trainer",
+            Detail: (p.Player.PartyPath, p.Player.PcPath) switch
+            {
+                (not null, not null) => "Party and PC",
+                (not null, null) => "Party only",
+                _ => "PC only",
+            })).ToArray();
+        while (true)
+        {
+            var choice = await PadMenu.ShowAsync(host, world.Name, null, options);
+            if (choice is null) return null;
+            var index = labels.IndexOf(choice);
+            if (index < 0) continue;
+            return new PickedDocument(CobblemonSaveStore.PlayerDocumentId(world, listed[index].Player.Uuid), $"{world.Name} · {listed[index].Label}");
         }
     }
 
@@ -53,6 +91,13 @@ public static class CobblemonMenu
         ? "From another PC" + (entry.Boxes > 0 ? $" · {entry.Boxes} boxes" : "")
         : entry.Kind == CobblemonPackKind.Legacy
         ? "Legacy Transporter folder"
+        : entry.Kind == CobblemonPackKind.World
+        ? (entry.FolderId is { } folder ? CobblemonWorld.Players(folder).Count : 0) switch
+        {
+            0 => "World · no players yet",
+            1 => "World · 1 player",
+            var n => $"World · {n} players",
+        }
         : (entry.PartyPath, entry.PcPath) switch
         {
             (not null, not null) => "Party and PC",
@@ -63,10 +108,16 @@ public static class CobblemonMenu
     private static async Task<CobblemonEntry?> AddAsync(Grid host)
     {
         var kind = await PadMenu.ShowAsync(host, "Add", null,
-            new PadOption("Cobblemon Save", IconPath: "ball", Detail: "A world's party and PC files."),
+            new PadOption("Cobblemon World", IconPath: "map", Detail: "Every player in a world."),
+            new PadOption("Cobblemon Save", IconPath: "ball", Detail: "One player's party and PC files."),
             new PadOption("Legacy Transporter", IconPath: "folder", Detail: "A Transporter 1 folder."));
         if (kind is null) return null;
-        var draft = new Draft(kind == "Legacy Transporter" ? CobblemonPackKind.Legacy : CobblemonPackKind.Save, "", null, null, null);
+        var draft = new Draft(kind switch
+        {
+            "Cobblemon World" => CobblemonPackKind.World,
+            "Legacy Transporter" => CobblemonPackKind.Legacy,
+            _ => CobblemonPackKind.Save,
+        }, "", null, null, null);
         if (await SetupAsync(host, "Add", draft, "Add") is not { } done) return null;
         return Store.Add(done.Name, done.Kind, done.Party, done.Pc, done.Folder);
     }
@@ -80,11 +131,13 @@ public static class CobblemonMenu
     /// </summary>
     private static async Task<Draft?> SetupAsync(Grid host, string title, Draft draft, string confirm)
     {
-        var legacy = draft.Kind == CobblemonPackKind.Legacy;
+        // A world and a Transporter folder are both one folder.
+        var oneFolder = draft.Kind is CobblemonPackKind.Legacy or CobblemonPackKind.World;
+        var world = draft.Kind == CobblemonPackKind.World;
         while (true)
         {
             var options = new List<PadOption>();
-            if (legacy)
+            if (oneFolder)
                 options.Add(new("Folder", IconPath: "folder", Detail: Shown(draft.Folder) ?? "Not set"));
             else
             {
@@ -92,16 +145,22 @@ public static class CobblemonMenu
                 options.Add(new("PC file", IconPath: "box", Detail: Shown(draft.Pc) ?? "Optional"));
             }
             options.Add(new("Name", IconPath: "rename", Detail: draft.Name.Length > 0 ? draft.Name : "Not set"));
-            var ready = legacy ? draft.Folder is not null : draft.Party is not null || draft.Pc is not null;
-            options.Add(new(confirm, IconPath: "create", Detail: ready ? null : legacy ? "Set the folder first." : "Set a party or PC file first."));
+            var ready = oneFolder ? draft.Folder is not null : draft.Party is not null || draft.Pc is not null;
+            options.Add(new(confirm, IconPath: "create", Detail: ready ? null : oneFolder ? "Set the folder first." : "Set a party or PC file first."));
 
-            var choice = await PadMenu.ShowAsync(host, title, legacy ? null : "The party file, the PC file, or both.", [.. options]);
+            var choice = await PadMenu.ShowAsync(host, title,
+                world ? "The world's folder." : oneFolder ? null : "The party file, the PC file, or both.", [.. options]);
             if (choice is null) return null;
             switch (choice)
             {
                 case "Folder":
-                    if (await PathAsync(host, "Folder", draft.Folder, folder: true) is { } folder)
-                        draft = draft with { Folder = folder.Path, Name = draft.Name.Length > 0 ? draft.Name : folder.Name ?? "" };
+                    if (await PathAsync(host, "Folder", draft.Folder, folder: true) is not { } folder) break;
+                    if (world && (folder.Path is null || !CobblemonWorld.IsWorld(folder.Path)))
+                    {
+                        await PadMenu.ShowAsync(host, "Folder", "That folder isn't a world with Cobblemon Pokémon in it.", "OK");
+                        break;
+                    }
+                    draft = draft with { Folder = folder.Path, Name = draft.Name.Length > 0 ? draft.Name : folder.Name ?? "" };
                     break;
                 case "Party file":
                     if (await PathAsync(host, "Party file", draft.Party, folder: false) is { } party) draft = draft with { Party = party.Path };
@@ -188,8 +247,8 @@ public static class CobblemonMenu
         var options = new List<PadOption> { new("Rename", IconPath: "rename") };
         // Another PC's world has no Minecraft files here: PKForge keeps it whole.
         if (entry.CopyPath is null)
-            options.Add(new("Files", IconPath: entry.Kind == CobblemonPackKind.Legacy ? "folder" : "file",
-                Detail: entry.Kind == CobblemonPackKind.Legacy ? Shown(entry.FolderId) : null));
+            options.Add(new("Files", IconPath: entry.Kind == CobblemonPackKind.Save ? "file" : "folder",
+                Detail: entry.Kind == CobblemonPackKind.Save ? null : Shown(entry.FolderId)));
         options.Add(new("Boxes", IconPath: "box", Detail: entry.Boxes > 0 ? $"{entry.Boxes} boxes" : "As the save has them"));
         options.Add(new("Remove from list", IconPath: "delete", Detail: entry.CopyPath is null ? "Its files aren't touched." : "The PKForge folder keeps its copy."));
         var choice = await PadMenu.ShowAsync(host, entry.Name, Describe(entry), [.. options]);
@@ -205,7 +264,9 @@ public static class CobblemonMenu
                 var moved = edited.Party != entry.PartyPath || edited.Pc != entry.PcPath || edited.Folder != entry.FolderId;
                 // An open copy of the old files must never be written over the new ones.
                 var sessions = IPlatformApplication.Current!.Services.GetRequiredService<ISaveSessionService>();
-                if (moved && sessions.Current?.Document.DocumentId == entry.DocumentId) sessions.Close();
+                if (moved && sessions.Current?.Document.DocumentId is { } open
+                    && (open == entry.DocumentId || open.StartsWith(entry.DocumentId + CobblemonSaveStore.PlayerSeparator, StringComparison.Ordinal)))
+                    sessions.Close();
                 Store.Update(entry with { Name = edited.Name, PartyPath = edited.Party, PcPath = edited.Pc, FolderId = edited.Folder });
                 break;
             case "Boxes":

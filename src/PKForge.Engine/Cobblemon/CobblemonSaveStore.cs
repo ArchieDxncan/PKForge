@@ -4,7 +4,8 @@ namespace PKForge.Engine.Cobblemon;
 
 /// <summary>
 /// One named Cobblemon entry on Home's Transporter list: a Cobblemon save (its party file, its PC
-/// file, or both) or a Legacy Transporter folder of .json files.
+/// file, or both), a Legacy Transporter folder of .json files, or a world (<see cref="FolderId"/>)
+/// whose players each open as a save.
 /// </summary>
 public sealed record CobblemonEntry
 {
@@ -37,17 +38,51 @@ public sealed class CobblemonSaveStore(string path)
     private readonly Lock _gate = new();
     private List<CobblemonEntry>? _entries;
 
+    /// <summary>Between a world's id and a player's UUID in that player's document id.</summary>
+    public const char PlayerSeparator = '/';
+
     public static bool IsEntry(string documentId) => documentId.StartsWith(Prefix, StringComparison.Ordinal);
+
+    /// <summary>The document id a world's player opens by.</summary>
+    public static string PlayerDocumentId(CobblemonEntry world, string uuid) => world.DocumentId + PlayerSeparator + uuid;
 
     public IReadOnlyList<CobblemonEntry> All
     {
         get { lock (_gate) return [.. Load()]; }
     }
 
+    /// <summary>Every entry that opens as a document: each world's players in place of the world.</summary>
+    public IReadOnlyList<CobblemonEntry> Openable() =>
+        [.. All.SelectMany(e => e is { Kind: CobblemonPackKind.World, FolderId: { } folder }
+            ? CobblemonWorld.Players(folder).Select(p => Get(e.Id + PlayerSeparator + p.Uuid)).OfType<CobblemonEntry>()
+            : [e])];
+
+    /// <summary>The player's UUID in a world player's entry or document id; null for any other.</summary>
+    public static string? PlayerOf(string idOrDocumentId) =>
+        idOrDocumentId.IndexOf(PlayerSeparator) is var at and >= 0 ? idOrDocumentId[(at + 1)..] : null;
+
+    /// <summary>
+    /// An entry by id. A world's player (<c>&lt;world id&gt;/&lt;uuid&gt;</c>) comes back as a save of their
+    /// party and PC files, under the world's name and boxes; null once those files are gone.
+    /// </summary>
     public CobblemonEntry? Get(string idOrDocumentId)
     {
         var id = IsEntry(idOrDocumentId) ? idOrDocumentId[Prefix.Length..] : idOrDocumentId;
-        lock (_gate) return Load().FirstOrDefault(e => e.Id == id);
+        var split = id.IndexOf(PlayerSeparator);
+        CobblemonEntry? entry;
+        lock (_gate) entry = Load().FirstOrDefault(e => e.Id == (split < 0 ? id : id[..split]));
+        if (split < 0) return entry;
+        if (entry is not { Kind: CobblemonPackKind.World, FolderId: { } folder }
+            || CobblemonWorld.Player(folder, id[(split + 1)..]) is not { } player) return null;
+        return new CobblemonEntry
+        {
+            Id = id,
+            Name = entry.Name,
+            Kind = CobblemonPackKind.Save,
+            PartyPath = player.PartyPath,
+            PcPath = player.PcPath,
+            Boxes = entry.Boxes,
+        };
     }
 
     public CobblemonEntry Add(string name, CobblemonPackKind kind, string? partyPath, string? pcPath, string? folderId)

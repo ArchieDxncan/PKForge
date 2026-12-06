@@ -132,6 +132,7 @@ public static class MauiProgram
         // Cobblemon Transporter 2: the named Cobblemon saves and Transporter folders on Home, and
         // each Cobblemon Pokémon's own data, kept so it goes back to Minecraft exactly as it came.
         builder.Services.AddSingleton(_ => new PKForge.Engine.Cobblemon.CobblemonSaveStore(Path.Combine(FileSystem.AppDataDirectory, "cobblemon-saves.json")));
+        builder.Services.AddSingleton(_ => new PKForge.Engine.Cobblemon.CobblemonPlayerNames(Path.Combine(FileSystem.AppDataDirectory, "cobblemon", "players.json")));
         PKForge.Engine.Cobblemon.CobblemonOriginals.Store = new PKForge.Engine.Cobblemon.FileCobblemonOriginals(Path.Combine(FileSystem.AppDataDirectory, "cobblemon", "originals"));
         // Forms a format cannot hold (a Rock Star Pikachu in Scarlet's format), kept to come back in a game that has them.
         PKForge.Engine.CarriedForms.Store = new PKForge.Engine.FileCarriedForms(Path.Combine(FileSystem.AppDataDirectory, "carried-forms.json"));
@@ -188,5 +189,5 @@ public static class MauiProgram
         new Services.CobblemonWorldWrites(new PKForge.Engine.Cobblemon.CobblemonFileAccess(platform,
             services.GetRequiredService<PKForge.Engine.Cobblemon.CobblemonSaveStore>(),
             services.GetService<IFolderFileAccess>(),
-            new PKForge.Engine.Cobblemon.CobblemonPlayerNames(Path.Combine(FileSystem.AppDataDirectory, "cobblemon", "players.json"))), services);
+            services.GetRequiredService<PKForge.Engine.Cobblemon.CobblemonPlayerNames>()), services);
 }
