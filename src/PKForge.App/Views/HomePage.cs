@@ -76,11 +76,12 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var headerRow = new Grid
         {
             ColumnSpacing = 10,
-            ColumnDefinitions = [new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto)],
-            Children = { gamesLabel, BuildAchievementsButton(), filterChip },
+            ColumnDefinitions = [new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto)],
+            Children = { gamesLabel, BuildPokedexButton(), BuildAchievementsButton(), filterChip },
         };
-        Grid.SetColumn(_achievementsButton, 1);
-        Grid.SetColumn(filterChip, 2);
+        Grid.SetColumn(_pokedexButton, 1);
+        Grid.SetColumn(_achievementsButton, 2);
+        Grid.SetColumn(filterChip, 3);
         _shelfItems = new HorizontalStackLayout
         {
             Spacing = 12,
@@ -535,8 +536,10 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             case PadButton.Up when _zone == 1: _zone = 0; ClearCardFocus(); return true;
             case PadButton.Up when _zone == 0: FocusAchievements(true); return true;
             case PadButton.Down when _zone == 2: FocusAchievements(false); return true;
-            case PadButton.Left or PadButton.Right or PadButton.Up when _zone == 2: return true;
-            case PadButton.A when _zone == 2: _ = ShowAchievementsAsync(); return true;
+            case PadButton.Left when _zone == 2: FocusHeader(pokedex: true); return true;
+            case PadButton.Right when _zone == 2: FocusHeader(pokedex: false); return true;
+            case PadButton.Up when _zone == 2: return true;
+            case PadButton.A when _zone == 2: OpenHeaderSelection(); return true;
             // Below the cards: the status line's facts, each leading to its place.
             case PadButton.Left: return _zone == 0 ? MoveShelf(-1) : FocusCard(_cardIndex - 1);
             case PadButton.Right: return _zone == 0 ? MoveShelf(1) : FocusCard(_cardIndex + 1);
