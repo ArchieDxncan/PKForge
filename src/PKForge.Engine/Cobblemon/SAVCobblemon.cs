@@ -269,6 +269,18 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
         return CobblemonOriginals.Find(pk);
     }
 
+    /// <summary>
+    /// The Pokémon as written: given Cobblemon's own met data when it has only the side mod's (see
+    /// <see cref="CobblemonConverter.AddNativeMet"/>), on a copy, so the compound as read stays as read.
+    /// </summary>
+    private static NbtCompound WithNativeMet(NbtCompound mon)
+    {
+        if (!CobblemonConverter.LacksNativeMet(mon)) return mon;
+        var copy = mon.CloneCompound();
+        CobblemonConverter.AddNativeMet(copy);
+        return copy;
+    }
+
     private CobblemonPack WriteSave()
     {
         var files = new List<CobblemonPackFile>();
@@ -287,7 +299,7 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
             var keep = names.Values.Select(n => $"Slot{n}").ToHashSet();
             foreach (var name in party.Names.Where(n => n.StartsWith("Slot", StringComparison.Ordinal) && int.TryParse(n.AsSpan(4), out _) && !keep.Contains(n)).ToList())
                 party.Remove(name);
-            foreach (var (slot, entry) in entries) party.Set($"Slot{names[slot]}", entry!.Value.Mon);
+            foreach (var (slot, entry) in entries) party.Set($"Slot{names[slot]}", WithNativeMet(entry!.Value.Mon));
             files.Add(partyFile with { Bytes = UnchangedOr(partyRoot, party, partyFile.Bytes, _layout.PartyGzip, _layout.PartyRoot) });
         }
 
@@ -304,7 +316,7 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
                 {
                     // Set keeps a slot where the file had it, so an untouched box is the same bytes.
                     if (Compound(box, slot) is not { } entry) { holder.Remove($"Slot{slot}"); continue; }
-                    holder.Set($"Slot{slot}", entry.Mon);
+                    holder.Set($"Slot{slot}", WithNativeMet(entry.Mon));
                     used.Add((box, slot));
                 }
                 if (holder.Count > 0 || pc.Has($"Box{box}")) pc.Set($"Box{box}", holder);

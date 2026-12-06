@@ -200,6 +200,36 @@ public static class CobblemonConverter
         return new CobblemonMet(location, ParseDate(pd!.GetString("MetDate")), pd.GetInt("MetLevel"), null);
     }
 
+    /// <summary>
+    /// True when <paramref name="mon"/> has the side mod's met data but not Cobblemon's own, which is what
+    /// Cobblemon's summary shows ("Met in Plains on 5/5/2025 at Lv.12."): <see cref="AddNativeMet"/> would add it.
+    /// </summary>
+    public static bool LacksNativeMet(NbtCompound mon) =>
+        !mon.Has("PokemonMetData") && CobblemonMetOf(mon) is { Date: not null } met && IsVanillaBiome(met.Biome);
+
+    /// <summary>
+    /// Adds Cobblemon's own met data (biome, date, level, variant) from the side mod's, so Cobblemon's summary
+    /// shows where and when it was met. Only for a Minecraft biome: Cobblemon refuses a Pokémon whose biome its
+    /// world does not have, and a modded biome may be missing from the world it is moved to. True when added.
+    /// </summary>
+    public static bool AddNativeMet(NbtCompound mon, int fallbackLevel = 0)
+    {
+        if (!LacksNativeMet(mon) || CobblemonMetOf(mon) is not { Date: { } date } met) return false;
+        var level = met.Level > 0 ? met.Level : fallbackLevel > 0 ? fallbackLevel : Math.Max(1, mon.GetInt("Level", 1));
+        var native = new NbtCompound();
+        native.SetString("biome", met.Biome);
+        native.SetString("date", date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        native.SetInt("level", level);
+        native.SetString("variant", met.Variant ?? "standard");
+        mon.Set("PokemonMetData", native);
+        return true;
+    }
+
+    /// <summary>A biome every Minecraft world has: "minecraft:plains", not a mod's.</summary>
+    private static bool IsVanillaBiome(string biome) =>
+        biome.StartsWith("minecraft:", StringComparison.Ordinal) && biome.Length > "minecraft:".Length
+        && biome["minecraft:".Length..].All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_' or '/' or '.' or '-');
+
     private static void ReadMet(NbtCompound mon, PKM pk, NbtCompound? record, GameVersion? origin)
     {
         if (origin is { } game && record is not null)
@@ -697,15 +727,7 @@ public static class CobblemonConverter
         // Pokémon from the games has none (its met location is in the record above).
         if (!fromGames && CobblemonMetOf(mon) is { } met)
         {
-            if (!mon.Has("PokemonMetData") && met.Date is { } date)
-            {
-                var native = new NbtCompound();
-                native.SetString("biome", met.Biome);
-                native.SetString("date", date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-                native.SetInt("level", met.Level > 0 ? met.Level : pk.MetLevel);
-                native.SetString("variant", met.Variant ?? "standard");
-                mon.Set("PokemonMetData", native);
-            }
+            AddNativeMet(mon, pk.MetLevel);
             // The side mod's copy, for servers that still run it.
             if (!pd.Has("MetLocation") || ushort.TryParse(pd.GetString("MetLocation"), out _) || pd.GetString("MetLocation") == LovelyPlace)
             {

@@ -531,4 +531,58 @@ public sealed class CobblemonTests(ITestOutputHelper output)
         Assert.All(catches, pk => Assert.Null(PKForge.Engine.Home.HomeTracking.TrackedSoulOf(pk.Data.ToArray(), "PK9")));
         Assert.All(fromGames, pk => Assert.NotNull(PKForge.Engine.Home.HomeTracking.TrackedSoulOf(pk.Data.ToArray(), "PK9")));
     }
+
+    [Fact]
+    public void A_write_gives_side_mod_catches_Cobblemons_own_met_data_so_Cobblemon_shows_it()
+    {
+        foreach (var fixture in new[] { "server2-pc.dat", "transporter1-pc.dat" })
+        {
+            var pack = SavePack(null, fixture);
+            var before = Mons(Nbt.Read(pack.File(CobblemonPackFile.Pc)!.Bytes)).ToList();
+            var sideOnly = before.Count(m => !m.Has("PokemonMetData") && m.GetCompound("PersistentData")?.GetString("MetLocation") is { } l && l.StartsWith("minecraft:", StringComparison.Ordinal));
+            Assert.True(sideOnly > 0);
+
+            var written = CobblemonPack.Read(new SAVCobblemon(pack).Write().Span);
+            var after = Mons(Nbt.Read(written.File(CobblemonPackFile.Pc)!.Bytes)).ToList();
+
+            Assert.Equal(before.Count, after.Count);
+            foreach (var mon in after.Where(m => m.GetCompound("PersistentData")?.GetString("MetLocation") is { } l && l.StartsWith("minecraft:", StringComparison.Ordinal)))
+            {
+                var native = mon.GetCompound("PokemonMetData");
+                Assert.NotNull(native);
+                var pd = mon.GetCompound("PersistentData")!;
+                Assert.Equal(pd.GetString("MetLocation"), native.GetString("biome"));
+                Assert.Equal(pd.GetString("MetDate"), native.GetString("date"));
+                Assert.True(native.GetInt("level") > 0);
+                Assert.Equal("standard", native.GetString("variant"));
+            }
+            // Pokémon from the games get none: they have no biome.
+            Assert.All(after.Where(m => m.GetCompound("PersistentData")?.GetString("MetLocation") is { } l && ushort.TryParse(l, out _)),
+                m => Assert.False(m.Has("PokemonMetData")));
+
+            // Once written, a write with nothing changed is the same bytes again.
+            var again = CobblemonPack.Read(new SAVCobblemon(written).Write().Span);
+            Assert.Equal(written.File(CobblemonPackFile.Pc)!.Bytes, again.File(CobblemonPackFile.Pc)!.Bytes);
+        }
+    }
+
+    [Fact]
+    public void A_modded_biome_never_becomes_Cobblemons_own_met_data()
+    {
+        var mon = new NbtCompound();
+        mon.SetString("Species", "cobblemon:eevee");
+        var pd = new NbtCompound();
+        pd.SetString("MetLocation", "terralith:alpine_grove");
+        pd.SetString("MetDate", "2025-05-05");
+        pd.SetInt("MetLevel", 12);
+        mon.Set("PersistentData", pd);
+
+        Assert.False(CobblemonConverter.LacksNativeMet(mon));
+        Assert.False(CobblemonConverter.AddNativeMet(mon));
+        Assert.False(mon.Has("PokemonMetData"));
+
+        pd.SetString("MetLocation", "minecraft:plains");
+        Assert.True(CobblemonConverter.AddNativeMet(mon));
+        Assert.Equal(12, mon.GetCompound("PokemonMetData")!.GetInt("level"));
+    }
 }
