@@ -42,8 +42,11 @@ public static class CobblemonConverter
     /// <summary>Transporter 1's met location for Cobblemon catches it knew nothing about.</summary>
     public const string LovelyPlace = "a lovely place";
 
-    /// <summary>"A Link Trade": where a Cobblemon Pokémon is met in the games.</summary>
+    /// <summary>"A Link Trade": where a Pokémon from the games is met when its record names no place.</summary>
     private const ushort LinkTrade = Locations.LinkTrade6NPC;
+
+    /// <summary>"A distant land" (Gen 6 on): where a Cobblemon catch is met in the games.</summary>
+    public const ushort DistantLand = 30007;
 
     /// <summary>"A Link Trade (Egg)": where one that left a game as an egg (Transporter 1's IsEgg) was received and hatched.</summary>
     private const ushort EggTrade = Locations.LinkTrade6;
@@ -180,8 +183,9 @@ public static class CobblemonConverter
         return game;
     }
 
-    /// <summary>A Pokémon caught in Cobblemon, as the games hold it: no game of origin, received in a link trade.</summary>
-    public static bool IsCobblemonCatch(PKM pk) => pk.Version == 0 && pk.MetLocation is LinkTrade or EggTrade && pk.Format >= 8;
+    /// <summary>A Pokémon caught in Cobblemon, as the games hold it: no game of origin, met in a distant land
+    /// (a link trade, as earlier versions of PKForge gave it).</summary>
+    public static bool IsCobblemonCatch(PKM pk) => pk.Version == 0 && pk.MetLocation is DistantLand or LinkTrade or EggTrade && pk.Format >= 8;
 
     /// <summary>Where a Cobblemon catch was met, for its summary: "Cobblemon", with the biome when it is known.</summary>
     public static string MetPlace(PKM pk) =>
@@ -258,10 +262,10 @@ public static class CobblemonConverter
             pk.MetDate = ParseDate(record.GetString("MetDate"));
             return;
         }
-        // A Cobblemon catch: a link trade from a game the games do not know.
+        // A Cobblemon catch: met in a distant land, from a game the games do not know.
         var met = CobblemonMetOf(mon);
         pk.Version = 0;
-        pk.MetLocation = LinkTrade;
+        pk.MetLocation = DistantLand;
         pk.MetLevel = (byte)Math.Clamp(met is { Level: > 0 } ? met.Level : pk.CurrentLevel, 1, 100);
         // No date when Cobblemon kept none: never one made up (the same file reads the same every day).
         pk.MetDate = met?.Date;

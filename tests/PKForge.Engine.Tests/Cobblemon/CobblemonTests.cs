@@ -147,7 +147,7 @@ public sealed class CobblemonTests(ITestOutputHelper output)
     {
         var mon = Mons(Nbt.Read(File.ReadAllBytes(Fixture("server2-pc.dat")))).First(m => CobblemonConverter.Transporter1Record(m.GetCompound("PersistentData")) is null);
         var caught = CobblemonConverter.ToPkm(mon)!;
-        Assert.Equal(Locations.LinkTrade6NPC, caught.MetLocation);
+        Assert.Equal(CobblemonConverter.DistantLand, caught.MetLocation);
         Assert.Equal(0, caught.EggLocation);
         Assert.True(CobblemonConverter.IsCobblemonCatch(caught));
 
@@ -171,7 +171,7 @@ public sealed class CobblemonTests(ITestOutputHelper output)
             .First(m => m.GetCompound("PersistentData")?.GetString("MetLocation") is { } l && l.StartsWith("minecraft:", StringComparison.Ordinal));
         var pk = CobblemonConverter.ToPkm(mon)!;
         Assert.Equal((GameVersion)0, pk.Version);
-        Assert.Equal(Locations.LinkTrade6NPC, pk.MetLocation);
+        Assert.Equal(CobblemonConverter.DistantLand, pk.MetLocation);
         Assert.Equal(0, pk.EggLocation);
         Assert.Equal(CobblemonConverter.ParseDate(mon.GetCompound("PersistentData")!.GetString("MetDate")), pk.MetDate);
         Assert.NotNull(pk.MetDate);
@@ -276,14 +276,18 @@ public sealed class CobblemonTests(ITestOutputHelper output)
         CobblemonOriginals.Store = new InMemoryCobblemonOriginals();
         var save = new SAVCobblemon(SavePack(null, "harvey-pc.dat"));
         var (box, slot) = Enumerable.Range(0, save.BoxCount).SelectMany(b => Enumerable.Range(0, save.BoxSlotCount).Select(s => (b, s)))
-            .First(p => save.GetBoxSlotAtIndex(p.b, p.s) is { Species: > 0 and <= 721 } pk && CobblemonConverter.IsCobblemonCatch(pk));
+            .First(p => save.GetBoxSlotAtIndex(p.b, p.s) is { Species: > 0 and <= 649 } pk && CobblemonConverter.IsCobblemonCatch(pk));
         var caught = save.GetBoxSlotAtIndex(box, slot);
         var before = CobblemonConverter.ToPkm(save.CobblemonAt(box, slot)!)!;
 
-        // To Y, which cannot hold Cobblemon as an origin: there it is from Y, met in a link trade.
+        // To Y, which cannot hold Cobblemon as an origin: there it is from Y, met in a distant land.
         var y = BlankSaveFile.Get(GameVersion.Y, "Archie", LanguageID.English);
         var inY = CrossFormatConverter.Convert(caught, y, out _)!.Entity;
         Assert.Equal(GameVersion.Y, inY.Version);
+        Assert.Equal(CobblemonConverter.DistantLand, inY.MetLocation);
+        // In a Gen 5 game, through Poké Transfer.
+        var black = BlankSaveFile.Get(GameVersion.B, "Archie", LanguageID.English);
+        Assert.Equal(Locations.Transfer4, CrossFormatConverter.Convert(caught, black, out _)!.Entity.MetLocation);
         save.SetBoxSlotAtIndex(save.BlankPKM, box, slot);
         if (reopened) save = new SAVCobblemon(CobblemonPack.Read(save.Write().Span));
 

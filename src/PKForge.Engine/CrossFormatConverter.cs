@@ -308,6 +308,15 @@ public static class CrossFormatConverter
             if (originFits && pk is PK6 or PK7 or PK8)
                 return;
 
+            // A Cobblemon catch: "a distant land" where the games have it (Gen 6 on), "Poké Transfer" in Gen 5.
+            if (Cobblemon.CobblemonConverter.IsCobblemonCatch(src) && pk is PK5 or PK6 or PK7 or PK8)
+            {
+                pk.MetLocation = pk is PK5 ? Locations.Transfer4 : Cobblemon.CobblemonConverter.DistantLand;
+                pk.EggLocation = 0;
+                if (pk.MetLevel > pk.CurrentLevel) pk.MetLevel = pk.CurrentLevel;
+                return;
+            }
+
             // A downgraded mon's met data otherwise describes a newer game (or the transfer
             // into it: Pal Park, Poké Transfer, Bank), never a place in the target game.
             var trade = LinkTradeLocation(Generation);
