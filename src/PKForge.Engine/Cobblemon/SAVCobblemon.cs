@@ -37,6 +37,9 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
     private readonly int[] _partyNames = [-1, -1, -1, -1, -1, -1];
     private readonly List<(int Box, int Slot, NbtCompound Mon)> _unreadable = [];
 
+    /// <summary>The boxes the player named in Cobblemon's PC (its <c>BoxName</c>); a box not in it is "Box N".</summary>
+    private readonly Dictionary<int, string> _boxNames = [];
+
     /// <summary>How the entry's files sit: kept from the read for the write.</summary>
     private sealed record Layout(
         CobblemonPackKind Kind, int Boxes, bool HasPartyFile, bool HasPcFile,
@@ -140,6 +143,7 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
             for (var box = 0; box < _layout.Boxes; box++)
             {
                 if (pc.GetCompound($"Box{box}") is not { } compound) continue;
+                if (compound.GetString(BoxNameKey) is { Length: > 0 } name) _boxNames[box] = name;
                 foreach (var (slot, mon) in Slots(compound))
                 {
                     if (slot >= BoxSlots || !Place(box, slot, mon)) _unreadable.Add((box, slot, mon));
@@ -293,6 +297,9 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
             for (var box = 0; box < _layout.Boxes; box++)
             {
                 var holder = pc.GetCompound($"Box{box}") ?? new NbtCompound();
+                // A name as Cobblemon keeps it: none for a box left as "Box N", so an unnamed box stays the same bytes.
+                if (_boxNames.TryGetValue(box, out var boxName)) holder.SetString(BoxNameKey, boxName);
+                else holder.Remove(BoxNameKey);
                 for (var slot = 0; slot < BoxSlots; slot++)
                 {
                     // Set keeps a slot where the file had it, so an untouched box is the same bytes.
@@ -432,6 +439,18 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
     public override PK9 BlankPKM => new();
     public override int SIZE_STORED => SizeStored;
     public override int SIZE_PARTY => SizeParty;
-    public string GetBoxName(int box) => $"Box {box + 1}";
-    public void SetBoxName(int box, ReadOnlySpan<char> value) { }
+    private const string BoxNameKey = "BoxName";
+
+    private static string DefaultBoxName(int box) => $"Box {box + 1}";
+
+    public string GetBoxName(int box) => _boxNames.TryGetValue(box, out var name) ? name : DefaultBoxName(box);
+
+    /// <summary>Renames a box of Cobblemon's PC; empty or "Box N" puts the default back. A Transporter folder has no box names.</summary>
+    public void SetBoxName(int box, ReadOnlySpan<char> value)
+    {
+        if (!_layout.HasPcFile || box < 0 || box >= _layout.Boxes) return;
+        var name = value.Trim().ToString();
+        if (name.Length == 0 || name == DefaultBoxName(box)) _boxNames.Remove(box);
+        else _boxNames[box] = name;
+    }
 }

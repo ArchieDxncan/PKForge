@@ -488,4 +488,31 @@ public sealed class CobblemonTests(ITestOutputHelper output)
         var written = CobblemonPack.Read(sav.Write().Span).Files.First(f => f.Name.StartsWith("aromatisse_"));
         Assert.Contains("\"original_trainer\": \"MiniDuncan\"", System.Text.Encoding.UTF8.GetString(written.Bytes));
     }
+
+    [Fact]
+    public void Box_names_come_from_Cobblemons_PC_and_a_rename_goes_back_into_it()
+    {
+        var pack = SavePack("harvey-party.dat", "harvey-pc.dat");
+        var sav = new SAVCobblemon(pack);
+        Assert.Equal("Box 1", sav.GetBoxName(0));
+
+        // Untouched: the PC file is the same bytes.
+        Assert.Equal(pack.File(CobblemonPackFile.Pc)!.Bytes, CobblemonPack.Read(sav.Write().Span).File(CobblemonPackFile.Pc)!.Bytes);
+
+        sav.SetBoxName(0, "Starters");
+        sav.SetBoxName(1, "Box 2");
+        var written = CobblemonPack.Read(sav.Write().Span);
+        var pc = Nbt.Read(written.File(CobblemonPackFile.Pc)!.Bytes);
+        Assert.Equal("Starters", pc.GetCompound("Box0")!.GetString("BoxName"));
+        Assert.Null(pc.GetCompound("Box1")?.GetString("BoxName"));
+
+        var again = new SAVCobblemon(written);
+        Assert.Equal("Starters", again.GetBoxName(0));
+        Assert.Equal("Box 2", again.GetBoxName(1));
+
+        // Back to the default: the name leaves the file.
+        again.SetBoxName(0, "");
+        var cleared = Nbt.Read(CobblemonPack.Read(again.Write().Span).File(CobblemonPackFile.Pc)!.Bytes);
+        Assert.Null(cleared.GetCompound("Box0")!.GetString("BoxName"));
+    }
 }
