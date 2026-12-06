@@ -725,11 +725,19 @@ public sealed class SaveEngineSession : ISaveEngineSession
 
         if (toBox == -1)
         {
-            // Into the party: games append, they never swap into a slot.
-            if (_save.PartyCount >= 6) return;
             // Same-format moves return null from the converter; clone instead of aliasing
             // the live slot we are about to empty.
             var moved = EntityConverter.ConvertToType(source, _save.PKMType, out _) ?? source.Clone();
+            if (toSlot < _save.PartyCount)
+            {
+                // Onto a party Pokémon: the two swap places, as in the games' PC, full party or not.
+                var displaced = _save.GetPartySlotAtIndex(toSlot).Clone();
+                _save.SetBoxSlotAtIndex(displaced, fromBox, fromSlot, ImportNone);
+                _save.SetPartySlotAtIndex(moved, toSlot, ImportNone);
+                return;
+            }
+            // Onto an empty party slot: it joins the end, as in the games; no room in a full party.
+            if (_save.PartyCount >= 6) return;
             DeleteEntityCore(fromBox, fromSlot);
             InsertParty(moved);
             return;
@@ -738,14 +746,15 @@ public sealed class SaveEngineSession : ISaveEngineSession
         var target = _save.GetBoxSlotAtIndex(toBox, toSlot);
         if (fromBox == -1)
         {
-            // Out of the party: the mon lands at the box slot; a displaced box mon joins
-            // the party (swap), refused when the party is full.
-            if (target.Species != 0 && _save.PartyCount >= 6) return;
+            // Out of the party: the mon lands at the box slot. A box mon it lands on takes its
+            // place in the party (a swap, so a full party is no obstacle); onto an empty slot the
+            // party closes up behind it.
             var srcClone = source.Clone();
             _save.SetBoxSlotAtIndex(srcClone, toBox, toSlot, ImportNone);
-            DeleteEntityCore(-1, fromSlot);
             if (target.Species != 0)
-                InsertParty(EntityConverter.ConvertToType(target, _save.PKMType, out _) ?? target.Clone());
+                _save.SetPartySlotAtIndex(EntityConverter.ConvertToType(target, _save.PKMType, out _) ?? target.Clone(), fromSlot, ImportNone);
+            else
+                DeleteEntityCore(-1, fromSlot);
             return;
         }
 

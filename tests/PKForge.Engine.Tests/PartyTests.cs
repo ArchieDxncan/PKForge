@@ -43,6 +43,38 @@ public sealed class PartyTests
     }
 
     [Fact]
+    public void A_full_party_swaps_with_the_boxes_both_ways()
+    {
+        using var session = new SaveEngineSession(File.ReadAllBytes(CorpusPath("SM Project 802.main")));
+        var exported = session.ExportSlot(-1, 0);
+        while (session.ReadEntity(-1, 5).IsEmpty)
+            Assert.True(session.ImportSlot(-1, 0, exported.Data));
+        string[] names = ["ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX"];
+        for (var i = 0; i < 6; i++)
+            session.ApplyEdit(-1, i, new EntityEdit(Nickname: names[i]));
+        string[] Party() => [.. Enumerable.Range(0, 6).Select(i => session.ReadEntity(-1, i).Nickname)];
+        var boxed = session.Snapshot.Slots.First(s => s.Box >= 0 && s.Species is not null);
+        var empty = session.Snapshot.Slots.First(s => s.Box >= 0 && s.Species is null);
+        session.ApplyEdit(boxed.Box, boxed.Slot, new EntityEdit(Nickname: "BOXED"));
+
+        // A box Pokémon dropped on a party one: they trade places.
+        session.MoveSlot(boxed.Box, boxed.Slot, -1, 2);
+        Assert.Equal(["ONE", "TWO", "BOXED", "FOUR", "FIVE", "SIX"], Party());
+        Assert.Equal("THREE", session.ReadEntity(boxed.Box, boxed.Slot).Nickname);
+
+        // A party Pokémon dropped on a box one: the same, the other way.
+        session.MoveSlot(-1, 4, boxed.Box, boxed.Slot);
+        Assert.Equal(["ONE", "TWO", "BOXED", "FOUR", "THREE", "SIX"], Party());
+        Assert.Equal("FIVE", session.ReadEntity(boxed.Box, boxed.Slot).Nickname);
+
+        // Onto an empty box slot, the party closes up.
+        session.MoveSlot(-1, 0, empty.Box, empty.Slot);
+        Assert.Equal(["TWO", "BOXED", "FOUR", "THREE", "SIX"], Party()[..5]);
+        Assert.True(session.ReadEntity(-1, 5).IsEmpty);
+        Assert.Equal("ONE", session.ReadEntity(empty.Box, empty.Slot).Nickname);
+    }
+
+    [Fact]
     public void PartyRoundTripsThroughEveryOperation()
     {
         var engine = new SaveEngine();
@@ -75,10 +107,10 @@ public sealed class PartyTests
         // Snapshot is a construction-time cache; party state is read live after mutations.
         int LivePartyCount() => Enumerable.Range(0, 6).Count(i => !session.ReadEntity(-1, i).IsEmpty);
 
-        // Box mon moves into the party (append semantics).
+        // Box mon moves onto an empty party slot (append semantics).
         var countBefore = LivePartyCount();
         var boxMon = session.Snapshot.Slots.First(s => s.Box >= 0 && s.Species is not null);
-        session.MoveSlot(boxMon.Box, boxMon.Slot, -1, 0);
+        session.MoveSlot(boxMon.Box, boxMon.Slot, -1, countBefore);
         Assert.Equal(countBefore + 1, LivePartyCount());
         Assert.True(session.ReadEntity(boxMon.Box, boxMon.Slot).IsEmpty);
 
