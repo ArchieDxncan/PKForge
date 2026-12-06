@@ -45,6 +45,7 @@ public static class CrossFormatConverter
         var converted = ConvertCore(source, target, out refusal, hack);
         // Forms by name, not number: a form the target has keeps its name, one it has not is carried.
         if (converted is not null && hack is null) CarriedForms.Fit(source, converted.Entity);
+        if (converted is not null) FitGeolocation(converted.Entity, source, target);
         return converted;
     }
 
@@ -96,6 +97,9 @@ public static class CrossFormatConverter
         if (forward is not null && result is EntityConverterResult.Success or EntityConverterResult.None)
         {
             if (routeType != destType) forward = WithMovesOf(source, AsBdsp(forward, true));
+            // Cobblemon is no HOME game: HOME's level-up reset for a game the Pokémon has never been in
+            // does not apply there, and Cobblemon knows every move, so it keeps the moves it has.
+            else if (target is Cobblemon.SAVCobblemon) forward = WithMovesOf(source, forward);
             return new TransferConversion(ReceivedBy(AtLevelOf(source, forward), target), false, []);
         }
 
@@ -125,6 +129,36 @@ public static class CrossFormatConverter
         arrived.HealPP();
         arrived.RefreshChecksum();
         return arrived;
+    }
+
+    /// <summary>
+    /// A 3DS game's Pokémon carries where its console was (console region, country, region) and, once
+    /// it is with a handler, where that handler was. The formats after the 3DS keep none of it, so a
+    /// Pokémon coming back to a 3DS game would arrive from nowhere: it takes its own from the record
+    /// it came from when that has them, else the receiving save's, as the game sets them.
+    /// </summary>
+    private static void FitGeolocation(PKM arrived, PKM source, SaveFile target)
+    {
+        if (target.Generation is not (6 or 7) || arrived is not IRegionOrigin origin || target is not IRegionOrigin console) return;
+        var changed = false;
+        if (origin.Country == 0 || origin.ConsoleRegion == 0)
+        {
+            var from = source is IRegionOrigin had && had.Country != 0 && had.ConsoleRegion != 0 ? had : console;
+            if (from.Country != 0 && from.ConsoleRegion != 0)
+            {
+                origin.ConsoleRegion = from.ConsoleRegion;
+                origin.Country = from.Country;
+                origin.Region = from.Region;
+                changed = true;
+            }
+        }
+        if (!arrived.IsEgg && arrived.CurrentHandler == 1 && arrived is IGeoTrack geo && geo.Geo1_Country == 0 && console.Country != 0)
+        {
+            geo.Geo1_Country = console.Country;
+            geo.Geo1_Region = console.Region;
+            changed = true;
+        }
+        if (changed) arrived.RefreshChecksum();
     }
 
     /// <summary>The same record read as Luminescent Platinum's or as Brilliant Diamond's.</summary>
