@@ -246,6 +246,18 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
         return (mon, pk);
     }
 
+    /// <summary>
+    /// A Pokémon was brought into this slot from outside: what the slot was read with is no longer its own.
+    /// One coming back to the slot it left is a Pokémon back from a game, not the one read here, so it
+    /// starts from the compound kept when it left (and keeps its origin), never this slot's old copy.
+    /// </summary>
+    internal void Arrived(int box, int slot)
+    {
+        var index = Index(box, slot);
+        _source[index] = null;
+        _loaded[index] = null;
+    }
+
     /// <summary>The Pokémon in a slot as Cobblemon would save it now, or null when the slot is empty.</summary>
     public NbtCompound? CobblemonAt(int box, int slot) => Compound(box, slot)?.Mon;
 

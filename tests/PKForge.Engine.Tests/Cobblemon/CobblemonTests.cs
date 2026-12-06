@@ -305,6 +305,46 @@ public sealed class CobblemonTests(ITestOutputHelper output)
         Assert.Equal((before.MetLevel, before.MetDate), (after.MetLevel, after.MetDate));
     }
 
+    [Theory]
+    [InlineData(GameVersion.Y, false, false)]
+    [InlineData(GameVersion.US, false, false)]
+    [InlineData(GameVersion.US, true, false)] // into the slot it left, in the save still open
+    [InlineData(GameVersion.US, false, true)] // the save written without it, and opened again
+    public void A_Cobblemon_catch_sent_to_a_3DS_game_and_back_is_still_from_Cobblemon(GameVersion game, bool sameSlot, bool reopened)
+    {
+        CobblemonOriginals.Store = new InMemoryCobblemonOriginals();
+        var cobblemon = new SAVCobblemon(SavePack(null, "harvey-pc.dat"));
+        var (box, slot) = Enumerable.Range(0, cobblemon.BoxCount).SelectMany(b => Enumerable.Range(0, cobblemon.BoxSlotCount).Select(s => (b, s)))
+            .First(p => cobblemon.GetBoxSlotAtIndex(p.b, p.s) is { Species: > 0 and <= 721 } pk && CobblemonConverter.IsCobblemonCatch(pk));
+        var before = CobblemonConverter.ToPkm(cobblemon.CobblemonAt(box, slot)!)!;
+        var session = new SaveEngineSession(cobblemon, null);
+
+        // Out to the 3DS game as the app sends it: the slot's export, imported there; Cobblemon lets it go.
+        var export = session.ExportSlot(box, slot);
+        using var target = new SaveEngineSession(BlankSaveFile.Get(game, "Archie", LanguageID.English), null);
+        Assert.True(BankTransfers.TryImport(target, 0, 0, export.Data, out var refusal, export.Format), refusal);
+        var inGame = target.ExportSlot(0, 0);
+        session.ReleaseSlot(box, slot);
+        if (reopened)
+        {
+            var written = session.Serialize().ToArray();
+            session.Dispose();
+            session = new SaveEngineSession(new SAVCobblemon(CobblemonPack.Read(written)), null);
+        }
+
+        // Back to Cobblemon.
+        var to = sameSlot ? slot : Enumerable.Range(0, cobblemon.BoxSlotCount).First(s => s != slot && session.ReadEntity(box, s).IsEmpty);
+        Assert.True(BankTransfers.TryImport(session, box, to, inGame.Data, out refusal, inGame.Format), refusal);
+        var mon = Nbt.Read(CobblemonPack.Read(session.Serialize().Span).File(CobblemonPackFile.Pc)!.Bytes)
+            .GetCompound($"Box{box}")!.GetCompound($"Slot{to}")!;
+        session.Dispose();
+
+        var after = CobblemonConverter.ToPkm(mon)!;
+        Assert.Equal((GameVersion)0, after.Version);
+        Assert.True(CobblemonConverter.IsCobblemonCatch(after));
+        Assert.Equal((before.MetLevel, before.MetDate), (after.MetLevel, after.MetDate));
+    }
+
     [Fact]
     public void A_Pokemon_never_in_Cobblemon_goes_in_and_comes_out_the_same()
     {

@@ -1710,13 +1710,16 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
                 refusal = "The party is full.";
                 return null;
             }
+            var landed = Math.Min(_save.PartyCount, 5);
             InsertParty(conversion.Entity, ImportReceived);
+            (_save as Cobblemon.SAVCobblemon)?.Arrived(-1, landed);
             QueueHistory(trip, conversion.Entity);
             QueueTrail(imported, conversion.Entity);
             return conversion;
         }
         // Received, so the save's dex registers it the way the game would.
         _save.SetBoxSlotAtIndex(conversion.Entity, box, slot, ImportReceived);
+        (_save as Cobblemon.SAVCobblemon)?.Arrived(box, slot);
         QueueHistory(trip, conversion.Entity);
         QueueTrail(imported, conversion.Entity);
         return conversion;
