@@ -249,13 +249,16 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
     /// <summary>
     /// A Pokémon was brought into this slot from outside: what the slot was read with is no longer its own.
     /// One coming back to the slot it left is a Pokémon back from a game, not the one read here, so it
-    /// starts from the compound kept when it left (and keeps its origin), never this slot's old copy.
+    /// starts from the compound kept when it left (and keeps its origin), never this slot's old copy. The
+    /// slot then holds it as Cobblemon will save it, as it would read once the save is opened again:
+    /// from Cobblemon, not from the game it visited.
     /// </summary>
     internal void Arrived(int box, int slot)
     {
         var index = Index(box, slot);
         _source[index] = null;
         _loaded[index] = null;
+        if (Compound(box, slot) is { } arrived) Place(box, slot, arrived.Mon);
     }
 
     /// <summary>The Pokémon in a slot as Cobblemon would save it now, or null when the slot is empty.</summary>

@@ -335,6 +335,8 @@ public sealed class CobblemonTests(ITestOutputHelper output)
         // Back to Cobblemon.
         var to = sameSlot ? slot : Enumerable.Range(0, cobblemon.BoxSlotCount).First(s => s != slot && session.ReadEntity(box, s).IsEmpty);
         Assert.True(BankTransfers.TryImport(session, box, to, inGame.Data, out refusal, inGame.Format), refusal);
+        // The open save shows it as from Cobblemon at once, not only once written and opened again.
+        Assert.Equal(0, session.GetMetInfo(box, to).Version);
         var mon = Nbt.Read(CobblemonPack.Read(session.Serialize().Span).File(CobblemonPackFile.Pc)!.Bytes)
             .GetCompound($"Box{box}")!.GetCompound($"Slot{to}")!;
         session.Dispose();
