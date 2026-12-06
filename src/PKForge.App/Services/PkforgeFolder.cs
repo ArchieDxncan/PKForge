@@ -303,8 +303,7 @@ public sealed class PkforgeFolder
             new FileMirrorSource("Pokemon/mon-presets.json", Path.Combine(Root, "mon-presets.json"), RecentlyRemoved, MonPresetStore.IsLibrary),
             // The Item Bank merges item by item through its store (and its lock), never replaced whole.
             new ItemBankMirrorSource(services.GetRequiredService<ItemBankStore>(), itemBankCommonPath, RecentlyRemoved),
-            // The National Pokédex merges as a union: it only grows, on every device.
-            new NationalDexMirrorSource(services.GetRequiredService<NationalDexStore>()),
+            // The National Pokédex is not synced: each PC keeps its own, read from the saves it sees.
             // The achievements too: every unlock and ledger entry of every device.
             new AchievementMirrorSource(services.GetRequiredService<AchievementStore>()),
             new FileMirrorSource("Walker/walk.json", PokewalkerStrolls.FilePath, RecentlyRemoved, IsJson),
