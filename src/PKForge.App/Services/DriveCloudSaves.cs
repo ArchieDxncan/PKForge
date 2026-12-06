@@ -34,10 +34,8 @@ public sealed class LibraryCloudSaveHost(IServiceProvider services, string from 
         return [.. shelf, .. cobblemon];
     }
 
-    /// <summary>A Cobblemon entry's name in the folder: a world's player is "World · Player".</summary>
-    private static string SyncName(CobblemonEntry entry) => CobblemonSaveStore.PlayerOf(entry.Id) is { } uuid
-        ? $"{entry.Name} · {CobblemonWorld.Label(uuid, CobblemonFileAccess.NamesBeside(entry.PartyPath, entry.PcPath))}"
-        : entry.Name;
+    /// <summary>A Cobblemon entry's name on Drive: a world's player is "World · Player".</summary>
+    private static string SyncName(CobblemonEntry entry) => CobblemonWorld.DisplayName(entry);
 
     public async ValueTask<byte[]> ReadAsync(string documentId, CancellationToken cancellationToken)
     {

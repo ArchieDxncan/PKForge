@@ -22,6 +22,15 @@ public static class HomeTracking
     public static string? SoulOf(byte[] bytes, string? format) =>
         EntityBytes.Parse(bytes, format) is { Species: > 0 } pk ? PokemonHistoryService.Soul(pk) : null;
 
+    /// <summary>
+    /// The soul of a Pokémon HOME tracking follows: one from a game. Null for a Cobblemon catch, which
+    /// no game can put into HOME, so it is never matched or listed as missing from HOME.
+    /// </summary>
+    public static string? TrackedSoulOf(byte[] bytes, string? format) =>
+        EntityBytes.Parse(bytes, format) is { Species: > 0 } pk && !Cobblemon.CobblemonConverter.IsCobblemonCatch(pk)
+            ? PokemonHistoryService.Soul(pk)
+            : null;
+
     /// <summary>What HOME's copy has that the game copy lacks (changes made on the Switch).</summary>
     public static IReadOnlyList<HomeChange> HomeChanges(HomeEntity home, byte[] gameBytes, string? format, HomeBaseline? homeAtLink, HomeBaseline? baseline = null) =>
         EntityBytes.Parse(gameBytes, format) is { Species: > 0 } pk ? HomeDiff.CompareHome(home, pk, homeAtLink, baseline) : [];

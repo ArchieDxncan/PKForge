@@ -515,4 +515,20 @@ public sealed class CobblemonTests(ITestOutputHelper output)
         var cleared = Nbt.Read(CobblemonPack.Read(again.Write().Span).File(CobblemonPackFile.Pc)!.Bytes);
         Assert.Null(cleared.GetCompound("Box0")!.GetString("BoxName"));
     }
+
+    [Fact]
+    public void HOME_tracking_follows_Pokemon_from_the_games_and_never_Cobblemon_catches()
+    {
+        var mons = new[] { "harvey-pc.dat", "server2-pc.dat", "transporter1-pc.dat" }
+            .Select(f => new SAVCobblemon(SavePack(null, f)))
+            .SelectMany(sav => sav.BoxData.Where(pk => pk.Species > 0))
+            .ToList();
+        var catches = mons.Where(CobblemonConverter.IsCobblemonCatch).ToList();
+        var fromGames = mons.Where(pk => !CobblemonConverter.IsCobblemonCatch(pk)).ToList();
+        Assert.NotEmpty(catches);
+        Assert.NotEmpty(fromGames);
+
+        Assert.All(catches, pk => Assert.Null(PKForge.Engine.Home.HomeTracking.TrackedSoulOf(pk.Data.ToArray(), "PK9")));
+        Assert.All(fromGames, pk => Assert.NotNull(PKForge.Engine.Home.HomeTracking.TrackedSoulOf(pk.Data.ToArray(), "PK9")));
+    }
 }

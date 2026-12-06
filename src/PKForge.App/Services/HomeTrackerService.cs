@@ -1,6 +1,7 @@
 using System.Text.Json;
 using PKForge.App.ViewModels;
 using PKForge.Domain;
+using PKForge.Engine.Cobblemon;
 using PKForge.Engine.Home;
 using PKForge.Infrastructure;
 
@@ -170,8 +171,18 @@ public sealed class HomeTrackerService(
     public int NeedingAttention => HomeTracker.NeedingAttention(Statuses);
 
     /// <summary>The games PKForge checks: every save on the shelf (not backup copies) and the Bank.</summary>
-    private static IReadOnlyList<DetectedSave> Games() =>
-        IPlatformApplication.Current?.Services.GetService<SavePickerViewModel>()?.Saves.Where(s => !s.IsCopy).ToArray() ?? [];
+    /// <summary>
+    /// The games HOME is checked against: the shelf's saves, and the Cobblemon saves and worlds' players
+    /// (only their Pokémon from the games are followed: see <see cref="HomeTracking.TrackedSoulOf"/>).
+    /// </summary>
+    private static IReadOnlyList<DetectedSave> Games()
+    {
+        var services = IPlatformApplication.Current?.Services;
+        var shelf = services?.GetService<SavePickerViewModel>()?.Saves.Where(s => !s.IsCopy) ?? [];
+        var cobblemon = services?.GetService<CobblemonSaveStore>()?.Openable()
+            .Select(e => new DetectedSave(e.DocumentId, CobblemonSaveStore.SyncName(e), CobblemonWorld.DisplayName(e), EmulatorKind.LinkedFile, false, null)) ?? [];
+        return [.. shelf, .. cobblemon];
+    }
 
     /// <summary>Every Pokémon in the shelf's games and the Bank, read fresh.</summary>
     public Task<IReadOnlyList<HomeGameSlot>> ReadGamesAsync(IProgress<HomeProgress>? progress, CancellationToken cancellationToken) =>
@@ -193,7 +204,7 @@ public sealed class HomeTrackerService(
                 foreach (var slot in session.Snapshot.Slots.Where(s => s.Species is > 0 && !s.IsEgg))
                 {
                     var export = session.ExportSlot(slot.Box, slot.Slot);
-                    if (HomeTracking.SoulOf(export.Data, export.Format) is { } soul)
+                    if (HomeTracking.TrackedSoulOf(export.Data, export.Format) is { } soul)
                         slots.Add(new(save.DocumentId, save.GameLabel, slot.Box, slot.Slot, export.Data, export.Format, soul));
                 }
                 read.Add(save.DocumentId);
@@ -208,7 +219,7 @@ public sealed class HomeTrackerService(
         foreach (var entry in bank.GetAll())
         {
             var data = bank.GetData(entry.Id);
-            if (HomeTracking.SoulOf(data, entry.Info.Format) is { } soul)
+            if (HomeTracking.TrackedSoulOf(data, entry.Info.Format) is { } soul)
                 slots.Add(new(HomeLink.BankDocument, "Bank", entry.Box, entry.Slot, data, entry.Info.Format, soul));
         }
         return slots;
@@ -371,7 +382,7 @@ public sealed class HomeTrackerService(
         var trackerOf = new Dictionary<string, ulong>(StringComparer.Ordinal);
         foreach (var link in links) trackerOf.TryAdd(link.Soul, link.Tracker);
         foreach (var (tracker, home) in homes)
-            if (HomeTracking.GameCopy(home.Entity!) is { } copy && HomeTracking.SoulOf(copy.Data, copy.Format) is { } soul)
+            if (HomeTracking.GameCopy(home.Entity!) is { } copy && HomeTracking.TrackedSoulOf(copy.Data, copy.Format) is { } soul)
                 trackerOf.TryAdd(soul, tracker);
         var trail = IdentityTrails.Shared;
         var found = new List<HomeLinkCandidate>();
@@ -401,7 +412,7 @@ public sealed class HomeTrackerService(
     /// </summary>
     private static void RememberHomeCopy(IPokemonHistoryStore? history, HomeEntity home, string gameSoul)
     {
-        if (history is null || HomeTracking.GameCopy(home) is not { } copy || HomeTracking.SoulOf(copy.Data, copy.Format) is not { } homeSoul) return;
+        if (history is null || HomeTracking.GameCopy(home) is not { } copy || HomeTracking.TrackedSoulOf(copy.Data, copy.Format) is not { } homeSoul) return;
         try
         {
             string[] souls = [homeSoul, gameSoul];
@@ -530,7 +541,7 @@ public sealed class HomeTrackerService(
         if (!outcome.Success || outcome.Box < 0) return outcome;
         using var session = await transfer.OpenGameAsync(target, cancellationToken).ConfigureAwait(false);
         var landed = session.ExportSlot(outcome.Box, outcome.Slot);
-        if (HomeTracking.SoulOf(landed.Data, landed.Format) is { } soul)
+        if (HomeTracking.TrackedSoulOf(landed.Data, landed.Format) is { } soul)
             store.SaveLink(new HomeLink(entry.Tracker, target.DocumentId, target.GameLabel, soul, outcome.Box, outcome.Slot,
                 HomeMatchKind.Copied, DateTimeOffset.UtcNow, Baseline: HomeTracking.BaselineOf(landed.Data, landed.Format),
                 HomeAtLink: HomeTracking.HomeBaselineOf(home)));
@@ -550,7 +561,7 @@ public sealed class HomeTrackerService(
         if (Entity(entry.Tracker) is not { } home || HomeTracking.GameCopy(home) is not { } copy) return null;
         if (engine.TryDescribeEntity(copy.Data, "HOME", copy.Format) is not { } info) return null;
         var added = bank.Add(copy.Data, info);
-        if (HomeTracking.SoulOf(copy.Data, copy.Format) is { } soul)
+        if (HomeTracking.TrackedSoulOf(copy.Data, copy.Format) is { } soul)
             store.SaveLink(new HomeLink(entry.Tracker, HomeLink.BankDocument, "Bank", soul, added.Box, added.Slot,
                 HomeMatchKind.Copied, DateTimeOffset.UtcNow, Baseline: HomeTracking.BaselineOf(copy.Data, copy.Format),
                 HomeAtLink: HomeTracking.HomeBaselineOf(home)));
@@ -586,7 +597,7 @@ public sealed class HomeTrackerService(
             foreach (var entry in bank.GetAll())
             {
                 var data = bank.GetData(entry.Id);
-                if (HomeTracking.SoulOf(data, entry.Info.Format) == link.Soul)
+                if (HomeTracking.TrackedSoulOf(data, entry.Info.Format) == link.Soul)
                     return new(HomeLink.BankDocument, "Bank", entry.Box, entry.Slot, data, entry.Info.Format, link.Soul);
             }
             return null;
@@ -596,7 +607,7 @@ public sealed class HomeTrackerService(
         foreach (var slot in session.Snapshot.Slots.Where(s => s.Species is > 0 && !s.IsEgg))
         {
             var export = session.ExportSlot(slot.Box, slot.Slot);
-            if (HomeTracking.SoulOf(export.Data, export.Format) == link.Soul)
+            if (HomeTracking.TrackedSoulOf(export.Data, export.Format) == link.Soul)
                 return new(save.DocumentId, save.GameLabel, slot.Box, slot.Slot, export.Data, export.Format, link.Soul);
         }
         return null;
@@ -606,7 +617,8 @@ public sealed class HomeTrackerService(
     public async Task<IReadOnlyList<DetectedSave>> HomeGamesAsync(CancellationToken cancellationToken = default)
     {
         var found = new List<DetectedSave>();
-        foreach (var save in Games().Where(s => s.Generation >= 7))
+        // Never a Cobblemon save: HOME takes nothing from Cobblemon.
+        foreach (var save in Games().Where(s => s.Generation >= 7 && !CobblemonSaveStore.IsEntry(s.DocumentId)))
         {
             try
             {
@@ -671,7 +683,7 @@ public sealed class HomeTrackerService(
         if (link.DocumentId == HomeLink.BankDocument)
         {
             var entry = bank.GetAll().FirstOrDefault(e => e.Box == game.Box && e.Slot == game.Slot);
-            if (entry is null || HomeTracking.SoulOf(bank.GetData(entry.Id), entry.Info.Format) != link.Soul)
+            if (entry is null || HomeTracking.TrackedSoulOf(bank.GetData(entry.Id), entry.Info.Format) != link.Soul)
                 return (false, $"{name} moved in the Bank: check again first.");
             if (engine.TryDescribeEntity(copy.Data, entry.Info.SourceName, copy.Format) is not { } info)
                 return (false, "The updated copy could not be read back.");
@@ -684,7 +696,7 @@ public sealed class HomeTrackerService(
             using var session = await transfer.OpenGameAsync(save, cancellationToken).ConfigureAwait(false);
             var snapshot = session.Snapshot;
             var here = session.ExportSlot(game.Box, game.Slot);
-            if (HomeTracking.SoulOf(here.Data, here.Format) != link.Soul)
+            if (HomeTracking.TrackedSoulOf(here.Data, here.Format) != link.Soul)
                 return (false, $"{name} moved in {save.GameLabel}: check again first.");
             // In its own slot: a party member is rewritten where it is, never added to the party.
             if (!HomeTracking.WriteInPlace(session, game.Box, game.Slot, copy, out var refusal))

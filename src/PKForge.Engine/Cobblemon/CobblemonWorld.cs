@@ -56,6 +56,14 @@ public static class CobblemonWorld
         return names;
     }
 
+    /// <summary>
+    /// An entry's name where it stands among the games: its own, or "World · Player" for a world's player
+    /// (named from the cache beside the world, else the start of their UUID).
+    /// </summary>
+    public static string DisplayName(CobblemonEntry entry) => CobblemonSaveStore.PlayerOf(entry.Id) is { } uuid
+        ? $"{entry.Name} · {Label(uuid, CobblemonFileAccess.NamesBeside(entry.PartyPath, entry.PcPath))}"
+        : entry.Name;
+
     /// <summary>A player's name for lists and file names: theirs when known, else the start of their UUID.</summary>
     public static string Label(string uuid, IReadOnlyDictionary<string, string> names) =>
         names.TryGetValue(uuid, out var name) ? name : uuid[..Math.Min(8, uuid.Length)];
