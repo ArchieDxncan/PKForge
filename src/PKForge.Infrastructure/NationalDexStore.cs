@@ -123,7 +123,7 @@ public sealed class NationalDexStore(string root)
         return book;
     }
 
-    private static byte[] Serialize(NationalDexBook book) => JsonSerializer.SerializeToUtf8Bytes(book, NationalDexJsonContext.Default.NationalDexBook);
+    private static byte[] Serialize(NationalDexBook book) => JsonSerializer.SerializeToUtf8Bytes(NationalDex.Canonical(book), NationalDexJsonContext.Default.NationalDexBook);
 
     private static NationalDexBook Clone(NationalDexBook book) => Parse(Serialize(book)) ?? new NationalDexBook();
 }

@@ -171,6 +171,37 @@ public sealed class NationalDexTests
     }
 
     [Fact]
+    public void Two_PCs_naming_one_game_differently_settle_on_the_same_file()
+    {
+        var roots = new[] { Path.Combine(Path.GetTempPath(), "dex-" + Guid.NewGuid().ToString("N")), Path.Combine(Path.GetTempPath(), "dex-" + Guid.NewGuid().ToString("N")) };
+        try
+        {
+            // The same save on two PCs, each shelf with its own name for it; other games read in another order.
+            var pc1 = new NationalDexStore(roots[0]);
+            var pc2 = new NationalDexStore(roots[1]);
+            pc1.Merge(Red with { Label = "Red (mGBA)" }, Dex([], [1, 4]), Day1);
+            pc1.Merge(Gold, Dex([], [152]), Day1);
+            pc2.Merge(HeartGold, Dex([], [25]), Day2);
+            pc2.Merge(Red with { Label = "Red (RetroArch)" }, Dex([], [1, 7]), Day2);
+
+            // One exchange each way: both hold the same bytes.
+            pc2.MergeIn(pc1.ReadBytes()!);
+            pc1.MergeIn(pc2.ReadBytes()!);
+            Assert.Equal(pc1.ReadBytes(), pc2.ReadBytes());
+            Assert.False(pc2.MergeIn(pc1.ReadBytes()!));
+
+            // Each PC reading the save again under its own name sends nothing new.
+            Assert.False(pc1.Merge(Red with { Label = "Red (mGBA)" }, Dex([], [1, 4]), Day3));
+            Assert.False(pc2.Merge(Red with { Label = "Red (RetroArch)" }, Dex([], [1, 7]), Day3));
+            Assert.Equal(pc1.ReadBytes(), pc2.ReadBytes());
+        }
+        finally
+        {
+            foreach (var root in roots) if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Union_keeps_a_game_left_out_on_either_side_out()
     {
         var mine = new NationalDexBook();

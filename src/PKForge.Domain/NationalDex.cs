@@ -194,10 +194,11 @@ public static class NationalDex
             book.Games.Add(game);
             changed = true;
         }
-        // The shelf's newest name for the game; an empty label never replaces a known one.
-        if (source.Label.Length > 0 && game.Label != source.Label) { game.Label = source.Label; changed = true; }
-        if (source.Trainer.Length > 0 && game.Trainer != source.Trainer) { game.Trainer = source.Trainer; changed = true; }
-        if (source.Generation > 0 && game.Generation != source.Generation) { game.Generation = source.Generation; changed = true; }
+        // A name, trainer and generation the game has kept: each PC's shelf may name one save its own
+        // way, and a reading that renamed it each time would be sent back and forth between them forever.
+        if (source.Label.Length > 0 && game.Label.Length == 0) { game.Label = source.Label; changed = true; }
+        if (source.Trainer.Length > 0 && game.Trainer.Length == 0) { game.Trainer = source.Trainer; changed = true; }
+        if (source.Generation > 0 && game.Generation == 0) { game.Generation = source.Generation; changed = true; }
         foreach (var species in digest.SeenSpecies()) changed |= game.Seen.TryAdd(species, at);
         foreach (var species in digest.CaughtSpecies())
         {
@@ -248,7 +249,11 @@ public static class NationalDex
                 into.Games.Add(mine);
                 changed = true;
             }
-            if (mine.Label.Length == 0 && !string.IsNullOrEmpty(theirs.Label)) { mine.Label = theirs.Label; changed = true; }
+            // Where the two copies name the game differently, both settle on the same one (the first in
+            // ordinal order), so neither copy keeps sending its own back.
+            if (Settles(mine.Label, theirs.Label)) { mine.Label = theirs.Label!; changed = true; }
+            if (Settles(mine.Trainer, theirs.Trainer)) { mine.Trainer = theirs.Trainer!; changed = true; }
+            if (theirs.Generation > mine.Generation) { mine.Generation = theirs.Generation; changed = true; }
             changed |= Earliest(mine.Seen, theirs.Seen);
             changed |= Earliest(mine.Caught, theirs.Caught);
             changed |= Earliest(mine.Forms, theirs.Forms);
@@ -257,6 +262,33 @@ public static class NationalDex
             if (theirs.LastRead > mine.LastRead) { mine.LastRead = theirs.LastRead; changed = true; }
         }
         return changed;
+    }
+
+    /// <summary>True when <paramref name="theirs"/> replaces <paramref name="mine"/>: mine is empty, or both
+    /// are known and theirs comes first. The same rule on both sides makes every copy agree.</summary>
+    private static bool Settles(string mine, string? theirs) =>
+        !string.IsNullOrEmpty(theirs) && (mine.Length == 0 || string.CompareOrdinal(theirs, mine) < 0);
+
+    /// <summary>
+    /// The book in one order: games by id, the left-out ids, and every species and form by number. Two
+    /// copies holding the same Pokédex are then the same bytes, wherever each was merged, so a sync has
+    /// nothing to send back.
+    /// </summary>
+    public static NationalDexBook Canonical(NationalDexBook book)
+    {
+        ArgumentNullException.ThrowIfNull(book);
+        static Dictionary<int, long> Sorted(Dictionary<int, long> map) => map.OrderBy(p => p.Key).ToDictionary(p => p.Key, p => p.Value);
+        return new NationalDexBook
+        {
+            Version = book.Version,
+            Excluded = [.. book.Excluded.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+            Games = [.. book.Games.OrderBy(g => g.Id, StringComparer.Ordinal).Select(g => new NationalDexGame
+            {
+                Id = g.Id, Label = g.Label, Trainer = g.Trainer, Generation = g.Generation,
+                FirstRead = g.FirstRead, LastRead = g.LastRead,
+                Seen = Sorted(g.Seen), Caught = Sorted(g.Caught), Forms = Sorted(g.Forms),
+            })],
+        };
     }
 
     private static bool Earliest(Dictionary<int, long> mine, Dictionary<int, long>? theirs)
