@@ -185,6 +185,26 @@ public sealed class SoulGoldWriteRegressionTests
     }
 
     [Fact]
+    public void BoxPokemonDroppedOnAFullPartysPokemonSwapsWithIt()
+    {
+        if (Sample() is not { } sample) return;
+        byte[] written;
+        using (var session = Open(sample))
+        {
+            Assert.Equal(6, Party(session).Count(name => name != "-"));
+            session.MoveSlot(0, 0, -1, 0); // the boxed Pidgey onto the party's Fennekin
+            written = session.Serialize().ToArray();
+        }
+        AssertSoundWrite(sample, written);
+        using var reopened = Open(written);
+        Assert.Equal(653, reopened.ReadEntity(0, 0).Species);
+        var pidgey = reopened.ReadEntity(-1, 0);
+        Assert.Equal((16, 2), (pidgey.Species, pidgey.Level));
+        Assert.True(pidgey.Stats![0] > 0);
+        Assert.Equal(6, Party(reopened).Count(name => name != "-"));
+    }
+
+    [Fact]
     public void ImportIntoThePartyLandsThePokemonItself()
     {
         if (Sample() is not { } sample) return;

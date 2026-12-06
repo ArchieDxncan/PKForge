@@ -497,6 +497,12 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
 
         if (toBox == -1)
         {
+            // Onto a party Pokémon: the two swap places, full party or not (the same as the party one dropped on it).
+            if (fromBox != -1 && source.CanEnterParty && (uint)toSlot < (uint)PartyCount)
+            {
+                MoveSlot(-1, toSlot, fromBox, fromSlot);
+                return;
+            }
             // Moving into the party appends, exactly like the games.
             if (PartyCount >= 6) throw new InvalidOperationException("The party is full.");
             // An empty or unreadable box slot has no party form to build.

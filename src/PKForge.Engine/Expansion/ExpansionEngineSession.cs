@@ -329,6 +329,12 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
                 MoveWithinParty(fromSlot, toSlot);
                 return;
             }
+            // Onto a party Pokémon: the two swap places, full party or not (the same as the party one dropped on it).
+            if (fromBox != -1 && (uint)toSlot < (uint)PartyCount)
+            {
+                MoveSlot(-1, toSlot, fromBox, fromSlot);
+                return;
+            }
             if (PartyCount >= 6)
                 throw new InvalidOperationException("The party is full.");
             var destination = new ExpansionMon(_saveBlock1, _profile.PartyOffset + PartyCount * _profile.PartyMonSize, true, _tables, _profile.Codec);

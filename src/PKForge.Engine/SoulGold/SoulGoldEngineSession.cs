@@ -406,6 +406,12 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
 
         if (toBox == -1)
         {
+            // Onto a party Pokémon: the two swap places, full party or not (the same as the party one dropped on it).
+            if (fromBox != -1 && (uint)toSlot < (uint)PartyCount)
+            {
+                MoveSlot(-1, toSlot, fromBox, fromSlot);
+                return;
+            }
             if (PartyCount >= 6)
                 throw new InvalidOperationException("The party is full.");
             RequireReadable(source);
