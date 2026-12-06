@@ -57,6 +57,15 @@ internal static class WindowsScaler
 
     private static void Apply(Microsoft.UI.Xaml.Window window)
     {
+        try { ApplyCore(window); }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // The window already closed (the app closing to apply an update): nothing left to scale.
+        }
+    }
+
+    private static void ApplyCore(Microsoft.UI.Xaml.Window window)
+    {
         if (window.Content is not FrameworkElement root) return;
         var bounds = window.Bounds;
         if (bounds.Width <= 0 || bounds.Height <= 0) return;

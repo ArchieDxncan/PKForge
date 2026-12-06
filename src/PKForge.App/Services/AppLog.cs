@@ -64,6 +64,9 @@ public static class AppLog
         // A crash on the WinUI thread leaves its report, as Android's main-thread handler does.
         if (Microsoft.UI.Xaml.Application.Current is { } winui)
             winui.UnhandledException += (_, args) => WriteCrash("Unhandled exception on the Windows UI thread", args.Exception, null);
+        // Deaths the app could not report itself (a stack overflow, a native crash, a hang): Windows'
+        // own record of them, filed as crash reports. The session that died is in the previous log.
+        Task.Run(() => Platforms.Windows.WindowsCrashRecords.Collect(Folder, (title, text) => WriteCrash(title, null, text, withActivity: false)));
 #endif
         Info("app", $"Started · {DeviceSummary()}");
     }
@@ -135,7 +138,7 @@ public static class AppLog
         }
     }
 
-    private static void WriteCrash(string kind, Exception? error, string? fallback)
+    private static void WriteCrash(string kind, Exception? error, string? fallback, bool withActivity = true)
     {
         lock (Gate)
         {
@@ -148,10 +151,12 @@ public static class AppLog
                     .AppendLine()
                     .AppendLine(DeviceDetails())
                     .AppendLine("── Error ──")
-                    .AppendLine(error?.ToString() ?? fallback ?? "(no details)")
-                    .AppendLine()
-                    .AppendLine("── Recent activity ──");
-                foreach (var line in Tail) report.AppendLine(line);
+                    .AppendLine(error?.ToString() ?? fallback ?? "(no details)");
+                if (withActivity)
+                {
+                    report.AppendLine().AppendLine("── Recent activity ──");
+                    foreach (var line in Tail) report.AppendLine(line);
+                }
                 File.WriteAllText(Path.Combine(Folder, $"crash-{DateTime.Now:yyyyMMdd-HHmmss-fff}.txt"), report.ToString());
                 foreach (var old in Directory.EnumerateFiles(Folder, "crash-*.txt").Order().SkipLast(MaxCrashReports))
                 {
