@@ -184,7 +184,7 @@ public sealed class TransferService(
 
     /// <summary>Why the entity cannot enter the target (the species or file names itself), else the generic refusal.</summary>
     internal static string Refusal(ReadOnlyMemory<byte> entityBytes, string nickname, SaveSnapshot snapshot, string targetLabel, string? format = null) =>
-        TransferCompatibility.ExplainRefusal(entityBytes.ToArray(), nickname, snapshot.Format, snapshot.Generation, targetLabel, format)
+        TransferCompatibility.ExplainRefusal(entityBytes.ToArray(), nickname, snapshot, targetLabel, format)
             ?? $"{nickname} can't go to {targetLabel}: PKForge can't convert it for that game.";
 
     /// <summary>The target save's slots, read fresh, so the player can choose where a batch starts.</summary>

@@ -17,7 +17,22 @@ public static class TransferCompatibility
     /// or null when no specific reason is known (the caller keeps its generic message).
     /// Bytes are parsed with the target's context, exactly like the import itself.
     /// </summary>
-    public static string? ExplainRefusal(byte[] entityBytes, string nickname, string targetFormat, int targetGeneration, string targetLabel, string? format = null)
+    public static string? ExplainRefusal(byte[] entityBytes, string nickname, string targetFormat, int targetGeneration, string targetLabel, string? format = null) =>
+        ExplainRefusal(entityBytes, nickname, targetFormat, targetGeneration, targetLabel, format, cobblemon: false);
+
+    /// <summary>
+    /// <see cref="ExplainRefusal(byte[], string, string, int, string, string?)"/> for the save
+    /// <paramref name="target"/> is a snapshot of. A Cobblemon save reads as Scarlet/Violet's format but
+    /// has every species and form, so only an unreadable file is refused there.
+    /// </summary>
+    public static string? ExplainRefusal(byte[] entityBytes, string nickname, PKForge.Domain.SaveSnapshot target, string targetLabel, string? format = null)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return ExplainRefusal(entityBytes, nickname, target.Format, target.Generation, targetLabel, format,
+            Cobblemon.CobblemonPack.IsPack(target.OriginalBytes.Span));
+    }
+
+    private static string? ExplainRefusal(byte[] entityBytes, string nickname, string targetFormat, int targetGeneration, string targetLabel, string? format, bool cobblemon)
     {
         ArgumentNullException.ThrowIfNull(entityBytes);
         var context = Enum.TryParse<EntityContext>(targetFormat, out var parsed) ? parsed : EntityContext.None;
@@ -54,7 +69,7 @@ public static class TransferCompatibility
         if (RadicalRed.CfruEntity.ImportRefusal(entity, targetFormat) is { } hackRefusal)
             return $"{nickname} cannot go to {targetLabel}. {hackRefusal}";
 
-        if (target is null)
+        if (target is null || cobblemon)
             return null;
         return CrossFormatConverter.ExplainImpossible(entity, target) is { } reason
             ? $"{nickname} cannot go to {targetLabel}. {reason}"

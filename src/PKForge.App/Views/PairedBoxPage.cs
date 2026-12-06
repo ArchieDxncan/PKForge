@@ -1778,7 +1778,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         if (_cannotGo.TryGetValue(entry.Id, out var known)) return known;
         var snapshot = _services.GetService<ISaveSessionService>()?.Current?.Snapshot;
         var refused = snapshot is not null && TransferCompatibility.ExplainRefusal(_bank.Bank.GetData(entry.Id), entry.Info.Nickname,
-            snapshot.Format, snapshot.Generation, _right.Title, entry.Info.Format) is not null;
+            snapshot, _right.Title, entry.Info.Format) is not null;
         _cannotGo[entry.Id] = refused;
         return refused;
     }

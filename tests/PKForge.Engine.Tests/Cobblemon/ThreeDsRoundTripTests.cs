@@ -92,4 +92,31 @@ public sealed class ThreeDsRoundTripTests
         var moved = (PK7)CrossFormatConverter.Convert(pk, us, out _)!.Entity;
         Assert.Equal((1, 49, 7), (moved.ConsoleRegion, moved.Country, moved.Region));
     }
+
+    [Fact]
+    public void A_species_Scarlet_and_Violet_lack_can_go_into_Cobblemon()
+    {
+        var us = UltraSun();
+        var pk = Lycanroc(us);
+        // The first species Ultra Sun has and Scarlet/Violet have not.
+        pk.Species = Enumerable.Range(1, 807).Select(n => (ushort)n)
+            .First(n => PersonalTable.USUM.IsPresentInGame(n, 0) && !PersonalTable.SV.IsPresentInGame(n, 0));
+        pk.SetMoves([(ushort)Move.Tackle]);
+        pk.HealPP();
+        pk.RefreshChecksum();
+        Assert.False(PersonalTable.SV.IsPresentInGame(pk.Species, 0));
+        var bytes = new byte[pk.SIZE_PARTY];
+        pk.WriteDecryptedDataParty(bytes);
+
+        var engine = new SaveEngine();
+        using var session = engine.OpenSession(Cobblemon().Write().ToArray(), "World");
+        var snapshot = session.Snapshot;
+        Assert.NotNull(TransferCompatibility.ExplainRefusal(bytes, "It", snapshot.Format, snapshot.Generation, "World", "PK7"));
+        Assert.Null(TransferCompatibility.ExplainRefusal(bytes, "It", snapshot, "World", "PK7"));
+
+        var empty = snapshot.Slots.First(s => s.Box >= 0 && s.Species is null);
+        var landed = ((SaveEngineSession)session).ImportSlotWithReport(empty.Box, empty.Slot, bytes, out var refusal, "PK7");
+        Assert.True(landed is not null, refusal);
+        Assert.Equal(pk.Species, landed!.Entity.Species);
+    }
 }

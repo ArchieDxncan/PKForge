@@ -392,7 +392,7 @@ public sealed class LivingDexExecutor(
             if (!landed)
             {
                 dest.Scope.Remove(landing);
-                return Fail(step, refusal ?? TransferCompatibility.ExplainRefusal(bytes, holding.Nickname ?? "It", dest.Snapshot.Format, dest.Snapshot.Generation, dest.Save.GameLabel, format)
+                return Fail(step, refusal ?? TransferCompatibility.ExplainRefusal(bytes, holding.Nickname ?? "It", dest.Snapshot, dest.Save.GameLabel, format)
                     ?? $"It cannot enter {dest.Save.GameLabel}.");
             }
             if (legality is not null && dest.Session.SupportsLegalityAnalysis)
