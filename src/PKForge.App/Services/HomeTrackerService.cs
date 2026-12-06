@@ -72,7 +72,7 @@ public sealed class HomeTrackerService(
     /// the Switch does; never when some file could not be read. The same Pokémon dumped more than once
     /// (an older dump left in the folder) is taken from its newest file.
     /// </summary>
-    public async Task<(int Read, int Changed, int Unreadable)> ImportDumpFolderAsync(bool wholeHome, IProgress<string>? progress = null,
+    public async Task<(int Read, int Changed, int Unreadable)> ImportDumpFolderAsync(bool wholeHome, IProgress<HomeProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         var tree = Preferences.Default.Get(DumpTreeKey, "");
@@ -87,7 +87,7 @@ public sealed class HomeTrackerService(
         for (var i = 0; i < dumps.Length; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (i % 20 == 0) progress?.Report($"Reading HOME dumps · {i}/{dumps.Length}");
+            if (i % 20 == 0) progress?.Report(new($"Reading dump {i + 1} of {dumps.Length} · {read.Count} Pokémon so far", 0.9 * i / dumps.Length));
             var path = dumps[i].Path;
             var bytes = await access.ReadAsync(tree, path, cancellationToken).ConfigureAwait(false);
             if (HomeEntity.Read(bytes) is not { Tracker: not 0 } home) { unreadable++; continue; }
@@ -96,6 +96,7 @@ public sealed class HomeTrackerService(
             read.Add((home.Describe(box, null, HomeSource.Dump, now), home.Decrypted));
         }
         var whole = wholeHome && unreadable == 0;
+        progress?.Report(new($"Saving {read.Count} Pokémon", 0.95));
         var changed = await Task.Run(() => store.Import(read, whole), cancellationToken).ConfigureAwait(false);
         AppLog.Info("home", $"Imported {read.Count} HOME dumps ({changed} new or changed, {unreadable} unreadable{(whole ? ", as all of HOME" : "")})");
         return (read.Count, changed, unreadable);
@@ -109,11 +110,11 @@ public sealed class HomeTrackerService(
     /// changed, slots holding something that could not be read).
     /// </summary>
     public async Task<(int Read, int Changed, string HomeVersion, int Unreadable)> ReadSwitchAsync(string host, int firstBox, int lastBox,
-        IProgress<string>? progress = null, CancellationToken cancellationToken = default)
+        IProgress<HomeProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         SwitchHost = host;
         await using var client = new SysBotbaseClient();
-        progress?.Report($"Connecting to {host}…");
+        progress?.Report(new($"Connecting to the Switch at {host}", 0));
         await client.ConnectAsync(host, cancellationToken: cancellationToken).ConfigureAwait(false);
         var read = new List<(HomeEntryInfo, byte[])>();
         var now = DateTimeOffset.UtcNow;
@@ -121,7 +122,7 @@ public sealed class HomeTrackerService(
         for (var box = firstBox; box <= lastBox; box++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            progress?.Report($"Reading HOME box {box + 1} of {lastBox + 1}…");
+            progress?.Report(new($"Reading HOME box {box + 1} of {lastBox + 1} · {read.Count} Pokémon so far", (double)(box - firstBox) / (lastBox - firstBox + 1)));
             var data = await client.ReadBoxAsync(box, cancellationToken).ConfigureAwait(false);
             for (var slot = 0; slot < HomeOffsets.SlotsPerBox; slot++)
             {
@@ -173,19 +174,19 @@ public sealed class HomeTrackerService(
         IPlatformApplication.Current?.Services.GetService<SavePickerViewModel>()?.Saves.Where(s => !s.IsCopy).ToArray() ?? [];
 
     /// <summary>Every Pokémon in the shelf's games and the Bank, read fresh.</summary>
-    public Task<IReadOnlyList<HomeGameSlot>> ReadGamesAsync(IProgress<string>? progress, CancellationToken cancellationToken) =>
+    public Task<IReadOnlyList<HomeGameSlot>> ReadGamesAsync(IProgress<HomeProgress>? progress, CancellationToken cancellationToken) =>
         ReadGamesAsync(progress, [], cancellationToken);
 
     /// <summary>Every Pokémon in the games and the Bank; <paramref name="read"/> gets each save that
     /// could be read ("bank" too), so a link is never dropped for a save that could not be.</summary>
-    private async Task<IReadOnlyList<HomeGameSlot>> ReadGamesAsync(IProgress<string>? progress, HashSet<string> read, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<HomeGameSlot>> ReadGamesAsync(IProgress<HomeProgress>? progress, HashSet<string> read, CancellationToken cancellationToken)
     {
         var slots = new List<HomeGameSlot>();
         var games = Games();
         for (var i = 0; i < games.Count; i++)
         {
             var save = games[i];
-            progress?.Report($"Checking {save.GameLabel} ({i + 1}/{games.Count})…");
+            progress?.Report(new($"Reading {save.GameLabel} ({i + 1} of {games.Count})", 0.85 * i / Math.Max(1, games.Count)));
             try
             {
                 using var session = await transfer.OpenGameAsync(save, cancellationToken).ConfigureAwait(false);
@@ -202,7 +203,7 @@ public sealed class HomeTrackerService(
                 AppLog.Warn("home", $"{save.GameLabel} could not be read for the HOME check: {error.Message}");
             }
         }
-        progress?.Report("Checking the Bank…");
+        progress?.Report(new("Reading the Bank", 0.85));
         read.Add(HomeLink.BankDocument);
         foreach (var entry in bank.GetAll())
         {
@@ -217,7 +218,7 @@ public sealed class HomeTrackerService(
     /// Reads the games, finds the HOME Pokémon among them (new links are made for exact matches
     /// and offered for likely ones), and works out every link's state. Returns the statuses.
     /// </summary>
-    public async Task<IReadOnlyList<HomeLinkStatus>> CheckAsync(IProgress<string>? progress = null, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<HomeLinkStatus>> CheckAsync(IProgress<HomeProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -226,7 +227,7 @@ public sealed class HomeTrackerService(
             if (entries.Count == 0) return Publish([]);
             var read = new HashSet<string>(StringComparer.Ordinal);
             var slots = await ReadGamesAsync(progress, read, cancellationToken).ConfigureAwait(false);
-            progress?.Report("Comparing with HOME…");
+            progress?.Report(new($"Comparing {slots.Count} Pokémon with HOME", 0.92));
             var statuses = await Task.Run(() => Compare(entries, slots, read), cancellationToken).ConfigureAwait(false);
             var linkedSouls = statuses.Select(st => (st.Link.DocumentId, st.Link.Soul)).ToHashSet();
             SaveMissing([.. slots
@@ -722,3 +723,6 @@ public sealed class HomeTrackerService(
         Changed?.Invoke();
     }
 }
+
+/// <summary>Where a HOME task is: what it is doing now, and 0–1 of the way.</summary>
+public sealed record HomeProgress(string Text, double Fraction);
