@@ -708,6 +708,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
                 "Auto-fill mode", $"Auto-fill size: {_park.Settings.Count}", "Invite Pokémon", "Empty park", "Credits", _scene.ShowCaptions ? "Captions: On" : "Captions: Off",
                 ParkCanvas.UsesGpu ? "Drawing: GPU" : "Drawing: CPU" };
             if (!PlatformFeatures.HomeWidgets) options.Remove("Home-screen widgets");
+            if (!ParkCanvas.GpuOffered) options.Remove("Drawing: CPU");
 #if DIAGNOSTIC
             // Frame times over the park, for measuring on a device.
             options.Add(_scene.ShowPerformance ? "Hide performance" : "Show performance");
