@@ -371,4 +371,96 @@ public sealed class NationalDexTests
         }
         finally { Directory.Delete(root, recursive: true); }
     }
+
+    // Red's trainer is RED, ID 1234 (see Red above).
+    private static readonly string MyRed = NationalDex.TrainerKey("RED", 1234, 0);
+    private static readonly string Traded = NationalDex.TrainerKey("BLUE", 777, 0);
+
+    private static SaveDexDigest Owned(params (int Species, string Trainer)[] held) =>
+        SaveDexDigest.From([], [], held.Select(h => (h.Species, 0)), held);
+
+    [Fact]
+    public void Counting_your_OTs_leaves_out_traded_Pokemon_but_keeps_them_seen()
+    {
+        var book = new NationalDexBook();
+        NationalDex.Merge(book, Red, Owned((1, MyRed), (150, Traded)), Day1);
+
+        var total = NationalDex.Compute(book, [1, 150]);
+        var yours = NationalDex.Compute(book, [1, 150], yoursOnly: true);
+
+        Assert.Equal(2, total.Caught);
+        Assert.Equal(1, yours.Caught);
+        Assert.Equal(NationalDexState.Seen, yours.Entries[1].State); // Mewtwo, from BLUE: seen, not yours
+        Assert.Equal(2, yours.Seen);
+    }
+
+    [Fact]
+    public void Your_OTs_are_your_games_trainers_until_you_choose()
+    {
+        var book = new NationalDexBook();
+        NationalDex.Merge(book, Red, Owned((1, MyRed), (150, Traded)), Day1);
+        NationalDex.Merge(book, new NationalDexSource(NationalDex.BankId, "Bank", 0), Owned((151, NationalDex.TrainerKey("RED", 1234, 0))), Day1);
+
+        Assert.Equal([MyRed], NationalDex.MyTrainers(book));
+        var trainers = NationalDex.Trainers(book);
+        Assert.Equal([MyRed, Traded], trainers.Select(t => t.Key));
+        Assert.Equal((true, 2), (trainers[0].Mine, trainers[0].Species)); // Bulbasaur in Red, Mew in the Bank
+        Assert.Equal("RED · 01234", trainers[0].Label);
+
+        // BLUE is theirs too now (an old cartridge): Mewtwo counts.
+        Assert.True(NationalDex.SetMine(book, Traded, true, Day2));
+        Assert.Equal(3, NationalDex.Compute(book, [1, 150, 151], yoursOnly: true).Caught);
+        Assert.False(NationalDex.SetMine(book, Traded, true, Day2));
+        // And unchecking RED is remembered rather than falling back to the games' trainers.
+        Assert.True(NationalDex.SetMine(book, MyRed, false, Day2));
+        Assert.Equal([Traded], NationalDex.MyTrainers(book));
+    }
+
+    [Fact]
+    public void A_six_digit_ID_shows_beside_the_trainer_ID()
+    {
+        var trainer = new NationalDexTrainer(NationalDex.TrainerKey("Ash", 0xE240, 0x0001), "Ash", 0xE240, 1, 1, true);
+        Assert.Equal("Ash · 57920 (123456)", trainer.Label);
+        Assert.Equal(("Ash", 0xE240, 1), NationalDex.TrainerParts(trainer.Key));
+        Assert.Equal(("A|B", 5, 6), NationalDex.TrainerParts(NationalDex.TrainerKey("A|B", 5, 6)));
+        Assert.Null(NationalDex.TrainerParts("nope"));
+    }
+
+    [Fact]
+    public void OTs_and_the_choice_of_yours_sync_between_PCs()
+    {
+        var roots = new[] { Path.Combine(Path.GetTempPath(), "dex-" + Guid.NewGuid().ToString("N")), Path.Combine(Path.GetTempPath(), "dex-" + Guid.NewGuid().ToString("N")) };
+        try
+        {
+            var pc1 = new NationalDexStore(roots[0]);
+            var pc2 = new NationalDexStore(roots[1]);
+            pc1.Merge(Red, Owned((1, MyRed)), Day1);
+            pc2.Merge(Gold, Owned((152, Traded)), Day1);
+            pc1.Update(book => NationalDex.SetMine(book, Traded, true, Day2));
+            pc2.Update(book => NationalDex.SetMine(book, MyRed, false, Day3)); // the later choice
+
+            pc2.MergeIn(pc1.ReadBytes()!);
+            pc1.MergeIn(pc2.ReadBytes()!);
+
+            Assert.Equal(pc1.ReadBytes(), pc2.ReadBytes());
+            var book = pc1.Read();
+            Assert.Equal(Day1.ToUnixTimeSeconds(), book.Games.Single(g => g.Id == Red.Id).Trainers[MyRed][1]);
+            Assert.Equal(Day1.ToUnixTimeSeconds(), book.Games.Single(g => g.Id == Gold.Id).Trainers[Traded][152]);
+            Assert.Empty(NationalDex.MyTrainers(book)); // pc2 had no BLUE when it chose, and RED unchecked won
+            Assert.False(pc2.MergeIn(pc1.ReadBytes()!));
+        }
+        finally
+        {
+            foreach (var root in roots) if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_reading_from_before_OTs_were_kept_still_merges()
+    {
+        var book = new NationalDexBook();
+        Assert.True(NationalDex.Merge(book, Red, Dex([], [1]), Day1));
+        Assert.Empty(book.Games[0].Trainers);
+        Assert.Equal(0, NationalDex.Compute(book, [1], yoursOnly: true).Caught);
+    }
 }

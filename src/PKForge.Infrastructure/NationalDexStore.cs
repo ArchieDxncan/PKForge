@@ -119,6 +119,8 @@ public sealed class NationalDexStore(string root)
             game.Seen ??= [];
             game.Caught ??= [];
             game.Forms ??= [];
+            game.Trainers ??= [];
+            foreach (var trainer in game.Trainers.Where(p => p.Value is null).Select(p => p.Key).ToList()) game.Trainers.Remove(trainer);
         }
         return book;
     }

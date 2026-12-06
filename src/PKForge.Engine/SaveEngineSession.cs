@@ -6,7 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 namespace PKForge.Engine;
 
 /// <summary>Holds a pinned PKHeX <see cref="SaveFile"/> and exposes entity access without leaking engine types.</summary>
-public sealed class SaveEngineSession : ISaveEngineSession
+public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSource
 {
     private readonly SaveFile _save;
     static SaveEngineSession() => LegalityRules.Apply();
@@ -102,6 +102,13 @@ public sealed class SaveEngineSession : ISaveEngineSession
     /// <summary>Box -1 addresses the party (0-5, compact like the games).</summary>
     private PKM GetEntityCore(int box, int slot)
         => box == -1 ? _save.GetPartySlotAtIndex(slot) : _save.GetBoxSlotAtIndex(box, slot);
+
+    public (string Name, int Tid, int Sid)? OriginalTrainerOf(int box, int slot)
+    {
+        ThrowIfDisposed();
+        ValidateCoordinates(box, slot);
+        return NationalDexReader.OriginalTrainer(GetEntityCore(box, slot));
+    }
 
     private void SetEntityCore(int box, int slot, PKM pk, EntityImportSettings? settings = null)
     {

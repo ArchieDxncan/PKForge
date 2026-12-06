@@ -1,6 +1,8 @@
 using PKForge.App.ViewModels;
 using PKForge.Domain;
+using PKForge.Engine;
 using PKForge.Engine.Cobblemon;
+using PKForge.Engine.Home;
 using PKForge.Infrastructure;
 
 namespace PKForge.App.Services;
@@ -21,6 +23,10 @@ public sealed class NationalDexService(NationalDexStore store, IBankService bank
 
     /// <summary>Each Cobblemon save's files as they were when last read (only the queue touches it).</summary>
     private readonly Dictionary<string, string> _cobblemonRead = [];
+
+    /// <summary>Each Bank entry's and HOME Pokémon's OT, read from its bytes once (only the queue touches them).</summary>
+    private readonly Dictionary<Guid, (BankEntryInfo Info, string? Trainer)> _bankTrainers = [];
+    private readonly Dictionary<ulong, (string Hash, string? Trainer)> _homeTrainers = [];
 
     public NationalDexStore Store => store;
 
@@ -78,8 +84,19 @@ public sealed class NationalDexService(NationalDexStore store, IBankService bank
     /// <summary>Every Pokémon PKForge has read from HOME, as one source like the Bank.</summary>
     private bool MergeHome()
     {
-        var held = home.Entries().Where(entry => entry.Species > 0).Select(entry => (entry.Species, entry.Form)).ToList();
-        return held.Count > 0 && store.Merge(new NationalDexSource(NationalDex.HomeId, "HOME", 0), SaveDexDigest.From([], [], held), DateTimeOffset.UtcNow);
+        var entries = home.Entries().Where(entry => entry.Species > 0).ToList();
+        var owned = new List<(int, string)>();
+        foreach (var entry in entries)
+        {
+            if (!_homeTrainers.TryGetValue(entry.Tracker, out var known) || known.Hash != entry.Hash)
+            {
+                var record = home.Record(entry.Tracker);
+                _homeTrainers[entry.Tracker] = known = (entry.Hash, record is null ? null : HomeEntity.Read(record) is { } read ? NationalDexReader.TrainerKey(read.Pokemon) : null);
+            }
+            if (known.Trainer is { } trainer) owned.Add((entry.Species, trainer));
+        }
+        return entries.Count > 0 && store.Merge(new NationalDexSource(NationalDex.HomeId, "HOME", 0),
+            SaveDexDigest.From([], [], entries.Select(entry => (entry.Species, entry.Form)), owned), DateTimeOffset.UtcNow);
     }
 
     /// <summary>
@@ -121,8 +138,16 @@ public sealed class NationalDexService(NationalDexStore store, IBankService bank
 
     private bool MergeBank()
     {
-        var held = bank.GetAll().Where(entry => entry.Info.Species > 0).Select(entry => (entry.Info.Species, entry.Info.Form)).ToList();
-        return held.Count > 0 && store.Merge(new NationalDexSource(NationalDex.BankId, "Bank", 0), SaveDexDigest.From([], [], held), DateTimeOffset.UtcNow);
+        var entries = bank.GetAll().Where(entry => entry.Info.Species > 0).ToList();
+        var owned = new List<(int, string)>();
+        foreach (var entry in entries)
+        {
+            if (!_bankTrainers.TryGetValue(entry.Id, out var known) || known.Info != entry.Info)
+                _bankTrainers[entry.Id] = known = (entry.Info, NationalDexReader.TrainerKey(bank.GetData(entry.Id), entry.Info.Format));
+            if (known.Trainer is { } trainer) owned.Add((entry.Info.Species, trainer));
+        }
+        return entries.Count > 0 && store.Merge(new NationalDexSource(NationalDex.BankId, "Bank", 0),
+            SaveDexDigest.From([], [], entries.Select(entry => (entry.Info.Species, entry.Info.Form)), owned), DateTimeOffset.UtcNow);
     }
 
     /// <summary>The shelf's name for a save, when the shelf knows it (resolved late: the picker is built after this service).</summary>

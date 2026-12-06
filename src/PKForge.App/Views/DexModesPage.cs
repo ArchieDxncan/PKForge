@@ -64,6 +64,10 @@ public sealed class DexModesPage : IPadPagingHandler
     private NationalDexBook _book = new();
     private NationalDexReport? _national;
     private Shown _shown = Shown.All;
+
+    /// <summary>The National Pokédex counts as caught only Pokémon of your own OTs (else every Pokémon held).</summary>
+    private bool _yoursOnly = Preferences.Default.Get(YoursOnlyKey, false);
+    private const string YoursOnlyKey = "natdex.count.yours";
     private bool _collectionLoaded;
     private IReadOnlyList<DexPlannedBox> _layout = [];
     private readonly List<int> _view = [];   // Origin: entry index; Extended: cell index
@@ -239,7 +243,7 @@ public sealed class DexModesPage : IPadPagingHandler
     {
         var species = Enumerable.Range(1, Math.Min(CollectionDex.MaxSpecies, _data.SpeciesNames.Count - 1))
             .Where(id => _data.SpeciesNames[id].Length > 0);
-        _national = NationalDex.Compute(_book, species);
+        _national = NationalDex.Compute(_book, species, _yoursOnly);
         if (_collectionLoaded)
         {
             _origin = OriginDex.Compute(_shiny ? _collection.Where(m => m.Shiny) : _collection, species);
@@ -413,12 +417,15 @@ public sealed class DexModesPage : IPadPagingHandler
     private static string Origin(DexMon mon) => mon.OriginGame.Length > 0 ? $"{mon.Where.Describe()} · {mon.OriginGame}" : mon.Where.Describe();
 
     private const string GamesAction = "Your games in this dex…";
+    private const string TrainersAction = "Your OTs…";
+
+    private string CountAction => _yoursOnly ? "Count: your OTs" : "Count: total";
 
     private List<string> Actions() => _mode switch
     {
         Mode.National => CurrentNational is not null
-            ? ["How to get it", $"Show: {Label(_shown)}", GamesAction]
-            : [$"Show: {Label(_shown)}", GamesAction],
+            ? ["How to get it", $"Show: {Label(_shown)}", CountAction, GamesAction]
+            : [$"Show: {Label(_shown)}", CountAction, TrainersAction, GamesAction],
         Mode.Origin => CurrentOrigin is { } e
             ? [$"How to get it in a Gen {Romans[e.Generation]} game", _shiny ? "Shiny: on" : "Shiny: off"]
             : [_shiny ? "Shiny: on" : "Shiny: off"],
@@ -500,6 +507,8 @@ public sealed class DexModesPage : IPadPagingHandler
     {
         if (action.StartsWith("Show:", StringComparison.Ordinal)) { CycleShown(); return; }
         if (action == GamesAction) { await ShowGamesAsync(); return; }
+        if (action.StartsWith("Count:", StringComparison.Ordinal)) { ToggleCount(); return; }
+        if (action == TrainersAction) { await ShowTrainersAsync(); return; }
         if (action == "How to get it" && CurrentNational is { } missing)
         {
             _router?.Remove(this);
@@ -573,6 +582,8 @@ public sealed class DexModesPage : IPadPagingHandler
                 new PadOption("Extended living dex", Detail: "Every form."),
                 new PadOption("Box planner", Detail: "Lay out the Bank in dex order."),
                 new PadOption(_shiny ? "Shiny: on" : "Shiny: off", Detail: "Not in the National dex."),
+                new PadOption(CountAction, Detail: _yoursOnly ? "Caught counts only Pokémon with one of your OTs." : "Caught counts every Pokémon you hold, traded ones too."),
+                new PadOption(TrainersAction, Detail: "Choose which OTs are yours."),
                 new PadOption(GamesAction, Detail: "Leave one out or start over."));
         }
         finally { _router?.Push(this); }
@@ -583,6 +594,8 @@ public sealed class DexModesPage : IPadPagingHandler
             case "Extended living dex": await SetModeAsync(Mode.Extended); break;
             case "Box planner": await SetModeAsync(Mode.Boxes); break;
             case GamesAction: if (_mode != Mode.National) SetMode(Mode.National); await ShowGamesAsync(); break;
+            case TrainersAction: if (_mode != Mode.National) SetMode(Mode.National); await ShowTrainersAsync(); break;
+            case { } count when count.StartsWith("Count:", StringComparison.Ordinal): if (_mode != Mode.National) SetMode(Mode.National); ToggleCount(); break;
             case { } shiny when shiny.StartsWith("Shiny", StringComparison.Ordinal): _shiny = !_shiny; Recompute(); break;
         }
     }
@@ -666,6 +679,46 @@ public sealed class DexModesPage : IPadPagingHandler
         finally { _router?.Push(this); }
     }
 
+    private void ToggleCount()
+    {
+        _yoursOnly = !_yoursOnly;
+        Preferences.Default.Set(YoursOnlyKey, _yoursOnly);
+        _status = _yoursOnly ? "Counting only Pokémon with your OTs." : "Counting every Pokémon you hold.";
+        Recompute();
+    }
+
+    /// <summary>
+    /// Every OT the dex found a Pokémon of; choosing one marks it yours or not. Until the first choice,
+    /// the OTs of your games' own trainers count as yours. Stays open so several can be changed in a row.
+    /// </summary>
+    private async Task ShowTrainersAsync()
+    {
+        if (IPlatformApplication.Current?.Services.GetService<NationalDexService>() is not { } natdex) return;
+        const int MaxListed = 120;
+        _router?.Remove(this);
+        try
+        {
+            while (true)
+            {
+                var trainers = NationalDex.Trainers(_book);
+                var listed = trainers.Take(MaxListed).ToList();
+                var options = listed.Select(t => new PadOption(t.Label,
+                    Detail: $"{(t.Mine ? "Yours" : "Not yours")} · {t.Species} species")).ToList();
+                options.Add(new PadOption("Done"));
+                var message = trainers.Count == 0
+                    ? "No OT read yet: they are read at the next scan."
+                    : $"Choose an OT to mark it yours or not.{(trainers.Count > MaxListed ? $" The {MaxListed} with the most species are listed." : "")}";
+                var choice = await PadMenu.ShowAsync(_host, "Your OTs", message, [.. options]);
+                if (choice is null or "Done") break;
+                if (listed.FirstOrDefault(t => t.Label == choice) is not { } trainer) break;
+                natdex.Store.Update(book => NationalDex.SetMine(book, trainer.Key, !trainer.Mine, DateTimeOffset.UtcNow));
+                _book = natdex.Store.Read();
+                Recompute();
+            }
+        }
+        finally { _router?.Push(this); }
+    }
+
     private void TearDown()
     {
         _router?.Remove(this);
@@ -711,7 +764,8 @@ public sealed class DexModesPage : IPadPagingHandler
                 cells.Add(new DexModesCell(e.Species, sheet, source, e.State == NationalDexState.Caught, e.State == NationalDexState.Seen));
             }
             var segment = _national!.Segments.FirstOrDefault(s => s.Generation == _generation);
-            title = _generation == 0 ? $"National dex · {_national.Caught}/{_national.Total}" : $"National dex · Gen {Romans[_generation]} · {segment?.Caught}/{segment?.Total}";
+            var dex = _yoursOnly ? "National dex (your OTs)" : "National dex";
+            title = _generation == 0 ? $"{dex} · {_national.Caught}/{_national.Total}" : $"{dex} · Gen {Romans[_generation]} · {segment?.Caught}/{segment?.Total}";
             tabs = [.. Romans.Select((r, g) => (r, g == 0 ? $"{_national.Caught}/{_national.Total}"
                 : _national.Segments.FirstOrDefault(s => s.Generation == g) is { } s ? $"{s.Caught}/{s.Total}" : ""))];
             var games = _book.Games.Count(g => !g.IsStorage);

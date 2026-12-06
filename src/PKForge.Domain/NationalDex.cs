@@ -6,8 +6,11 @@ namespace PKForge.Domain;
 /// alternate forms of the Pokémon it holds (species | form &lt;&lt; 16, form &gt; 0 only: the base
 /// form is the species itself). A held Pokémon counts as caught, so a game whose dex PKForge
 /// cannot read (most ROM hacks) still tells what it holds; caught always implies seen.
+/// <paramref name="Trainers"/>: for each original trainer (see <see cref="NationalDex.TrainerKey"/>), the
+/// species held with that OT, as a bitset like <paramref name="Caught"/>. Null in a reading made before
+/// PKForge kept them.
 /// </summary>
-public sealed record SaveDexDigest(string Seen, string Caught, int[] Forms)
+public sealed record SaveDexDigest(string Seen, string Caught, int[] Forms, IReadOnlyDictionary<string, string>? Trainers = null)
 {
     public const int MaxSpecies = CollectionDex.MaxSpecies;
 
@@ -35,6 +38,25 @@ public sealed record SaveDexDigest(string Seen, string Caught, int[] Forms)
         return new SaveDexDigest(Convert.ToBase64String(seenBits), Convert.ToBase64String(caughtBits), [.. forms]);
     }
 
+    /// <summary>A digest that also records whose Pokémon it holds: each held species with its OT's key.</summary>
+    public static SaveDexDigest From(IEnumerable<int> seen, IEnumerable<int> caught, IEnumerable<(int Species, int Form)> held,
+        IEnumerable<(int Species, string Trainer)> owned)
+    {
+        ArgumentNullException.ThrowIfNull(owned);
+        var bits = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
+        foreach (var (species, trainer) in owned)
+        {
+            if (!Valid(species) || string.IsNullOrEmpty(trainer)) continue;
+            if (!bits.TryGetValue(trainer, out var set)) bits[trainer] = set = new byte[MaxSpecies / 8 + 1];
+            Set(set, species);
+        }
+        return From(seen, caught, held) with { Trainers = bits.ToDictionary(p => p.Key, p => Convert.ToBase64String(p.Value), StringComparer.Ordinal) };
+    }
+
+    /// <summary>Each OT this reading saw, with the species held with it.</summary>
+    public IEnumerable<(string Trainer, IEnumerable<int> Species)> TrainerSpecies() =>
+        (Trainers ?? new Dictionary<string, string>()).Select(p => (p.Key, Members(p.Value)));
+
     /// <summary>What an open save holds: its dex flags where the game keeps them, and every Pokémon
     /// in its party and boxes (eggs left out). Read-only; a dex the session cannot read counts as empty.</summary>
     public static SaveDexDigest Read(ISaveEngineSession session)
@@ -59,10 +81,31 @@ public sealed record SaveDexDigest(string Seen, string Caught, int[] Forms)
         // slots are already national numbers beyond its base game's range (Gen IV-IX in a FireRed
         // hack): there only the national dex bounds them. Retail sessions are the ones with legality.
         var heldMax = session.SupportsLegalityAnalysis ? session.MaxSpeciesId : MaxSpecies;
-        var held = session.Snapshot.Slots
+        var slots = session.Snapshot.Slots
             .Where(slot => slot.Species is > 0 && slot.Species <= heldMax && !slot.IsEgg)
-            .Select(slot => (slot.Species!.Value, slot.Form));
-        return From(seen, caught, held);
+            .ToList();
+        var owned = new List<(int, string)>();
+        foreach (var slot in slots)
+            if (TrainerOf(session, slot.Box, slot.Slot) is { } trainer) owned.Add((slot.Species!.Value, trainer));
+        return From(seen, caught, slots.Select(slot => (slot.Species!.Value, slot.Form)), owned);
+    }
+
+    /// <summary>A slot's OT key: from the session's own quick reader when it has one, else from what the editor shows.</summary>
+    private static string? TrainerOf(ISaveEngineSession session, int box, int slot)
+    {
+        try
+        {
+            if (session is IOriginalTrainerSource quick)
+                return quick.OriginalTrainerOf(box, slot) is { } ot ? NationalDex.TrainerKey(ot.Name, ot.Tid, ot.Sid) : null;
+            var name = session.ReadEntity(box, slot).OriginalTrainer;
+            if (string.IsNullOrWhiteSpace(name)) return null;
+            var met = session.GetMetInfo(box, slot);
+            return NationalDex.TrainerKey(name, met.TID, met.SID);
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or IndexOutOfRangeException)
+        {
+            return null; // a slot whose OT does not read is still counted in the total
+        }
     }
 
     public static int FormKey(int species, int form) => species | (form << 16);
@@ -89,6 +132,13 @@ public sealed record SaveDexDigest(string Seen, string Caught, int[] Forms)
     }
 }
 
+/// <summary>A session that can tell a slot's original trainer quickly (the National Pokédex asks for every slot).</summary>
+public interface IOriginalTrainerSource
+{
+    /// <summary>The OT's name, trainer ID and secret ID; null for an empty slot or one without an OT.</summary>
+    (string Name, int Tid, int Sid)? OriginalTrainerOf(int box, int slot);
+}
+
 /// <summary>Who told the National Pokédex about a species: one playthrough, or the Bank.</summary>
 /// <param name="Id">The playthrough's key (see <see cref="NationalDex.GameKey"/>), or <see cref="NationalDex.BankId"/>.</param>
 /// <param name="Label">The game as the shelf names it ("HeartGold").</param>
@@ -112,6 +162,9 @@ public sealed class NationalDexGame
     public Dictionary<int, long> Caught { get; set; } = [];
     public Dictionary<int, long> Forms { get; set; } = [];
 
+    /// <summary>For each original trainer (<see cref="NationalDex.TrainerKey"/>), when each species was first held with that OT.</summary>
+    public Dictionary<string, Dictionary<int, long>> Trainers { get; set; } = [];
+
     public bool IsBank => Id == NationalDex.BankId;
 
     /// <summary>Pokémon HOME: like the Bank, a place Pokémon are kept, not a game played.</summary>
@@ -127,6 +180,22 @@ public sealed class NationalDexBook
     public int Version { get; set; } = 1;
     public List<NationalDexGame> Games { get; set; } = [];
     public List<string> Excluded { get; set; } = [];
+
+    /// <summary>The OTs the player said are theirs (<see cref="NationalDex.TrainerKey"/>); null until they choose
+    /// (until then <see cref="NationalDex.MyTrainers"/> takes the trainers of their own games).</summary>
+    public List<string>? MyTrainers { get; set; }
+
+    /// <summary>When <see cref="MyTrainers"/> was chosen (unix seconds): the latest choice wins between devices.</summary>
+    public long MyTrainersChosen { get; set; }
+}
+
+/// <summary>One original trainer found in the National Pokédex, for the "your OTs" list.</summary>
+/// <param name="Key">See <see cref="NationalDex.TrainerKey"/>.</param>
+/// <param name="Species">How many species were held with this OT.</param>
+public sealed record NationalDexTrainer(string Key, string Name, int Tid, int Sid, int Species, bool Mine)
+{
+    /// <summary>"ASH · 12345", with the six-digit ID of the newer games beside it when the trainer has a secret ID.</summary>
+    public string Label => Sid == 0 ? $"{Name} · {Tid:00000}" : $"{Name} · {Tid:00000} ({((uint)(Sid << 16 | Tid)) % 1_000_000:000000})";
 }
 
 public enum NationalDexState { Missing, Seen, Caught }
@@ -216,6 +285,11 @@ public static class NationalDex
             changed |= game.Caught.TryAdd(species, at);
         }
         foreach (var key in digest.Forms) changed |= game.Forms.TryAdd(key, at);
+        foreach (var (trainer, held) in digest.TrainerSpecies())
+        {
+            if (!game.Trainers.TryGetValue(trainer, out var species)) game.Trainers[trainer] = species = [];
+            foreach (var id in held) changed |= species.TryAdd(id, at);
+        }
         if (changed) game.LastRead = at;
         return changed;
     }
@@ -267,9 +341,24 @@ public static class NationalDex
             changed |= Earliest(mine.Seen, theirs.Seen);
             changed |= Earliest(mine.Caught, theirs.Caught);
             changed |= Earliest(mine.Forms, theirs.Forms);
+            foreach (var (trainer, held) in theirs.Trainers ?? [])
+            {
+                if (string.IsNullOrEmpty(trainer)) continue;
+                if (!mine.Trainers.TryGetValue(trainer, out var species)) mine.Trainers[trainer] = species = [];
+                changed |= Earliest(species, held);
+            }
             foreach (var species in mine.Caught.Keys) changed |= mine.Seen.TryAdd(species, mine.Caught[species]);
             if (theirs.FirstRead > 0 && (mine.FirstRead == 0 || theirs.FirstRead < mine.FirstRead)) { mine.FirstRead = theirs.FirstRead; changed = true; }
             if (theirs.LastRead > mine.LastRead) { mine.LastRead = theirs.LastRead; changed = true; }
+        }
+        // The OTs chosen last, on whichever device; a tie settles on the same list both ways.
+        if (other.MyTrainers is { } chosen && (other.MyTrainersChosen > into.MyTrainersChosen
+            || (other.MyTrainersChosen == into.MyTrainersChosen && into.MyTrainers is { } mineChosen
+                && string.CompareOrdinal(string.Join('\n', chosen.Order(StringComparer.Ordinal)), string.Join('\n', mineChosen.Order(StringComparer.Ordinal))) < 0)))
+        {
+            into.MyTrainers = [.. chosen];
+            into.MyTrainersChosen = other.MyTrainersChosen;
+            changed = true;
         }
         return changed;
     }
@@ -292,11 +381,14 @@ public static class NationalDex
         {
             Version = book.Version,
             Excluded = [.. book.Excluded.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+            MyTrainers = book.MyTrainers is { } mine ? [.. mine.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)] : null,
+            MyTrainersChosen = book.MyTrainersChosen,
             Games = [.. book.Games.OrderBy(g => g.Id, StringComparer.Ordinal).Select(g => new NationalDexGame
             {
                 Id = g.Id, Label = g.Label, Trainer = g.Trainer, Generation = g.Generation,
                 FirstRead = g.FirstRead, LastRead = g.LastRead,
                 Seen = Sorted(g.Seen), Caught = Sorted(g.Caught), Forms = Sorted(g.Forms),
+                Trainers = g.Trainers.OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary(p => p.Key, p => Sorted(p.Value), StringComparer.Ordinal),
             })],
         };
     }
@@ -318,11 +410,20 @@ public static class NationalDex
     /// "First" is the earliest recording; games recorded at the same moment (the first scan reads
     /// them all at once) are ordered oldest generation first, as a Gen I to IX challenge plays them.
     /// </summary>
-    public static NationalDexReport Compute(NationalDexBook book, IEnumerable<int> species)
+    /// <remarks>
+    /// With <paramref name="yoursOnly"/>, a species counts as caught only where a Pokémon of it was held
+    /// with one of your OTs (<see cref="MyTrainers"/>); what the games saw still counts as seen.
+    /// </remarks>
+    public static NationalDexReport Compute(NationalDexBook book, IEnumerable<int> species, bool yoursOnly = false)
     {
         ArgumentNullException.ThrowIfNull(book);
         ArgumentNullException.ThrowIfNull(species);
         var games = book.Games.Where(g => !book.Excluded.Contains(g.Id, StringComparer.Ordinal)).ToList();
+        if (yoursOnly)
+        {
+            var mine = MyTrainers(book);
+            games = [.. games.Select(g => YoursOnly(g, mine))];
+        }
         var formsOf = games.SelectMany(g => g.Forms.Keys).Distinct()
             .ToLookup(SaveDexDigest.SpeciesOfKey, SaveDexDigest.FormOfKey);
         var entries = new List<NationalDexEntry>();
@@ -352,6 +453,84 @@ public static class NationalDex
             .Select(g => new NationalDexSegment(g.Key, g.Count(e => e.State != NationalDexState.Missing), g.Count(e => e.State == NationalDexState.Caught), g.Count()))
             .ToList();
         return new NationalDexReport(entries, segments);
+    }
+
+    /// <summary>A game's record with only what your OTs caught counted as caught (seen stays as the game saw it).</summary>
+    private static NationalDexGame YoursOnly(NationalDexGame game, IReadOnlySet<string> mine)
+    {
+        var caught = new Dictionary<int, long>();
+        foreach (var (trainer, held) in game.Trainers)
+        {
+            if (!mine.Contains(trainer)) continue;
+            foreach (var (id, at) in held)
+                if (!caught.TryGetValue(id, out var known) || at < known) caught[id] = at;
+        }
+        var seen = new Dictionary<int, long>(game.Seen);
+        foreach (var (id, at) in caught) seen.TryAdd(id, at);
+        return new NationalDexGame
+        {
+            Id = game.Id, Label = game.Label, Trainer = game.Trainer, Generation = game.Generation,
+            FirstRead = game.FirstRead, LastRead = game.LastRead, Seen = seen, Caught = caught, Forms = game.Forms, Trainers = game.Trainers,
+        };
+    }
+
+    /// <summary>The key of an original trainer: their name, trainer ID and secret ID (0 where the game has none).</summary>
+    public static string TrainerKey(string name, int tid, int sid) => $"{name.Trim()}|{tid}|{sid}";
+
+    /// <summary>A <see cref="TrainerKey"/> in its parts; null when it is not one.</summary>
+    public static (string Name, int Tid, int Sid)? TrainerParts(string key)
+    {
+        var last = key.LastIndexOf('|');
+        var middle = last > 0 ? key.LastIndexOf('|', last - 1) : -1;
+        if (middle < 0 || !int.TryParse(key.AsSpan(middle + 1, last - middle - 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var tid)
+            || !int.TryParse(key.AsSpan(last + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var sid)) return null;
+        return (key[..middle], tid, sid);
+    }
+
+    /// <summary>
+    /// The OTs that count as yours: the ones you chose, or until you choose, every OT whose name and
+    /// trainer ID are those of one of your games' trainers.
+    /// </summary>
+    public static IReadOnlySet<string> MyTrainers(NationalDexBook book)
+    {
+        ArgumentNullException.ThrowIfNull(book);
+        if (book.MyTrainers is { } chosen) return new HashSet<string>(chosen, StringComparer.Ordinal);
+        var players = book.Games.Where(g => !g.IsStorage && g.Trainer.Length > 0 && GameTid(g.Id) is not null)
+            .Select(g => (Name: g.Trainer.Trim(), Tid: GameTid(g.Id)!.Value)).ToHashSet();
+        return book.Games.SelectMany(g => g.Trainers.Keys).Distinct(StringComparer.Ordinal)
+            .Where(key => TrainerParts(key) is { } ot && players.Contains((ot.Name, ot.Tid)))
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>The trainer ID in a game's key ("g4|Lyra|42"); null for a game keyed by its file.</summary>
+    private static int? GameTid(string id) =>
+        id.StartsWith('g') && id.LastIndexOf('|') is var at and > 0
+        && int.TryParse(id.AsSpan(at + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var tid) ? tid : null;
+
+    /// <summary>Every OT the dex has seen a Pokémon of, most species first, each marked when it is yours.</summary>
+    public static IReadOnlyList<NationalDexTrainer> Trainers(NationalDexBook book)
+    {
+        ArgumentNullException.ThrowIfNull(book);
+        var mine = MyTrainers(book);
+        return [.. book.Games.Where(g => !book.Excluded.Contains(g.Id, StringComparer.Ordinal))
+            .SelectMany(g => g.Trainers)
+            .GroupBy(p => p.Key, StringComparer.Ordinal)
+            .Select(group => (Key: group.Key, Parts: TrainerParts(group.Key), Count: group.SelectMany(p => p.Value.Keys).Distinct().Count()))
+            .Where(t => t.Parts is not null)
+            .Select(t => new NationalDexTrainer(t.Key, t.Parts!.Value.Name, t.Parts.Value.Tid, t.Parts.Value.Sid, t.Count, mine.Contains(t.Key)))
+            .OrderByDescending(t => t.Mine).ThenByDescending(t => t.Species).ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>Marks one OT as yours or not (the list then stands as chosen, on every device).</summary>
+    public static bool SetMine(NationalDexBook book, string key, bool mine, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(book);
+        var chosen = MyTrainers(book).ToHashSet(StringComparer.Ordinal);
+        var changed = mine ? chosen.Add(key) : chosen.Remove(key);
+        if (!changed && book.MyTrainers is not null) return false;
+        book.MyTrainers = [.. chosen.Order(StringComparer.Ordinal)];
+        book.MyTrainersChosen = Math.Max(now.ToUnixTimeSeconds(), book.MyTrainersChosen + 1);
+        return true;
     }
 
     private static bool Earlier(long at, NationalDexGame game, NationalDexFirst? best)

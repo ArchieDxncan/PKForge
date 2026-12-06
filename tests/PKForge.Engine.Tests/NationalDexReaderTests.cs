@@ -49,6 +49,23 @@ public sealed class NationalDexReaderTests
         Assert.Equal(scanned.SeenSpecies(), opened.SeenSpecies());
         Assert.Equal(scanned.CaughtSpecies(), opened.CaughtSpecies());
         Assert.Equal(scanned.Forms, opened.Forms);
+        Assert.Equal(scanned.Trainers, opened.Trainers);
+    }
+
+    [Fact]
+    public void Held_Pokemon_are_recorded_under_their_OT()
+    {
+        var save = Sample(GameVersion.X);
+        var traded = new PK6 { Species = (ushort)Species.Mewtwo, CurrentLevel = 70, OriginalTrainerName = "BLUE", TID16 = 777, SID16 = 3 };
+        save.SetBoxSlotAtIndex(traded, 0, 1);
+
+        var digest = NationalDexReader.FromSave(save)!;
+        using var session = new SaveEngineSession(save, null);
+        var opened = SaveDexDigest.Read(session);
+
+        var blue = NationalDex.TrainerKey("BLUE", 777, 3);
+        Assert.Equal([150], digest.TrainerSpecies().Single(t => t.Trainer == blue).Species);
+        Assert.Equal(digest.Trainers, opened.Trainers);
     }
 
     [Fact]

@@ -456,7 +456,7 @@ public abstract class EmulatorScanner(ISaveEngine engine) : IIncrementalEmulator
     {
         // Detection support can expand between releases. Keep cached negative
         // results versioned so a newly supported save is always retried once.
-        private const string Key = "scan_cache_v9"; // v9: each save carries its Pokédex for the National Pokédex (v8 entries had none)
+        private const string Key = "scan_cache_v10"; // v10: the Pokédex also carries each held Pokémon's OT (v9 had none); v9: the Pokédex itself
         private const int MaxEntries = 512;
         private static Dictionary<string, CacheEntry>? _entries;
         private static readonly Lock Gate = new();
