@@ -29,7 +29,7 @@ public static class CobblemonMenu
                 Detail: $"On {c.Device}, from Google Drive · {c.Modified.ToLocalTime():MMM d, HH:mm}")));
             options.Add(new("Add…", IconPath: "create"));
             if (entries.Count > 0) options.Add(new("Manage…", IconPath: "rename"));
-            var choice = await PadMenu.ShowAsync(host, "Cobblemon",
+            var choice = await PadMenu.ShowAsync(host, "Cobblemon Transporter 2",
                 entries.Count == 0 ? "Add a Cobblemon world to move its Pokémon to and from your games." : "Close Minecraft before saving.",
                 [.. options]);
             if (choice is null) return null;

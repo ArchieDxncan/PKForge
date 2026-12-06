@@ -52,12 +52,12 @@ public static class HomeTrackerMenu
             }
             options.Add(service.DumpFolderName is { } folder
                 ? new($"Import dumps ({folder})", IconPath: "import")
-                : new("Link the HOME dump folder…", IconPath: "folder"));
+                : new("Link the HOME-Live-Plugin dump folder…", IconPath: "folder"));
             options.Add(new("Read HOME from the Switch…", IconPath: "download", Detail: "Needs sys-botbase, with HOME open."));
             if (service.DumpFolderName is not null) options.Add(new("Unlink the dump folder", IconPath: "unlink"));
             options.Add(new("How it works", IconPath: "info"));
 
-            var choice = await PadMenu.ShowAsync(host, "Pokémon HOME", message, [.. options]);
+            var choice = await PadMenu.ShowAsync(host, "HOME Live", message, [.. options]);
             if (choice is null) return;
             if (choice.StartsWith("Changed in game", StringComparison.Ordinal))
                 await ListAsync(host, "Changed in game", statuses.Where(s => s.State == HomeLinkState.ChangedInGame).Select(s => s.Link.Tracker), status);
@@ -76,13 +76,13 @@ public static class HomeTrackerMenu
             }
             else if (choice == "Check games now") await CheckAsync(host, status);
             else if (choice.StartsWith("Import dumps", StringComparison.Ordinal)) await ImportAsync(host, status);
-            else if (choice == "Link the HOME dump folder…")
+            else if (choice == "Link the HOME-Live-Plugin dump folder…")
             {
                 if (await service.LinkDumpFolderAsync()) await ImportAsync(host, status);
             }
             else if (choice == "Read HOME from the Switch…") await ReadSwitchAsync(host, status);
             else if (choice == "Unlink the dump folder") service.UnlinkDumpFolder();
-            else if (choice == "How it works") await PadMenu.ShowAsync(host, "HOME tracking", Explanation, "OK");
+            else if (choice == "How it works") await PadMenu.ShowAsync(host, "HOME Live", Explanation, "OK");
         }
     }
 
@@ -107,17 +107,17 @@ public static class HomeTrackerMenu
             new($"Not in HOME yet ({service.NotInHome.Count})", IconPath: "inbox"),
             new("Check games now", IconPath: "refresh"),
             new("Read HOME from the Switch…", IconPath: "download"),
-            service.DumpFolderName is { } folder ? new($"Import dumps ({folder})", IconPath: "import") : new("Link the HOME dump folder…", IconPath: "folder"),
+            service.DumpFolderName is { } folder ? new($"Import dumps ({folder})", IconPath: "import") : new("Link the HOME-Live-Plugin dump folder…", IconPath: "folder"),
             new("How it works", IconPath: "info"),
         };
-        var choice = await PadMenu.ShowAsync(host, "HOME", null, [.. options]);
+        var choice = await PadMenu.ShowAsync(host, "HOME Live", null, [.. options]);
         if (choice is null) return;
         if (choice == "Changes") await ChangesAsync(host, status);
         else if (choice.StartsWith("Not in HOME yet", StringComparison.Ordinal)) await NotInHomeAsync(host, status);
         else if (choice == "Check games now") await CheckAsync(host, status);
         else if (choice == "Read HOME from the Switch…") await ReadSwitchAsync(host, status);
-        else if (choice.StartsWith("Import dumps", StringComparison.Ordinal) || choice == "Link the HOME dump folder…") await ImportOrLinkAsync(host, status);
-        else if (choice == "How it works") await PadMenu.ShowAsync(host, "HOME tracking", Explanation, "OK");
+        else if (choice.StartsWith("Import dumps", StringComparison.Ordinal) || choice == "Link the HOME-Live-Plugin dump folder…") await ImportOrLinkAsync(host, status);
+        else if (choice == "How it works") await PadMenu.ShowAsync(host, "HOME Live", Explanation, "OK");
     }
 
     /// <summary>The lists that need the player: each copy behind the other, both changed, to confirm.</summary>
