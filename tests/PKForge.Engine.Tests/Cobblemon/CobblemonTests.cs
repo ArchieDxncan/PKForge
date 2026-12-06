@@ -268,6 +268,39 @@ public sealed class CobblemonTests(ITestOutputHelper output)
         Assert.NotNull(original);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // as the app does it: the save written without it, and opened again
+    public void A_Cobblemon_catch_back_from_Y_is_still_from_Cobblemon(bool reopened)
+    {
+        CobblemonOriginals.Store = new InMemoryCobblemonOriginals();
+        var save = new SAVCobblemon(SavePack(null, "harvey-pc.dat"));
+        var (box, slot) = Enumerable.Range(0, save.BoxCount).SelectMany(b => Enumerable.Range(0, save.BoxSlotCount).Select(s => (b, s)))
+            .First(p => save.GetBoxSlotAtIndex(p.b, p.s) is { Species: > 0 and <= 721 } pk && CobblemonConverter.IsCobblemonCatch(pk));
+        var caught = save.GetBoxSlotAtIndex(box, slot);
+        var before = CobblemonConverter.ToPkm(save.CobblemonAt(box, slot)!)!;
+
+        // To Y, which cannot hold Cobblemon as an origin: there it is from Y, met in a link trade.
+        var y = BlankSaveFile.Get(GameVersion.Y, "Archie", LanguageID.English);
+        var inY = CrossFormatConverter.Convert(caught, y, out _)!.Entity;
+        Assert.Equal(GameVersion.Y, inY.Version);
+        save.SetBoxSlotAtIndex(save.BlankPKM, box, slot);
+        if (reopened) save = new SAVCobblemon(CobblemonPack.Read(save.Write().Span));
+
+        // Back to Cobblemon, in another slot.
+        var back = CrossFormatConverter.Convert(inY, save, out _)!.Entity;
+        var free = Enumerable.Range(0, save.BoxSlotCount).First(s => s != slot && save.GetBoxSlotAtIndex(box, s).Species == 0);
+        save.SetBoxSlotAtIndex(back, box, free);
+        var mon = Nbt.Read(CobblemonPack.Read(save.Write().Span).File(CobblemonPackFile.Pc)!.Bytes)
+            .GetCompound($"Box{box}")!.GetCompound($"Slot{free}")!;
+
+        var after = CobblemonConverter.ToPkm(mon)!;
+        Assert.Equal(before.Version, after.Version);
+        Assert.True(CobblemonConverter.IsCobblemonCatch(after));
+        Assert.NotEqual("Y", mon.GetCompound("PersistentData")?.GetString("OriginGame"));
+        Assert.Equal((before.MetLevel, before.MetDate), (after.MetLevel, after.MetDate));
+    }
+
     [Fact]
     public void A_Pokemon_never_in_Cobblemon_goes_in_and_comes_out_the_same()
     {

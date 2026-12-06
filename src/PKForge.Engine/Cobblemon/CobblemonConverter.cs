@@ -230,6 +230,23 @@ public static class CobblemonConverter
         biome.StartsWith("minecraft:", StringComparison.Ordinal) && biome.Length > "minecraft:".Length
         && biome["minecraft:".Length..].All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_' or '/' or '.' or '-');
 
+    /// <summary>
+    /// A Pokémon back in Cobblemon from a game keeps the origin Cobblemon kept for it: its origin game,
+    /// where, when and at what level it was met, and its egg. The same Pokémon has only one origin; a
+    /// different one comes from a game that could not hold it (a Cobblemon catch in X or Y is "from Y",
+    /// met in a link trade) and is never written back over the real one.
+    /// </summary>
+    public static void KeepOrigin(PKM pk, NbtCompound original, CobblemonNames? names = null)
+    {
+        if (ToPkm(original, names) is not { } was) return;
+        pk.Version = was.Version;
+        pk.MetLocation = was.MetLocation;
+        pk.MetLevel = was.MetLevel;
+        pk.MetDate = was.MetDate;
+        pk.EggLocation = was.EggLocation;
+        pk.EggMetDate = was.EggMetDate;
+    }
+
     private static void ReadMet(NbtCompound mon, PKM pk, NbtCompound? record, GameVersion? origin)
     {
         if (origin is { } game && record is not null)

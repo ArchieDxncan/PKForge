@@ -238,7 +238,9 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
         // As it was read: the compound itself, untouched.
         if (_loaded[index] is { } loaded && _source[index] is { } source && span.SequenceEqual(loaded))
             return (source, pk);
-        var template = Template(index, pk);
+        var (template, arrived) = Template(index, pk);
+        // Arrived in this slot (from a game, or another slot): where it came from is as Cobblemon kept it (see KeepOrigin).
+        if (arrived && template is not null) CobblemonConverter.KeepOrigin(pk, template, Names);
         var mon = CobblemonConverter.ToCobblemon(pk, template, _layout.DataVersion);
         CobblemonOriginals.Store.Keep(pk.EncryptionConstant, pk.PID, mon);
         return (mon, pk);
@@ -266,22 +268,22 @@ public sealed class SAVCobblemon : SaveFile, IBoxDetailName
     }
 
     /// <summary>The compound a changed Pokémon starts from: its own slot's while it is the same Pokémon,
-    /// else the one kept when it last left Cobblemon.</summary>
-    private NbtCompound? Template(int index, PKM pk)
+    /// else the one kept when it last left Cobblemon. <c>Arrived</c>: the compound is not this slot's own.</summary>
+    private (NbtCompound? Template, bool Arrived) Template(int index, PKM pk)
     {
         if (_source[index] is { } source && _loaded[index] is { } loaded)
         {
             var before = Decrypted(loaded);
-            if (before.EncryptionConstant == pk.EncryptionConstant && before.PID == pk.PID) return source;
+            if (before.EncryptionConstant == pk.EncryptionConstant && before.PID == pk.PID) return (source, false);
         }
         // A Pokémon that moved between slots of this entry.
         for (var i = 0; i < _source.Length; i++)
         {
             if (_source[i] is not { } other || _loaded[i] is not { } bytes) continue;
             var was = Decrypted(bytes);
-            if (was.EncryptionConstant == pk.EncryptionConstant && was.PID == pk.PID) return other;
+            if (was.EncryptionConstant == pk.EncryptionConstant && was.PID == pk.PID) return (other, true);
         }
-        return CobblemonOriginals.Find(pk);
+        return CobblemonOriginals.Find(pk) is { } kept ? (kept, true) : (null, false);
     }
 
     /// <summary>
