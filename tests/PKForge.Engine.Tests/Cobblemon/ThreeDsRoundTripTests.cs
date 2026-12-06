@@ -114,9 +114,13 @@ public sealed class ThreeDsRoundTripTests
         Assert.NotNull(TransferCompatibility.ExplainRefusal(bytes, "It", snapshot.Format, snapshot.Generation, "World", "PK7"));
         Assert.Null(TransferCompatibility.ExplainRefusal(bytes, "It", snapshot, "World", "PK7"));
 
+        // Pokémon History is not asked: Cobblemon is no Scarlet, to restore a Scarlet copy into.
+        var historyAsked = false;
+        ((SaveEngineSession)session).HistorySource = () => { historyAsked = true; return null; };
         var empty = snapshot.Slots.First(s => s.Box >= 0 && s.Species is null);
         var landed = ((SaveEngineSession)session).ImportSlotWithReport(empty.Box, empty.Slot, bytes, out var refusal, "PK7");
         Assert.True(landed is not null, refusal);
         Assert.Equal(pk.Species, landed!.Entity.Species);
+        Assert.False(historyAsked);
     }
 }

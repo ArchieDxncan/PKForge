@@ -35,11 +35,18 @@ public static class BankHomeForms
         On && Get(entry, original) is { } form ? (form.Data, form.Format, true) : (original, entry.Info.Format, false);
 
     /// <summary>What a game gets of <paramref name="entry"/>: a Switch game its HOME form (its tracker,
-    /// ribbons and marks with it), any other game its own bytes, exactly as they came in.</summary>
-    public static (byte[] Data, string? Format) ForGame(BankEntry entry, byte[] original, int generation, string gameLabel) =>
-        On && ShelfFilter.ConsoleOf(generation, gameLabel) == "Switch" && Get(entry, original) is { } form
+    /// ribbons and marks with it), any other game its own bytes, exactly as they came in. A Cobblemon
+    /// world reads as generation 9 but is no HOME game: it gets the Pokémon's own bytes, so nothing a
+    /// Switch game's form changes (moves, a restored Scarlet copy) reaches Minecraft.
+    /// <paramref name="documentId"/> is the target's; null means the open save.</summary>
+    public static (byte[] Data, string? Format) ForGame(BankEntry entry, byte[] original, int generation, string gameLabel, string? documentId = null) =>
+        On && ShelfFilter.ConsoleOf(generation, gameLabel) == "Switch" && !IsCobblemon(documentId) && Get(entry, original) is { } form
             ? (form.Data, form.Format)
             : (original, entry.Info.Format);
+
+    private static bool IsCobblemon(string? documentId) =>
+        PKForge.Engine.Cobblemon.CobblemonSaveStore.IsEntry(documentId
+            ?? IPlatformApplication.Current?.Services.GetService<ISaveSessionService>()?.Current?.Document.DocumentId ?? "");
 
     /// <summary>True when the entry is synced with HOME and was last shown in that HOME form, different
     /// from its own bytes (from memory only: a painter asks it on every frame). A Pokémon not in

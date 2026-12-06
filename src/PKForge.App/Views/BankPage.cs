@@ -1446,12 +1446,12 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         if (picked is not { } destinationPick) return;
 
         // A Switch game gets each one's HOME form; an older game their exact bytes.
-        var (generation, label) = destinationPick.Other is { } other
-            ? (other.Generation, other.GameLabel)
-            : (_boxViewModel.Save?.Generation ?? 0, _boxViewModel.ConnectedName ?? "");
+        var (generation, label, document) = destinationPick.Other is { } other
+            ? (other.Generation, other.GameLabel, other.DocumentId)
+            : (_boxViewModel.Save?.Generation ?? 0, _boxViewModel.ConnectedName ?? "", (string?)null);
         var items = selection.Select(e =>
         {
-            var (data, format) = Services.BankHomeForms.ForGame(e, _bank.GetData(e.Id), generation, label);
+            var (data, format) = Services.BankHomeForms.ForGame(e, _bank.GetData(e.Id), generation, label, document);
             return new PKForge.Engine.TransferItem(data, format, e.Info.Nickname);
         }).ToArray();
         var ids = selection.Select(e => e.Id).ToArray();
@@ -2057,7 +2057,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         var nickname = entry.Info.Nickname;
         // A Switch game gets its HOME form; an older game its exact bytes.
         var (bytes, format) = destination.Other is { } other
-            ? Services.BankHomeForms.ForGame(entry, _bank.GetData(entry.Id), other.Generation, other.GameLabel)
+            ? Services.BankHomeForms.ForGame(entry, _bank.GetData(entry.Id), other.Generation, other.GameLabel, other.DocumentId)
             : Services.BankHomeForms.ForGame(entry, _bank.GetData(entry.Id), _boxViewModel.Save?.Generation ?? 0, _boxViewModel.ConnectedName ?? "");
         var leaving = PortalSources([entry]);
 

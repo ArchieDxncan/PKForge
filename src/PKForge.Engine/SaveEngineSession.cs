@@ -1678,7 +1678,9 @@ public sealed class SaveEngineSession : ISaveEngineSession
         }
         HistoryTripPlan? trip = null;
         // What a hack's record was read into is no copy it ever was: history has nothing to keep of it.
-        if (traveler?.Hack is null && HistorySource?.Invoke() is { } history)
+        // Cobblemon reads as Scarlet/Violet's format but is no Scarlet: a Scarlet copy is not restored
+        // there, nor is the Cobblemon one kept as Scarlet's (Cobblemon keeps its own, CobblemonOriginals).
+        if (traveler?.Hack is null && _save is not Cobblemon.SAVCobblemon && HistorySource?.Invoke() is { } history)
             (conversion, trip) = PokemonHistoryService.Apply(history, imported, conversion, _save);
         if (conversion.Backwards && !allowBackwards)
         {

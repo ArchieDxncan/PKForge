@@ -18,11 +18,12 @@ public static class TransferPreviewPrompt
     private const string DontAsk = "Send, don't ask again";
 
     /// <summary>
-    /// True (the default) when a send to an older game shows its preview and warnings first.
-    /// Off, a backwards transfer goes ahead without them (the send's own "Move to…?" still asks).
-    /// Settings › Editing turns it back on.
+    /// True (the default) when a send with something to say (a move back to an older game, what it
+    /// loses, what Pokémon History brought back) shows its preview and warnings first. Off, every
+    /// transfer goes ahead without them (the send's own "Move to…?" still asks). Settings › Editing
+    /// turns it back on.
     /// </summary>
-    public static bool WarnForOlderGames
+    public static bool WarnBeforeTransfers
     {
         get => Preferences.Default.Get(WarnOlderKey, true);
         set => Preferences.Default.Set(WarnOlderKey, value);
@@ -44,7 +45,7 @@ public static class TransferPreviewPrompt
         }
 
         var detail = preview.Preview;
-        if (detail.Backwards && !WarnForOlderGames) return true;
+        if (!WarnBeforeTransfers) return true;
         var lines = new List<string> { $"{nickname} → {targetLabel}", string.Empty, detail.Verdict };
         if (detail.Warnings.Count > 0)
         {
@@ -64,11 +65,11 @@ public static class TransferPreviewPrompt
         }
         var risky = detail.Legality == TransferLegality.Illegal || detail.Backwards;
         var send = risky ? "Send anyway" : "Send";
-        string[] options = detail.Backwards ? [send, DontAsk, "Cancel"] : [send, "Cancel"];
+        string[] options = [send, DontAsk, "Cancel"];
         var choice = await PadMenu.ShowAsync(host, "Transfer preview", string.Join('\n', lines), options);
         if (choice == DontAsk)
         {
-            WarnForOlderGames = false;
+            WarnBeforeTransfers = false;
             return true;
         }
         return choice == send;
