@@ -172,7 +172,7 @@ public sealed class DexModesPage : IPadPagingHandler
     private static async Task<NationalDexBook> ReadBookAsync()
     {
         if (IPlatformApplication.Current?.Services.GetService<NationalDexService>() is not { } natdex) return new NationalDexBook();
-        natdex.ObserveBank();
+        natdex.ObserveStorage();
         await natdex.WhenIdle();
         return natdex.Store.Read();
     }
@@ -441,13 +441,14 @@ public sealed class DexModesPage : IPadPagingHandler
             if (n.FirstSeen is { } seen && (n.FirstCaught is not { } c || c.Game != seen.Game || c.At != seen.At))
                 rows.Add(new("First seen", $"{Game(seen.Game)} · {When(seen.At)}"));
             if (n.FirstCaught is { } caught) rows.Add(new("First caught", $"{Game(caught.Game)} · {When(caught.At)}"));
-            var games = n.Sightings.Where(s => !s.Game.IsBank).ToList();
+            var games = n.Sightings.Where(s => !s.Game.IsStorage).ToList();
             var shown = rows.Count == 1 ? 2 : 1;
             foreach (var sighting in games.Take(shown))
                 rows.Add(new(NationalDex.Describe(sighting.Game), sighting.Caught ? "caught" : "seen"));
             var also = new List<string>();
             if (games.Count > shown) also.Add(games.Count - shown == 1 ? "1 more game" : $"{games.Count - shown} more games");
             if (n.EverInBank) also.Add("the Bank");
+            if (n.EverInHome) also.Add("HOME");
             if (n.Forms.Count > 0) also.Add(n.Forms.Count == 1 ? "1 other form" : $"{n.Forms.Count} other forms");
             if (also.Count > 0) rows.Add(new("Also", string.Join(", ", also)));
             return rows;
@@ -608,7 +609,7 @@ public sealed class DexModesPage : IPadPagingHandler
         ("X", "Mode", () => OnPadButton(PadButton.X)),
         ("B", "Done", () => OnPadButton(PadButton.B)));
 
-    private static string Game(NationalDexGame game) => game.IsBank ? "Bank" : game.Label.Length > 0 ? game.Label : "a game";
+    private static string Game(NationalDexGame game) => game.IsBank ? "Bank" : game.IsHome ? "HOME" : game.Label.Length > 0 ? game.Label : "a game";
 
     private static string When(DateTimeOffset at) => at.ToLocalTime().ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
 
@@ -622,12 +623,13 @@ public sealed class DexModesPage : IPadPagingHandler
         _router?.Remove(this);
         try
         {
-            var games = _book.Games.OrderBy(g => g.IsBank ? 1 : 0).ThenBy(g => g.Generation).ThenBy(g => g.Label, StringComparer.OrdinalIgnoreCase).ToList();
+            var games = _book.Games.OrderBy(g => g.IsBank ? 2 : g.IsHome ? 1 : 0).ThenBy(g => g.Generation).ThenBy(g => g.Label, StringComparer.OrdinalIgnoreCase).ToList();
             var options = games.Select(g =>
             {
                 var (seen, caught) = NationalDex.Tally(g);
                 return new PadOption(NationalDex.Describe(g), Detail: g.IsBank
                     ? $"{caught} species ever held in the Bank"
+                    : g.IsHome ? $"{caught} species ever held in HOME"
                     : $"Gen {Romans[Math.Clamp(g.Generation, 0, 9)]} · {seen} seen · {caught} caught");
             }).ToList();
             var leftOut = _book.Excluded.Count;
@@ -712,7 +714,7 @@ public sealed class DexModesPage : IPadPagingHandler
             title = _generation == 0 ? $"National dex · {_national.Caught}/{_national.Total}" : $"National dex · Gen {Romans[_generation]} · {segment?.Caught}/{segment?.Total}";
             tabs = [.. Romans.Select((r, g) => (r, g == 0 ? $"{_national.Caught}/{_national.Total}"
                 : _national.Segments.FirstOrDefault(s => s.Generation == g) is { } s ? $"{s.Caught}/{s.Total}" : ""))];
-            var games = _book.Games.Count(g => !g.IsBank);
+            var games = _book.Games.Count(g => !g.IsStorage);
             progress = $"Seen {_national.Seen} · caught {_national.Caught} · {games} {(games == 1 ? "game" : "games")}" + (_shown == Shown.All ? "" : $" · {Label(_shown).ToLowerInvariant()}");
         }
         else if (_mode == Mode.Origin)
@@ -774,11 +776,11 @@ public sealed class DexModesPage : IPadPagingHandler
         {
             number = nat.Species;
             name = Name(nat.Species, 0, "");
-            var games = nat.Sightings.Count(s => !s.Game.IsBank);
-            var caughtIn = nat.Sightings.Count(s => s.Caught && !s.Game.IsBank);
+            var games = nat.Sightings.Count(s => !s.Game.IsStorage);
+            var caughtIn = nat.Sightings.Count(s => s.Caught && !s.Game.IsStorage);
             line = nat.State switch
             {
-                NationalDexState.Caught => caughtIn > 0 ? $"Caught in {caughtIn} of your games · seen in {games}" : "Caught: held in the Bank",
+                NationalDexState.Caught => caughtIn > 0 ? $"Caught in {caughtIn} of your games · seen in {games}" : nat.EverInBank ? "Caught: held in the Bank" : "Caught: held in HOME",
                 NationalDexState.Seen => $"Seen in {games} of your games · never caught",
                 _ => $"Generation {Romans[nat.Generation]} species · not seen yet",
             };

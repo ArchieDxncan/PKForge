@@ -113,6 +113,12 @@ public sealed class NationalDexGame
     public Dictionary<int, long> Forms { get; set; } = [];
 
     public bool IsBank => Id == NationalDex.BankId;
+
+    /// <summary>Pokémon HOME: like the Bank, a place Pokémon are kept, not a game played.</summary>
+    public bool IsHome => Id == NationalDex.HomeId;
+
+    /// <summary>The Bank or HOME: it counts what it holds as caught, but is not one of "your games".</summary>
+    public bool IsStorage => IsBank || IsHome;
 }
 
 /// <summary>The persisted National Pokédex: every playthrough read so far, and the ones the player left out.</summary>
@@ -142,7 +148,8 @@ public sealed record NationalDexEntry(
     NationalDexFirst? FirstCaught,
     IReadOnlyList<NationalDexSighting> Sightings,
     IReadOnlyList<int> Forms,
-    bool EverInBank);
+    bool EverInBank,
+    bool EverInHome = false);
 
 /// <summary>One generation's count.</summary>
 public sealed record NationalDexSegment(int Generation, int Seen, int Caught, int Total);
@@ -164,6 +171,9 @@ public sealed record NationalDexReport(IReadOnlyList<NationalDexEntry> Entries, 
 public static class NationalDex
 {
     public const string BankId = "bank";
+
+    /// <summary>The id of Pokémon HOME's Pokémon, as PKForge last read them.</summary>
+    public const string HomeId = "home";
 
     /// <summary>
     /// The key of a playthrough: the generation, trainer name and ID, so the same game read from
@@ -321,7 +331,7 @@ public static class NationalDex
             var sightings = new List<NationalDexSighting>();
             NationalDexFirst? firstSeen = null, firstCaught = null;
             var forms = new SortedSet<int>(formsOf[id]);
-            var inBank = false;
+            bool inBank = false, inHome = false;
             foreach (var game in games)
             {
                 var caught = game.Caught.TryGetValue(id, out var caughtAt);
@@ -329,13 +339,14 @@ public static class NationalDex
                 if (!seen) continue;
                 if (!game.Seen.ContainsKey(id)) seenAt = caughtAt;
                 if (game.IsBank) inBank = true;
+                if (game.IsHome) inHome = true;
                 sightings.Add(new NationalDexSighting(game, caught, DateTimeOffset.FromUnixTimeSeconds(caught ? caughtAt : seenAt)));
                 if (Earlier(seenAt, game, firstSeen)) firstSeen = new NationalDexFirst(game, DateTimeOffset.FromUnixTimeSeconds(seenAt));
                 if (caught && Earlier(caughtAt, game, firstCaught)) firstCaught = new NationalDexFirst(game, DateTimeOffset.FromUnixTimeSeconds(caughtAt));
             }
             var state = firstCaught is not null ? NationalDexState.Caught : firstSeen is not null ? NationalDexState.Seen : NationalDexState.Missing;
             entries.Add(new NationalDexEntry(id, OriginDex.IntroGeneration(id), state, firstSeen, firstCaught,
-                [.. sightings.OrderByDescending(s => s.Caught).ThenBy(s => s.At).ThenBy(s => Order(s.Game))], [.. forms], inBank));
+                [.. sightings.OrderByDescending(s => s.Caught).ThenBy(s => s.At).ThenBy(s => Order(s.Game))], [.. forms], inBank, inHome));
         }
         var segments = entries.GroupBy(e => e.Generation).OrderBy(g => g.Key)
             .Select(g => new NationalDexSegment(g.Key, g.Count(e => e.State != NationalDexState.Missing), g.Count(e => e.State == NationalDexState.Caught), g.Count()))
@@ -354,7 +365,7 @@ public static class NationalDex
     }
 
     /// <summary>Games before the Bank, older generations first.</summary>
-    private static int Order(NationalDexGame game) => game.IsBank ? 100 : game.Generation <= 0 ? 50 : game.Generation;
+    private static int Order(NationalDexGame game) => game.IsBank ? 100 : game.IsHome ? 99 : game.Generation <= 0 ? 50 : game.Generation;
 
     /// <summary>How many species a game brought (seen, caught), for the games list.</summary>
     public static (int Seen, int Caught) Tally(NationalDexGame game) =>
@@ -362,5 +373,5 @@ public static class NationalDex
 
     /// <summary>"HeartGold · Lyra", "Bank".</summary>
     public static string Describe(NationalDexGame game) =>
-        game.IsBank ? "Bank" : game.Trainer.Length > 0 ? $"{(game.Label.Length > 0 ? game.Label : "A game")} · {game.Trainer}" : game.Label.Length > 0 ? game.Label : "A game";
+        game.IsBank ? "Bank" : game.IsHome ? "HOME" : game.Trainer.Length > 0 ? $"{(game.Label.Length > 0 ? game.Label : "A game")} · {game.Trainer}" : game.Label.Length > 0 ? game.Label : "A game";
 }

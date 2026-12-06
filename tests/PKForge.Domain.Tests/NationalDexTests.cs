@@ -138,6 +138,24 @@ public sealed class NationalDexTests
     }
 
     [Fact]
+    public void HOME_counts_as_caught_but_not_as_one_of_your_games()
+    {
+        var book = new NationalDexBook();
+        NationalDex.Merge(book, new NationalDexSource(NationalDex.HomeId, "HOME", 0), Dex([], [], (1007, 0)), Day1);
+        NationalDex.Merge(book, Red, Dex([1007], []), Day1);
+
+        var koraidon = Entry(book, 1007);
+
+        Assert.Equal(NationalDexState.Caught, koraidon.State);
+        Assert.True(koraidon.EverInHome);
+        Assert.False(koraidon.EverInBank);
+        Assert.True(koraidon.FirstCaught!.Game is { IsHome: true, IsStorage: true });
+        Assert.Equal("HOME", NationalDex.Describe(koraidon.FirstCaught.Game));
+        Assert.Equal("Red", koraidon.FirstSeen!.Game.Label);
+        Assert.Single(koraidon.Sightings, s => !s.Game.IsStorage);
+    }
+
+    [Fact]
     public void A_game_left_out_is_forgotten_and_never_merged_again_until_counted_back()
     {
         var book = new NationalDexBook();
