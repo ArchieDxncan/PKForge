@@ -1293,7 +1293,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         }
         var index = Array.IndexOf(labels, choice);
         if (index < 0 || StorageScreens.OpenGame is not { } open) return;
-        // Home opens it as it always does (the edition question, the emulated-storage warning),
+        // Home opens it as it always does (the edition question),
         // and the new game's screen takes this one's place.
         await Navigation.PopAsync();
         await open(saves[index]);

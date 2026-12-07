@@ -1883,15 +1883,6 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         if (!await ChooseEditionOnceAsync(save)) return false;
         // The pick re-resolves the save: open the version that carries the chosen edition.
         save = _viewModel.Saves.FirstOrDefault(s => s.DocumentId == save.DocumentId) ?? save;
-        if (save.RequiresExtraCare)
-        {
-            var confirmed = await PadMenu.ConfirmAsync(_hostGrid,
-                "Emulated console storage",
-                $"Close {save.Emulator} before you edit {save.GameLabel}.",
-                "Connect");
-            if (!confirmed) return false;
-        }
-
         PerfTrace.Mark("open");
         PerfTrace.Mark("open.settle");
         PerfTrace.Mark("open.total");

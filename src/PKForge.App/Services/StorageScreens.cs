@@ -24,7 +24,7 @@ public static class StorageScreens
     public static string Name => Classic ? "Classic" : "HOME-style";
 
     /// <summary>Opens Home's save picker's game once more (from the paired screen's Change game);
-    /// set by Home, which knows how a save is opened (editions, the emulated-storage warning).</summary>
+    /// set by Home, which knows how a save is opened (editions).</summary>
     public static Func<DetectedSave, Task<bool>>? OpenGame { get; set; }
 
     /// <summary>The screen a freshly opened game shows.</summary>
