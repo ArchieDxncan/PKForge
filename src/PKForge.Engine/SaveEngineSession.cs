@@ -1704,6 +1704,25 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
     public TransferConversion? ImportSlotWithReport(int box, int slot, byte[] fileBytes, out string? refusal, string? format = null) =>
         ImportCore(box, slot, fileBytes, format, allowBackwards: true, out refusal);
 
+    /// <summary>
+    /// A Pokémon arriving in Let's Go keeps the moves the game has; each one it does not have is left
+    /// blank. The moves are the ones it was sent with: PKHeX's conversion into Let's Go's format leaves
+    /// them all empty, and a downgrade would refill them with level-up moves it never knew.
+    /// </summary>
+    private static TransferConversion FitLetsGoMoves(TransferConversion conversion, PB7 arriving, PKM imported)
+    {
+        PKM from = imported is PB7 ? arriving : imported;
+        ushort[] moves = [from.Move1, from.Move2, from.Move3, from.Move4];
+        int[] ppUps = [from.Move1_PPUps, from.Move2_PPUps, from.Move3_PPUps, from.Move4_PPUps];
+        var dropped = LetsGoMoves.Fit(arriving, moves, ppUps);
+        if (dropped.Count == 0) return conversion;
+        var names = GameInfo.Strings.movelist;
+        var note = $"Let's Go doesn't have {string.Join(", ", dropped.Select(m => m < names.Length ? names[m] : $"move {m}"))}: left blank.";
+        if (arriving.Move1 == 0) note += " It arrives knowing no moves.";
+        var warnings = conversion.Warnings.Where(w => !w.Contains("did not exist in", StringComparison.Ordinal)).Append(note).ToList();
+        return conversion with { Warnings = warnings };
+    }
+
     private TransferConversion? ImportCore(int box, int slot, byte[] fileBytes, string? format, bool allowBackwards, out string? refusal)
     {
         ThrowIfDisposed();
@@ -1740,6 +1759,8 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
             refusal = "Only the transfer flow can take a Pokémon back to an older game, because it shows what the downgrade changes.";
             return null;
         }
+        if (conversion.Entity is PB7 arriving)
+            conversion = FitLetsGoMoves(conversion, arriving, imported);
         if (box == -1)
         {
             if (_save.PartyCount >= 6)
