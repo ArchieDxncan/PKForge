@@ -3120,6 +3120,11 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
     public ReadOnlyMemory<byte> Serialize()
     {
         ThrowIfDisposed();
+        // Let's Go keeps its boxes as one packed list and a count of how many it holds: the game reads
+        // that many and no more. PKHeX's own editor packs the list and sets the count before every write
+        // (FixStoragePreWrite); without it a Pokémon put past the count, or after a gap, is never seen in
+        // game, and the game's next save drops it. The party and starter pointers follow the packing.
+        if (_save is SAV7b letsGo) letsGo.FixStoragePreWrite();
         var written = _save.Write().ToArray();
         if (_save is SAV3)
             KeepUntouchedExtraSectorFooters(written, _originalBytes);

@@ -67,3 +67,60 @@ public class LetsGoPartyTests
         Assert.Null(engine.CheckWriteSafety(bytes, session.Serialize(), null));
     }
 }
+
+/// <summary>Let's Go reads only as many box Pokémon as its storage count says, packed with no gaps.</summary>
+public class LetsGoStorageTests
+{
+    private static int StoredCount(byte[] file) => new SAV7b(file).Blocks.Storage.Count;
+
+    [Fact]
+    public void A_Pokemon_put_after_a_gap_is_packed_in_and_counted()
+    {
+        var bytes = LetsGoPartyTests.SaveWithPartyOfTwo();
+        Assert.Equal(2, StoredCount(bytes));
+        var engine = new SaveEngine();
+        using var session = engine.OpenSession(bytes, "Pokémon Let's Go, Eevee!", SaveFormat.Auto);
+        var bulbasaur = session.ExportSlot(0, 0) with { };
+        var pk = (PB7)EntityBytes.Parse(bulbasaur.Data, "PB7")!;
+        pk.Species = 1;
+        pk.Nickname = "BULBASAUR";
+        pk.PID ^= 0x10000;
+        pk.ResetPartyStats();
+        pk.RefreshChecksum();
+        var data = new byte[pk.SIZE_PARTY];
+        pk.WriteDecryptedDataParty(data);
+
+        Assert.True(session.ImportSlot(3, 7, data, "PB7")); // far past the two the game counts
+
+        var written = session.Serialize().ToArray();
+        Assert.Null(engine.CheckWriteSafety(bytes, written, null));
+        Assert.Equal(3, StoredCount(written));
+        var game = new SAV7b(written);
+        Assert.Equal([133, 25, 1], Enumerable.Range(0, 3).Select(i => (int)game.GetBoxSlotAtIndex(0, i).Species));
+        // The party still points at Eevee and Pikachu.
+        Assert.Equal(2, game.PartyCount);
+        Assert.Equal([133, 25], Enumerable.Range(0, 2).Select(i => (int)game.GetPartySlotAtIndex(i).Species));
+    }
+
+    [Fact]
+    public void A_released_Pokemon_closes_the_gap_and_the_count_drops()
+    {
+        var bytes = LetsGoPartyTests.SaveWithPartyOfTwo(save =>
+        {
+            var third = save.GetBoxSlotAtIndex(0, 0).Clone();
+            third.Species = 4;
+            third.PID ^= 0x20000;
+            third.RefreshChecksum();
+            save.SetBoxSlotAtIndex(third, 0, 2);
+            save.Blocks.Storage.Count = 3;
+        });
+        var engine = new SaveEngine();
+        using var session = engine.OpenSession(bytes, "Pokémon Let's Go, Eevee!", SaveFormat.Auto);
+
+        session.ReleaseSlot(0, 1); // Pikachu, in the party: the party closes up
+
+        var game = new SAV7b(session.Serialize().ToArray());
+        Assert.Equal(2, game.Blocks.Storage.Count);
+        Assert.Equal([133, 4], Enumerable.Range(0, 2).Select(i => (int)game.GetBoxSlotAtIndex(0, i).Species));
+    }
+}

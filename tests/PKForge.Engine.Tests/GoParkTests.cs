@@ -72,7 +72,8 @@ public class GoParkTests
         Assert.Equal([1], session.Snapshot.Slots.Where(s => s.Box == ParkBox && s.Species is not null).Select(s => s.Species!.Value));
 
         using var reopened = engine.OpenSession(session.Serialize(), "x", SaveFormat.Auto);
-        Assert.Equal(144, reopened.ReadEntity(0, 10).Species);
+        // Written packed, as the game keeps it: straight after the two party Pokémon.
+        Assert.Equal(144, reopened.ReadEntity(0, 2).Species);
         Assert.Equal(1, reopened.ReadEntity(ParkBox, 0).Species);
         Assert.Null(engine.CheckWriteSafety(bytes, session.Serialize(), null));
     }
