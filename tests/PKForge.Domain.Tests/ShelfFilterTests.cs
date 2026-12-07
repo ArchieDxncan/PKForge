@@ -171,4 +171,16 @@ public sealed class ShelfFilterTests
         foreach (var key in new[] { "recent", "newest", "playtime", "trainer" })
             Assert.True(ShelfFilter.Matches(key, 3, "Pokémon Emerald", isRomHack: true), key);
     }
+
+    [Theory]
+    [InlineData("Pokémon Sword")]
+    [InlineData("Pokémon Shield")]
+    public void Sword_and_Shield_sit_between_Lets_Go_and_the_Diamond_remakes_by_release(string label)
+    {
+        var year = ShelfFilter.ReleaseYear(label, 8);
+        Assert.Equal(2019, year);
+        Assert.True(ShelfFilter.ReleaseYear("Pokémon Let's Go, Eevee!", 7) < year);
+        Assert.True(year < ShelfFilter.ReleaseYear("Pokémon Brilliant Diamond", 8));
+        Assert.True(year < ShelfFilter.ReleaseYear("Pokémon Legends: Z-A", 9));
+    }
 }

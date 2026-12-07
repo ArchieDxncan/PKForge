@@ -76,6 +76,57 @@ public static class ShelfFilter
             };
 
     /// <summary>
+    /// The year a game came out, for the shelf's release order: Red/Blue (1996) through Legends: Z-A,
+    /// with the GameCube side games and romhacks slotted next to the era they belong to. Unknown
+    /// labels fall back to generation order, after every known game.
+    /// </summary>
+    public static int ReleaseYear(string label, int generation)
+    {
+        return label switch
+        {
+            // Substring traps first: FireRed contains "Red", HeartGold contains "Gold",
+            // Omega Ruby contains "Ruby", Brilliant Diamond contains "Diamond"...
+            _ when label.Contains("FireRed", StringComparison.Ordinal) || label.Contains("LeafGreen", StringComparison.Ordinal) ||
+                    label.Contains("Unbound", StringComparison.Ordinal) || label.Contains("Radical Red", StringComparison.Ordinal) ||
+                    label.Contains("GS Chronicles", StringComparison.Ordinal) || label.Contains("Fire Red Extended", StringComparison.Ordinal) ||
+                    label.Contains("Crystal Advance", StringComparison.Ordinal) => 2004,
+            // Emerald-engine hacks without a retail name in their label sit with Emerald.
+            _ when label.Contains("Quetzal", StringComparison.Ordinal) || label.Contains("Heart and Soul", StringComparison.Ordinal) ||
+                    label.Contains("pokeemerald-expansion", StringComparison.Ordinal) || label.Contains("Team Rocket Edition", StringComparison.Ordinal) ||
+                    label.Contains("R.O.W.E.", StringComparison.Ordinal) || label.Contains("Elite Redux", StringComparison.Ordinal) ||
+                    label.Contains("Lazarus", StringComparison.Ordinal) || label.Contains("Lucid", StringComparison.Ordinal) => 2004,
+            _ when label.Contains("HeartGold", StringComparison.Ordinal) || label.Contains("SoulSilver", StringComparison.Ordinal) => 2009,
+            _ when label.Contains("Black 2", StringComparison.Ordinal) || label.Contains("White 2", StringComparison.Ordinal) => 2012,
+            _ when label.Contains("Omega", StringComparison.Ordinal) || label.Contains("Alpha", StringComparison.Ordinal) => 2014,
+            _ when label.Contains("Ultra", StringComparison.Ordinal) => 2017,
+            _ when label.Contains("Let's Go", StringComparison.Ordinal) => 2018,
+            _ when label.Contains("Brilliant", StringComparison.Ordinal) || label.Contains("Shining", StringComparison.Ordinal) ||
+                    label.Contains("Luminescent", StringComparison.Ordinal) => 2021,
+            _ when label.Contains("Sword", StringComparison.Ordinal) || label.Contains("Shield", StringComparison.Ordinal) => 2019,
+            _ when label.Contains("Legends: Arceus", StringComparison.Ordinal) => 2022,
+            _ when label.Contains("Legends: Z-A", StringComparison.Ordinal) => 2025,
+            _ when label.Contains("Colosseum", StringComparison.Ordinal) => 2003,
+            _ when label.Contains("XD", StringComparison.Ordinal) => 2005,
+            _ when label.Contains("Box", StringComparison.Ordinal) => 2002,
+            _ when label.Contains("Red", StringComparison.Ordinal) || label.Contains("Blue", StringComparison.Ordinal) ||
+                    label.Contains("Green", StringComparison.Ordinal) => 1996,
+            _ when label.Contains("Yellow", StringComparison.Ordinal) => 1998,
+            _ when label.Contains("Gold", StringComparison.Ordinal) || label.Contains("Silver", StringComparison.Ordinal) => 1999,
+            _ when label.Contains("Crystal", StringComparison.Ordinal) => 2000,
+            _ when label.Contains("Ruby", StringComparison.Ordinal) || label.Contains("Sapphire", StringComparison.Ordinal) => 2002,
+            _ when label.Contains("Emerald", StringComparison.Ordinal) => 2004,
+            _ when label.Contains("Diamond", StringComparison.Ordinal) || label.Contains("Pearl", StringComparison.Ordinal) => 2006,
+            _ when label.Contains("Platinum", StringComparison.Ordinal) => 2008,
+            _ when label.Contains("Black", StringComparison.Ordinal) || label.Contains("White", StringComparison.Ordinal) => 2010,
+            _ when label.Contains("X", StringComparison.Ordinal) || label.Contains("Y", StringComparison.Ordinal) => 2013,
+            _ when label.Contains("Sun", StringComparison.Ordinal) || label.Contains("Moon", StringComparison.Ordinal) => 2016,
+            _ when label.Contains("Scarlet", StringComparison.Ordinal) || label.Contains("Violet", StringComparison.Ordinal) ||
+                    label.Contains("Compass", StringComparison.Ordinal) => 2022,
+            _ => generation * 1000,
+        };
+    }
+
+    /// <summary>
     /// The Pokémon format a Switch game stores ("PB7" for Let's Go, "PK8" for Sword/Shield...), read
     /// from its label as the shelf writes it ("Pokémon Let's Go, Eevee!"), so a Pokémon from HOME can
     /// arrive with HOME's own data for that game. Null for anything else, or a label it cannot tell.
