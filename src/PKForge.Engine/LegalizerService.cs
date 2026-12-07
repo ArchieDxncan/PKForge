@@ -129,7 +129,7 @@ public sealed class LegalizerService : ILegalizerService
         }
         else
         {
-            save.SetBoxSlotAtIndex(created, box, slot, NewcomerImport.For(save, created));
+            save.SetStoredBoxSlot(created, box, slot, NewcomerImport.For(save, created));
         }
         return null;
     }
@@ -178,7 +178,7 @@ public sealed class LegalizerService : ILegalizerService
         if (box == -1)
             save.SetPartySlotAtIndex(repaired, slot, EntityImportSettings.None);
         else
-            save.SetBoxSlotAtIndex(repaired, box, slot, EntityImportSettings.None);
+            save.SetStoredBoxSlot(repaired, box, slot, EntityImportSettings.None);
         return new GenerationOutcome(true, OriginNote(current, repaired) is { } note ? $"Legalized. {note}" : "Legalized.");
     }
 
@@ -346,7 +346,7 @@ public sealed class LegalizerService : ILegalizerService
                     if (box == -1)
                         save.SetPartySlotAtIndex(candidate, slot, EntityImportSettings.None);
                     else
-                        save.SetBoxSlotAtIndex(candidate, box, slot, EntityImportSettings.None);
+                        save.SetStoredBoxSlot(candidate, box, slot, EntityImportSettings.None);
                     repaired++;
                 }
                 else
@@ -489,7 +489,7 @@ public sealed class LegalizerService : ILegalizerService
                 if (options.Shiny && !egg.IsShiny) egg.SetShiny();
             }
             egg.RefreshChecksum();
-            save.SetBoxSlotAtIndex(egg, slot.Value.Box, slot.Value.Slot, EntityImportSettings.None);
+            save.SetStoredBoxSlot(egg, slot.Value.Box, slot.Value.Slot, EntityImportSettings.None);
             placed++;
             onProgress?.Invoke(placed, species.Count);
         }

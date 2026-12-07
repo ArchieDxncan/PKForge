@@ -146,7 +146,7 @@ public static class WalkerService
         if (pk.Species == 0) { why = "That slot is empty now."; return null; }
         if (ComeHome(pk, home, out why) is not { } done) return null;
         if (box == -1) engine.SaveFile.SetPartySlotAtIndex(done.Pokemon, slot, EntityImportSettings.None);
-        else engine.SaveFile.SetBoxSlotAtIndex(done.Pokemon, box, slot, EntityImportSettings.None);
+        else engine.SaveFile.SetStoredBoxSlot(done.Pokemon, box, slot, EntityImportSettings.None);
         return done.Growth;
     }
 

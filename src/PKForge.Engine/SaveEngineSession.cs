@@ -6,7 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 namespace PKForge.Engine;
 
 /// <summary>Holds a pinned PKHeX <see cref="SaveFile"/> and exposes entity access without leaking engine types.</summary>
-public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSource
+public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSource
 {
     private readonly SaveFile _save;
     static SaveEngineSession() => LegalityRules.Apply();
@@ -96,12 +96,12 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
         ValidateCoordinates(box, slot);
         var settings = registerDex ? ImportReceived : ImportNone;
         if (box == -1) _save.SetPartySlotAtIndex(pk, slot, settings);
-        else _save.SetBoxSlotAtIndex(pk, box, slot, settings);
+        else _save.SetStoredBoxSlot(pk, box, slot, settings);
     }
 
     /// <summary>Box -1 addresses the party (0-5, compact like the games).</summary>
     private PKM GetEntityCore(int box, int slot)
-        => box == -1 ? SaveParser.PartySlot(_save, slot) : _save.GetBoxSlotAtIndex(box, slot);
+        => box == -1 ? SaveParser.PartySlot(_save, slot) : box >= _save.BoxCount ? ParkEntity(box, slot) : _save.GetBoxSlotAtIndex(box, slot);
 
     public (string Name, int Tid, int Sid)? OriginalTrainerOf(int box, int slot)
     {
@@ -113,7 +113,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
     private void SetEntityCore(int box, int slot, PKM pk, EntityImportSettings? settings = null)
     {
         if (box == -1) _save.SetPartySlotAtIndex(pk, slot, settings ?? ImportNone);
-        else _save.SetBoxSlotAtIndex(pk, box, slot, settings ?? ImportNone);
+        else _save.SetStoredBoxSlot(pk, box, slot, settings ?? ImportNone);
     }
 
     /// <summary>PKHeX's slot setters are import pipelines in disguise: with their
@@ -663,7 +663,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
         if (box == -1)
             _save.SetPartySlotAtIndex(entity, slot, ImportNone);
         else
-            _save.SetBoxSlotAtIndex(entity, box, slot, ImportNone);
+            _save.SetStoredBoxSlot(entity, box, slot, ImportNone);
     }
 
     /// <summary>The file bytes as opened (empty for a session built around an in-memory save);
@@ -685,6 +685,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
         ThrowIfDisposed();
         ValidateCoordinates(fromBox, fromSlot);
         ValidateCoordinates(toBox, toSlot);
+        ThrowIfPark(toBox);
         var source = GetEntityCore(fromBox, fromSlot);
         if (source.Species == 0) return false;
         if (toBox == -1)
@@ -697,7 +698,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
             if (GetEntityCore(toBox, toSlot).Species != 0) return false;
             // PK6 and PK7 byte layouts overlap. The save already owns the exact
             // runtime type, so cloning must never round-trip through format detection.
-            _save.SetBoxSlotAtIndex(source.Clone(), toBox, toSlot, ImportNone);
+            _save.SetStoredBoxSlot(source.Clone(), toBox, toSlot, ImportNone);
         }
         return true;
     }
@@ -707,8 +708,17 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
         ThrowIfDisposed();
         if (fromBox == toBox && fromSlot == toSlot) return;
 
+        ValidateCoordinates(fromBox, fromSlot);
+        ValidateCoordinates(toBox, toSlot);
         var source = GetEntityCore(fromBox, fromSlot);
         if (source.Species == 0) return;
+
+        if (IsParkBox(fromBox))
+        {
+            MoveOutOfPark(fromBox, fromSlot, toBox, toSlot);
+            return;
+        }
+        ThrowIfPark(toBox);
 
         if (fromBox == -1 && toBox == -1)
         {
@@ -739,7 +749,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
             {
                 // Onto a party Pokémon: the two swap places, as in the games' PC, full party or not.
                 var displaced = _save.GetPartySlotAtIndex(toSlot).Clone();
-                _save.SetBoxSlotAtIndex(displaced, fromBox, fromSlot, ImportNone);
+                _save.SetStoredBoxSlot(displaced, fromBox, fromSlot, ImportNone);
                 _save.SetPartySlotAtIndex(moved, toSlot, ImportNone);
                 return;
             }
@@ -757,7 +767,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
             // place in the party (a swap, so a full party is no obstacle); onto an empty slot the
             // party closes up behind it.
             var srcClone = source.Clone();
-            _save.SetBoxSlotAtIndex(srcClone, toBox, toSlot, ImportNone);
+            _save.SetStoredBoxSlot(srcClone, toBox, toSlot, ImportNone);
             if (target.Species != 0)
                 _save.SetPartySlotAtIndex(EntityConverter.ConvertToType(target, _save.PKMType, out _) ?? target.Clone(), fromSlot, ImportNone);
             else
@@ -766,8 +776,8 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
         }
 
         // Box to box: plain swap.
-        _save.SetBoxSlotAtIndex(source, toBox, toSlot, ImportNone);
-        _save.SetBoxSlotAtIndex(target, fromBox, fromSlot, ImportNone);
+        _save.SetStoredBoxSlot(source, toBox, toSlot, ImportNone);
+        _save.SetStoredBoxSlot(target, fromBox, fromSlot, ImportNone);
     }
 
     /// <summary>Rewrites the whole party with surgical writes. The PartyData setter
@@ -790,6 +800,11 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
     /// <summary>Empties a slot; party slots compact instead of leaving a hole.</summary>
     private void DeleteEntityCore(int box, int slot)
     {
+        if (IsParkBox(box))
+        {
+            ReleaseParkEntity(box, slot);
+            return;
+        }
         if (box == -1)
         {
             var party = _save.PartyData.ToList();
@@ -798,7 +813,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
         }
         else
         {
-            _save.SetBoxSlotAtIndex(_save.BlankPKM, box, slot, ImportNone);
+            _save.SetStoredBoxSlot(_save.BlankPKM, box, slot, ImportNone);
         }
     }
 
@@ -827,7 +842,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
         foreach (var mon in mons)
         {
             if (placed >= capacity) break;
-            _save.SetBoxSlotAtIndex(mon, placed / _save.BoxSlotCount, placed % _save.BoxSlotCount, ImportNone);
+            _save.SetStoredBoxSlot(mon, placed / _save.BoxSlotCount, placed % _save.BoxSlotCount, ImportNone);
             placed++;
         }
         return placed;
@@ -1074,6 +1089,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
     public string GetBoxName(int box)
     {
         ThrowIfDisposed();
+        if (IsParkBox(box)) return ParkBoxName(box);
         if ((uint)box >= (uint)_save.BoxCount) return $"BOX {box + 1:00}";
         var name = _save is IBoxDetailName details ? details.GetBoxName(box) : null;
         return string.IsNullOrWhiteSpace(name) ? $"BOX {box + 1:00}" : name;
@@ -1083,6 +1099,8 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
     {
         ThrowIfDisposed();
         if (a == b) return;
+        ThrowIfPark(a);
+        ThrowIfPark(b);
         if (!_save.SwapBox(a, b))
             throw new InvalidOperationException("This save does not allow one of those boxes to move.");
     }
@@ -1634,7 +1652,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
         else
         {
             // Caught here, so the save's dex registers it the way the game would.
-            _save.SetBoxSlotAtIndex(placed, targetBox, targetSlot, ImportReceived);
+            _save.SetStoredBoxSlot(placed, targetBox, targetSlot, ImportReceived);
         }
 
         var card = EncounterDatabase.ToCard(enc);
@@ -1718,7 +1736,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
             return conversion;
         }
         // Received, so the save's dex registers it the way the game would.
-        _save.SetBoxSlotAtIndex(conversion.Entity, box, slot, ImportReceived);
+        _save.SetStoredBoxSlot(conversion.Entity, box, slot, ImportReceived);
         (_save as Cobblemon.SAVCobblemon)?.Arrived(box, slot);
         QueueHistory(trip, conversion.Entity);
         QueueTrail(imported, conversion.Entity);
@@ -1890,7 +1908,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
         if (box == -1)
             _save.SetPartySlotAtIndex(entity, slot, ImportNone);
         else
-            _save.SetBoxSlotAtIndex(entity, box, slot, ImportNone);
+            _save.SetStoredBoxSlot(entity, box, slot, ImportNone);
         var ownerName = profile?.DisplayName ?? _save.OT;
         return new GenerationOutcome(true, $"Made yours using {ownerName}.");
     }
@@ -2200,7 +2218,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
 
         // The entity is already native to this save. Suppress import-side dex, record,
         // and handler changes; this is the same operation as withdrawing in-game.
-        _save.SetBoxSlotAtIndex(entity, destinationBox, destinationSlot, EntityImportSettings.None);
+        _save.SetStoredBoxSlot(entity, destinationBox, destinationSlot, EntityImportSettings.None);
 
         // Implementations differ: some have an occupied flag, some infer it from the
         // entity, and some retain party-format padding. Clearing the supplied slot first
@@ -3093,7 +3111,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
             // Already a list: every Pokémon sits before every empty slot.
             if (stored.Take(present.Length).All(pk => pk.Species != 0)) continue;
             for (var slot = 0; slot < stored.Length; slot++)
-                _save.SetBoxSlotAtIndex(slot < present.Length ? present[slot] : _save.BlankPKM, box, slot, ImportNone);
+                _save.SetStoredBoxSlot(slot < present.Length ? present[slot] : _save.BlankPKM, box, slot, ImportNone);
             packed = true;
         }
         return packed;
@@ -3215,6 +3233,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
             slots.Add(new SlotSummary(-1, i, partyMon.Species == 0 ? null : partyMon.Species,
                 partyMon.Species == 0 ? null : partyMon.Nickname, partyMon.IsShiny, true, partyMon.Form, partyMon.IsEgg, partyMon.HeldItem, EntitySprite.Traits(partyMon)));
         }
+        slots.AddRange(ParkSlots());
         return new SaveSnapshot(_save.Context.ToString(), _save.Generation, _originalBytes, slots, displayName);
     }
 
@@ -3226,6 +3245,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
                 throw new ArgumentOutOfRangeException($"Party slot {slot} is outside this save's storage.");
             return;
         }
+        if (IsParkBox(box) && (uint)slot < (uint)_save.BoxSlotCount) return;
         if ((uint)box >= (uint)_save.BoxCount || (uint)slot >= (uint)_save.BoxSlotCount)
             throw new ArgumentOutOfRangeException($"Box/slot {box}/{slot} is outside this save's storage.");
     }

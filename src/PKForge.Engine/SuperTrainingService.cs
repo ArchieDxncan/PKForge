@@ -191,7 +191,7 @@ public static class SuperTrainingService
         pk.RefreshChecksum();
         var save = engine.SaveFile;
         if (box == -1) save.SetPartySlotAtIndex(pk, slot, EntityImportSettings.None);
-        else save.SetBoxSlotAtIndex(pk, box, slot, EntityImportSettings.None);
+        else save.SetStoredBoxSlot(pk, box, slot, EntityImportSettings.None);
         return GetMedals(session, box, slot)!;
     }
 

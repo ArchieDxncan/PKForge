@@ -824,6 +824,6 @@ public sealed class LegalityAssistService : ILegalityAssistService
     internal static void Place(SaveFile save, int box, int slot, PKM pk)
     {
         if (box == -1) save.SetPartySlotAtIndex(pk, slot, EntityImportSettings.None);
-        else save.SetBoxSlotAtIndex(pk, box, slot, EntityImportSettings.None);
+        else save.SetStoredBoxSlot(pk, box, slot, EntityImportSettings.None);
     }
 }

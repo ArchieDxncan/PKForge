@@ -154,7 +154,7 @@ public static class ShowdownTeamService
             save.SetPartySlotAtIndex(pk, save.PartyCount, NewcomerImport.For(save, pk));
             return true;
         }
-        save.SetBoxSlotAtIndex(pk, slot.Box, slot.Slot, NewcomerImport.For(save, pk));
+        save.SetStoredBoxSlot(pk, slot.Box, slot.Slot, NewcomerImport.For(save, pk));
         return true;
     }
 

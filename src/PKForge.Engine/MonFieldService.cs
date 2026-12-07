@@ -755,7 +755,7 @@ public static class MonFieldService
         pk.RefreshChecksum();
         var save = engine.SaveFile;
         if (box == -1) save.SetPartySlotAtIndex(pk, slot, settings ?? EntityImportSettings.None);
-        else save.SetBoxSlotAtIndex(pk, box, slot, settings ?? EntityImportSettings.None);
+        else save.SetStoredBoxSlot(pk, box, slot, settings ?? EntityImportSettings.None);
     }
 
     private static (bool Valid, HashSet<string> Lines) Report(PKM pk)

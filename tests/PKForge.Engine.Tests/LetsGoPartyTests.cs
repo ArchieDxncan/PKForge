@@ -12,7 +12,7 @@ namespace PKForge.Engine.Tests;
 public class LetsGoPartyTests
 {
     /// <summary>A Let's Go Eevee file as the game writes it: two Pokémon, both in the party.</summary>
-    private static byte[] SaveWithPartyOfTwo()
+    internal static byte[] SaveWithPartyOfTwo(Action<SAV7b>? more = null)
     {
         var save = (SAV7b)BlankSaveFile.Get(GameVersion.GE, "PKForge", LanguageID.English);
         BinaryPrimitives.WriteUInt32LittleEndian(save.Zukan.Data, 0x2F120F17);
@@ -35,6 +35,7 @@ public class LetsGoPartyTests
         for (var i = 0; i < pointers.Length; i++)
             BinaryPrimitives.WriteUInt16LittleEndian(save.Blocks.Storage.Data[(i * 2)..], pointers[i]);
         save.Blocks.Storage.Count = species.Length;
+        more?.Invoke(save);
         var bytes = save.Write().ToArray();
         // PKHeX's blank leaves the footer a real file carries, which is how a Let's Go save is recognised.
         BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(0xB8800 - 0x1F0), 0x42454546); // BEEF

@@ -62,7 +62,7 @@ public static class ParkDaycareService
         if (growth.ExpGained == 0) return growth;
         pk.RefreshChecksum();
         if (box == -1) engine.SaveFile.SetPartySlotAtIndex(pk, slot, EntityImportSettings.None);
-        else engine.SaveFile.SetBoxSlotAtIndex(pk, box, slot, EntityImportSettings.None);
+        else engine.SaveFile.SetStoredBoxSlot(pk, box, slot, EntityImportSettings.None);
         return growth;
     }
 

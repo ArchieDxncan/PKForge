@@ -94,7 +94,7 @@ public sealed class EvolutionService : IEvolutionService
         if (start != original && new LegalityAnalysis(original).Valid && !new LegalityAnalysis(pk).Valid)
             return new GenerationOutcome(false, "Meeting the condition would make it illegal here, so nothing was changed.");
         if (box == -1) sav.SetPartySlotAtIndex(pk, slot, DexOnly);
-        else sav.SetBoxSlotAtIndex(pk, box, slot, DexOnly);
+        else sav.SetStoredBoxSlot(pk, box, slot, DexOnly);
 
         var name = pk.IsNicknamed ? pk.Nickname : option.SpeciesName;
         return new GenerationOutcome(true, $"{(original.IsNicknamed ? original.Nickname : fromName)} evolved into {option.SpeciesName}!"
