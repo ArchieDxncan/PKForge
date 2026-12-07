@@ -223,4 +223,58 @@ public sealed class HomeLetsGoReturnTests
 
         Assert.Equal(learned, MovesOf(pk));
     }
+
+    /// <summary>A Let's Go Eevee HOME keeps no Let's Go data for: only its Sword/Shield copy, with its moves.</summary>
+    private static (HomeEntity Home, byte[] Record) LetsGoEeveeWithoutLetsGoData()
+    {
+        var pk = new PK8
+        {
+            Species = (ushort)Species.Eevee, PID = 0x2B3C4D5E, EncryptionConstant = 0x6F708192,
+            TID16 = 1234, SID16 = 5678, OriginalTrainerName = "ARCHIE", Version = GameVersion.GE,
+            Language = (int)LanguageID.English, MetLocation = 3, MetLevel = 5, Ball = (byte)Ball.Poke,
+            MetYear = 19, MetMonth = 1, MetDay = 1,
+            Move1 = (ushort)Move.QuickAttack, Move2 = (ushort)Move.Bite, Move3 = (ushort)Move.Wish, Move4 = (ushort)Move.TakeDown,
+        };
+        pk.Nickname = SpeciesName.GetSpeciesNameGeneration(pk.Species, (int)LanguageID.English, 8);
+        pk.CurrentLevel = 30;
+        pk.ResetPartyStats();
+        pk.RefreshChecksum();
+        var pkh = PKH.ConvertFromPKM(pk);
+        pkh.Tracker = 0x0A0B0C0D0E0F1011;
+        pkh.EncryptionSeed = 0x1122334455667788;
+        var record = new byte[pkh.SIZE_STORED];
+        pkh.WriteDecryptedDataStored(record);
+        var home = HomeEntity.Read(record)!;
+        // HOME's Let's Go copy of it is made with no moves at all.
+        Assert.Equal(0, ((PB7)home.ToGameFormat(typeof(PB7))!).Move1);
+        return (home, record);
+    }
+
+    private static readonly ushort[] EeveeMoves = [(ushort)Move.QuickAttack, (ushort)Move.Bite, (ushort)Move.Wish, (ushort)Move.TakeDown];
+
+    [Fact]
+    public void HOME_s_Let_s_Go_copy_without_moves_takes_its_other_games_moves()
+    {
+        var (home, _) = LetsGoEeveeWithoutLetsGoData();
+
+        var copy = HomeTracking.GameCopy(home, "PB7")!;
+
+        Assert.Equal(EeveeMoves.Where(LetsGoMoves.Has), MovesOf(EntityBytes.Parse(copy.Data, copy.Format)!).Where(m => m != 0));
+        Assert.Contains(EeveeMoves, LetsGoMoves.Has);
+    }
+
+    [Fact]
+    public void The_Bank_s_copy_into_Let_s_Go_without_HOME_Let_s_Go_moves_keeps_its_own()
+    {
+        var (home, record) = LetsGoEeveeWithoutLetsGoData();
+        var bankCopy = HomeTracking.GameCopy(home)!;
+
+        var form = HomeForm.Build(bankCopy.Data, bankCopy.Format, home, null, out _, "PB7")!;
+        var viaEngine = Arrive(record, bankCopy.Data, "Pokémon Let's Go, Eevee!");
+
+        var expected = EeveeMoves.Where(LetsGoMoves.Has).ToArray();
+        Assert.Equal(expected, MovesOf(EntityBytes.Parse(form.Data, form.Format)!).Where(m => m != 0));
+        Assert.Equal(expected, MovesOf(viaEngine).Where(m => m != 0));
+    }
 }
+

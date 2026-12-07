@@ -44,4 +44,25 @@ internal static class LetsGoMoves
         pk.RefreshChecksum();
         return dropped;
     }
+
+    /// <summary>
+    /// A Let's Go copy left knowing no move Let's Go has (HOME's Let's Go data for it has none, or HOME
+    /// has none for it) takes the moves Let's Go has from the first of <paramref name="sources"/> that
+    /// knows any, as <see cref="Fit"/> does. True when it took them.
+    /// </summary>
+    internal static bool Refill(PB7 pk, params IEnumerable<PKM?> sources)
+    {
+        if (Knows(pk)) return false;
+        foreach (var source in sources)
+        {
+            if (source is null || !Knows(source)) continue;
+            Fit(pk, [source.Move1, source.Move2, source.Move3, source.Move4],
+                [source.Move1_PPUps, source.Move2_PPUps, source.Move3_PPUps, source.Move4_PPUps]);
+            return true;
+        }
+        return false;
+    }
+
+    private static bool Knows(PKM pk) => Has(pk.Move1) || Has(pk.Move2) || Has(pk.Move3) || Has(pk.Move4);
 }
+

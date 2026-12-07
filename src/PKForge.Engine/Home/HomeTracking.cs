@@ -24,8 +24,22 @@ public static class HomeTracking
     /// awakening values, size and moves), else made as HOME makes it. A format HOME has no game data
     /// for (an older game, or none given) gets <see cref="GameCopy(HomeEntity)"/>.
     /// </summary>
-    public static HomeGameCopy? GameCopy(HomeEntity home, string? targetFormat) =>
-        SwitchType(targetFormat) is { } type ? home.ToGameFormat(type) is { } pk ? Copy(pk) : null : GameCopy(home);
+    public static HomeGameCopy? GameCopy(HomeEntity home, string? targetFormat)
+    {
+        if (SwitchType(targetFormat) is not { } type) return GameCopy(home);
+        if (home.ToGameFormat(type) is not { } pk) return null;
+        if (pk is PB7 letsGo) LetsGoMoves.Refill(letsGo, OtherGames(home));
+        return Copy(pk);
+    }
+
+    /// <summary>HOME's copies of a Pokémon for its other Switch games, HOME's own choice first: where a
+    /// Let's Go copy without moves takes its moves from (<see cref="LetsGoMoves.Refill"/>).</summary>
+    internal static IEnumerable<PKM?> OtherGames(HomeEntity home)
+    {
+        yield return home.ToGameFormat();
+        foreach (var type in new[] { typeof(PK8), typeof(PB8), typeof(PA8), typeof(PK9), typeof(PA9) })
+            yield return home.ToGameFormat(type);
+    }
 
     /// <summary>The HOME record in <paramref name="record"/> (a .ph file's bytes), or null when it is not one.</summary>
     public static HomeEntity? ReadRecord(byte[]? record) => record is null ? null : HomeEntity.Read(record);

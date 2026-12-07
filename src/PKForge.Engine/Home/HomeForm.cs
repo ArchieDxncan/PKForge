@@ -39,9 +39,9 @@ public static class HomeForm
             // Not played since it left HOME: HOME's copy for that game exactly as HOME keeps it. Laying
             // "what it did" on top would only put the other game's moves and EVs over HOME's own.
             if (!PlayedSince(pk, held) && home.ToGameFormat(target) is { } exact && exact.GetType() == target)
-                return HomeTracking.CopyOf(exact);
+                return HomeTracking.CopyOf(WithMoves(exact, pk, home));
             if (HomeUpdateBuilder.Build(home, pk, target, out notes, out _) is { } updated)
-                return HomeTracking.CopyOf(updated);
+                return HomeTracking.CopyOf(WithMoves(updated, pk, home));
         }
 
         if (HomeTracking.SwitchFormat(pk.GetType()) != HomeGameDataFormat.None) return null;
@@ -64,6 +64,13 @@ public static class HomeForm
             }
         }
         return null;
+    }
+
+    /// <summary>A Let's Go copy HOME has no Let's Go moves for takes those of the Pokémon sent, else HOME's other games'.</summary>
+    private static PKM WithMoves(PKM made, PKM sent, HomeEntity home)
+    {
+        if (made is PB7 letsGo) LetsGoMoves.Refill(letsGo, HomeTracking.OtherGames(home).Prepend(sent));
+        return made;
     }
 
     /// <summary>Whether <paramref name="pk"/> evolved, levelled, learned moves, trained or was renamed
