@@ -101,7 +101,7 @@ public sealed class SaveEngineSession : ISaveEngineSession, IOriginalTrainerSour
 
     /// <summary>Box -1 addresses the party (0-5, compact like the games).</summary>
     private PKM GetEntityCore(int box, int slot)
-        => box == -1 ? _save.GetPartySlotAtIndex(slot) : _save.GetBoxSlotAtIndex(box, slot);
+        => box == -1 ? SaveParser.PartySlot(_save, slot) : _save.GetBoxSlotAtIndex(box, slot);
 
     public (string Name, int Tid, int Sid)? OriginalTrainerOf(int box, int slot)
     {

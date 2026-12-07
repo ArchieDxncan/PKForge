@@ -151,6 +151,13 @@ internal static class SaveParser
     /// </summary>
     internal static int PartySlots(SaveFile save) => Math.Clamp(save.PartyCount, 0, 6);
 
+    /// <summary>
+    /// One party spot, blank when empty. Let's Go's party is a list of pointers into box storage,
+    /// and an empty spot points nowhere: PKHeX throws for it instead of handing back a blank.
+    /// </summary>
+    internal static PKM PartySlot(SaveFile save, int slot) =>
+        save is SAV7b && slot >= save.PartyCount ? save.BlankPKM : save.GetPartySlotAtIndex(slot);
+
     private static IEnumerable<PKM> OwnedEntities(SaveFile save)
     {
         if (save.HasParty)

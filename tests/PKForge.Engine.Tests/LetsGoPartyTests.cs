@@ -1,0 +1,68 @@
+using System.Buffers.Binary;
+using PKForge.Domain;
+using PKHeX.Core;
+using Xunit;
+
+namespace PKForge.Engine.Tests;
+
+/// <summary>
+/// Let's Go keeps its party as pointers into box storage; an empty party spot points nowhere.
+/// The box screen reads all six spots as it opens, so each empty one must read as blank.
+/// </summary>
+public class LetsGoPartyTests
+{
+    /// <summary>A Let's Go Eevee file as the game writes it: two Pokémon, both in the party.</summary>
+    private static byte[] SaveWithPartyOfTwo()
+    {
+        var save = (SAV7b)BlankSaveFile.Get(GameVersion.GE, "PKForge", LanguageID.English);
+        BinaryPrimitives.WriteUInt32LittleEndian(save.Zukan.Data, 0x2F120F17);
+        ushort[] species = [133, 25];
+        for (var i = 0; i < species.Length; i++)
+        {
+            var pk = new PB7
+            {
+                Species = species[i], CurrentLevel = 10, Version = GameVersion.GE, Language = 2,
+                OriginalTrainerName = save.OT, TID16 = save.TID16, SID16 = save.SID16,
+                PID = (uint)(0x1234 + i), EncryptionConstant = (uint)(0x5678 + i), Ball = 4, MetLocation = 3,
+            };
+            pk.Nickname = SpeciesName.GetSpeciesName(pk.Species, 2);
+            pk.ResetPartyStats();
+            pk.RefreshChecksum();
+            save.SetBoxSlotAtIndex(pk, 0, i);
+        }
+        // Party pointers: box slots 0 and 1, four empty spots (1001), starter at slot 0.
+        ushort[] pointers = [0, 1, 1001, 1001, 1001, 1001, 0];
+        for (var i = 0; i < pointers.Length; i++)
+            BinaryPrimitives.WriteUInt16LittleEndian(save.Blocks.Storage.Data[(i * 2)..], pointers[i]);
+        save.Blocks.Storage.Count = species.Length;
+        var bytes = save.Write().ToArray();
+        // PKHeX's blank leaves the footer a real file carries, which is how a Let's Go save is recognised.
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(0xB8800 - 0x1F0), 0x42454546); // BEEF
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(0xB8800 - 0x200 + 0xB0), 0x13);
+        return bytes;
+    }
+
+    [Fact]
+    public void Every_party_spot_reads_and_the_empty_ones_are_blank()
+    {
+        var bytes = SaveWithPartyOfTwo();
+        var engine = new SaveEngine();
+        using var session = engine.OpenSession(bytes, "Pokémon Let's Go, Eevee!", SaveFormat.Auto);
+
+        Assert.Equal([133, 25], session.Snapshot.Slots.Where(s => s.Box == -1).Select(s => s.Species ?? 0));
+        Assert.Equal(133, session.ReadEntity(-1, 0).Species);
+        Assert.Equal(25, session.ReadEntity(-1, 1).Species);
+        for (var slot = 2; slot < 6; slot++)
+            Assert.True(session.ReadEntity(-1, slot).IsEmpty);
+    }
+
+    [Fact]
+    public void Its_write_passes_the_safety_check()
+    {
+        var bytes = SaveWithPartyOfTwo();
+        var engine = new SaveEngine();
+        using var session = engine.OpenSession(bytes, "Pokémon Let's Go, Eevee!", SaveFormat.Auto);
+        session.MoveSlot(0, 5, 1, 0);
+        Assert.Null(engine.CheckWriteSafety(bytes, session.Serialize(), null));
+    }
+}

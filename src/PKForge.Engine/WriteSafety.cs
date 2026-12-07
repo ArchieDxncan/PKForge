@@ -98,7 +98,7 @@ internal static class WriteSafety
         {
             for (var slot = 0; slot < 6; slot++)
             {
-                var pk = save.GetPartySlotAtIndex(slot);
+                var pk = SaveParser.PartySlot(save, slot);
                 images.Add(Image(new SlotRef(-1, slot), pk, pk.Data.ToArray()));
             }
         }
