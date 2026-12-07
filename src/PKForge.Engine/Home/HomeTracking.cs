@@ -18,6 +18,30 @@ public static class HomeTracking
     public static HomeGameCopy? GameCopy(HomeEntity home) =>
         home.ToGameFormat() is { } pk ? Copy(pk) : null;
 
+    /// <summary>
+    /// The game file HOME makes for the game whose format is <paramref name="targetFormat"/> ("PB7" for
+    /// Let's Go...): HOME's own data for that game when the Pokémon has been there (its Let's Go
+    /// awakening values, size and moves), else made as HOME makes it. A format HOME has no game data
+    /// for (an older game, or none given) gets <see cref="GameCopy(HomeEntity)"/>.
+    /// </summary>
+    public static HomeGameCopy? GameCopy(HomeEntity home, string? targetFormat) =>
+        SwitchType(targetFormat) is { } type ? home.ToGameFormat(type) is { } pk ? Copy(pk) : null : GameCopy(home);
+
+    /// <summary>The HOME record in <paramref name="record"/> (a .ph file's bytes), or null when it is not one.</summary>
+    public static HomeEntity? ReadRecord(byte[]? record) => record is null ? null : HomeEntity.Read(record);
+
+    /// <summary>The PKHeX type of a Switch game format HOME keeps game data for ("PK8", "PB7"...), else null.</summary>
+    internal static Type? SwitchType(string? format) => format switch
+    {
+        nameof(PB7) => typeof(PB7),
+        nameof(PK8) => typeof(PK8),
+        nameof(PB8) => typeof(PB8),
+        nameof(PA8) => typeof(PA8),
+        nameof(PK9) => typeof(PK9),
+        nameof(PA9) => typeof(PA9),
+        _ => null,
+    };
+
     /// <summary>The identity history and the Poképark know a game's Pokémon by (its "soul").</summary>
     public static string? SoulOf(byte[] bytes, string? format) =>
         EntityBytes.Parse(bytes, format) is { Species: > 0 } pk ? PokemonHistoryService.Soul(pk) : null;

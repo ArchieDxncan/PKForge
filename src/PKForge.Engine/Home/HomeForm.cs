@@ -25,14 +25,22 @@ public static class HomeForm
 
     /// <summary>The HOME form of the Pokémon in <paramref name="data"/>, or null when it has none
     /// other than its own bytes (already a Switch game's, or it cannot reach one).</summary>
-    public static HomeGameCopy? Build(byte[] data, string? format, HomeEntity? home, IPokemonHistoryStore? history, out IReadOnlyList<string> notes)
+    /// <param name="targetFormat">The Switch game it is going to ("PB7" for Let's Go), or null for the
+    /// form the Bank shows. With HOME's copy, that game gets HOME's own data for it.</param>
+    public static HomeGameCopy? Build(byte[] data, string? format, HomeEntity? home, IPokemonHistoryStore? history, out IReadOnlyList<string> notes,
+        string? targetFormat = null)
     {
         notes = [];
         if (EntityBytes.Parse(data, format) is not { Species: > 0 } pk || pk.IsEgg) return null;
 
         if (home is not null && home.ToGameFormat() is { } held)
         {
-            if (HomeUpdateBuilder.Build(home, pk, held.GetType(), out notes, out _) is { } updated)
+            var target = HomeTracking.SwitchType(targetFormat) ?? held.GetType();
+            // Not played since it left HOME: HOME's copy for that game exactly as HOME keeps it. Laying
+            // "what it did" on top would only put the other game's moves and EVs over HOME's own.
+            if (!PlayedSince(pk, held) && home.ToGameFormat(target) is { } exact && exact.GetType() == target)
+                return HomeTracking.CopyOf(exact);
+            if (HomeUpdateBuilder.Build(home, pk, target, out notes, out _) is { } updated)
                 return HomeTracking.CopyOf(updated);
         }
 
@@ -56,6 +64,16 @@ public static class HomeForm
             }
         }
         return null;
+    }
+
+    /// <summary>Whether <paramref name="pk"/> evolved, levelled, learned moves, trained or was renamed
+    /// after HOME made <paramref name="held"/> (the copy it left HOME as).</summary>
+    private static bool PlayedSince(PKM pk, PKM held)
+    {
+        var now = HomeMatcher.Baseline(pk);
+        var then = HomeMatcher.Baseline(held);
+        return now.Species != then.Species || now.Exp != then.Exp || now.Nickname != then.Nickname
+            || !now.Moves.SequenceEqual(then.Moves) || !now.EffortValues.SequenceEqual(then.EffortValues);
     }
 
     /// <summary>A blank save of <paramref name="version"/> whose trainer is the Pokémon's own, so the

@@ -535,7 +535,7 @@ public sealed class HomeTrackerService(
     /// <summary>Copies a HOME Pokémon into a game (previewed and confirmed by the caller) and links the copy.</summary>
     public async Task<TransferOutcome> CopyToGameAsync(HomeEntryInfo entry, DetectedSave target, CancellationToken cancellationToken = default)
     {
-        if (Entity(entry.Tracker) is not { } home || HomeTracking.GameCopy(home) is not { } copy)
+        if (Entity(entry.Tracker) is not { } home || CopyFor(home, target) is not { } copy)
             return new TransferOutcome(false, "PKForge's copy of this HOME Pokémon could not be read.");
         var outcome = await transfer.SendToGameAsync(copy.Data, copy.Nickname, target, cancellationToken, copy.Format).ConfigureAwait(false);
         if (!outcome.Success || outcome.Box < 0) return outcome;
@@ -551,16 +551,31 @@ public sealed class HomeTrackerService(
 
     /// <summary>A transfer preview of the HOME Pokémon going into <paramref name="target"/>.</summary>
     public async Task<TransferPreviewOutcome?> PreviewCopyAsync(HomeEntryInfo entry, DetectedSave target, CancellationToken cancellationToken = default) =>
-        Entity(entry.Tracker) is { } home && HomeTracking.GameCopy(home) is { } copy
+        Entity(entry.Tracker) is { } home && CopyFor(home, target) is { } copy
             ? await transfer.PreviewAsync(copy.Data, copy.Nickname, target, cancellationToken, copy.Format).ConfigureAwait(false)
             : null;
 
-    /// <summary>Copies a HOME Pokémon into the Bank and links it. Null when it could not be read.</summary>
+    /// <summary>What HOME sends <paramref name="target"/>: a Switch game gets HOME's own data for that
+    /// game (Let's Go its awakening values, size and Let's Go moves), any other game HOME's first copy.</summary>
+    private static HomeGameCopy? CopyFor(HomeEntity home, DetectedSave target) =>
+        HomeTracking.GameCopy(home, ShelfFilter.SwitchFormatOf(target.Generation, target.GameLabel));
+
+    /// <summary>Copies a HOME Pokémon into the Bank and links it, keeping HOME's record beside it
+    /// (<see cref="IBankService.HomeRecord"/>). Null when it could not be read.</summary>
     public BankEntry? CopyToBank(HomeEntryInfo entry)
     {
         if (Entity(entry.Tracker) is not { } home || HomeTracking.GameCopy(home) is not { } copy) return null;
         if (engine.TryDescribeEntity(copy.Data, "HOME", copy.Format) is not { } info) return null;
         var added = bank.Add(copy.Data, info);
+        // HOME's whole record goes with it: each Switch game it is sent to gets HOME's data for that game.
+        if (store.Record(entry.Tracker) is { } record)
+        {
+            try { bank.KeepHomeRecord(added.Id, record); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                AppLog.Warn("home", $"{entry.Nickname}'s HOME record could not be kept with it: {error.Message}");
+            }
+        }
         if (HomeTracking.TrackedSoulOf(copy.Data, copy.Format) is { } soul)
             store.SaveLink(new HomeLink(entry.Tracker, HomeLink.BankDocument, "Bank", soul, added.Box, added.Slot,
                 HomeMatchKind.Copied, DateTimeOffset.UtcNow, Baseline: HomeTracking.BaselineOf(copy.Data, copy.Format),

@@ -18,6 +18,8 @@ public static class BankHomeForms
 {
     private const string OnKey = "bank.homeform";
     private static readonly ConcurrentDictionary<Guid, (string Key, HomeGameCopy? Form, bool Synced)> Memory = new();
+    // The forms made for one Switch game ("PB7"...), by entry: memory only, they are quick to make again.
+    private static readonly ConcurrentDictionary<(Guid, string), (string Key, HomeGameCopy? Form)> ForFormat = new();
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     /// <summary>True (the default) when the Bank shows its Pokémon in their HOME form and gives it to Switch games.</summary>
@@ -39,10 +41,51 @@ public static class BankHomeForms
     /// world reads as generation 9 but is no HOME game: it gets the Pokémon's own bytes, so nothing a
     /// Switch game's form changes (moves, a restored Scarlet copy) reaches Minecraft.
     /// <paramref name="documentId"/> is the target's; null means the open save.</summary>
-    public static (byte[] Data, string? Format) ForGame(BankEntry entry, byte[] original, int generation, string gameLabel, string? documentId = null) =>
-        On && ShelfFilter.ConsoleOf(generation, gameLabel) == "Switch" && !IsCobblemon(documentId) && Get(entry, original) is { } form
-            ? (form.Data, form.Format)
-            : (original, entry.Info.Format);
+    /// A Pokémon that came from HOME is made from HOME's own data for the game it goes to (Let's Go
+    /// gets its Let's Go awakening values, size and moves back) when the game's label says which it is.
+    public static (byte[] Data, string? Format) ForGame(BankEntry entry, byte[] original, int generation, string gameLabel, string? documentId = null)
+    {
+        if (!On || ShelfFilter.ConsoleOf(generation, gameLabel) != "Switch" || IsCobblemon(documentId)) return (original, entry.Info.Format);
+        if (ShelfFilter.SwitchFormatOf(generation, gameLabel) is { } format && GetFor(entry, original, format) is { } exact)
+            return (exact.Data, exact.Format);
+        return Get(entry, original) is { } form ? (form.Data, form.Format) : (original, entry.Info.Format);
+    }
+
+    /// <summary>
+    /// The entry's form for the Switch game whose format is <paramref name="format"/>, from the HOME
+    /// record the Bank kept with it, else from its HOME link's copy. Null when it has neither (the
+    /// general HOME form, or its own bytes, then go).
+    /// </summary>
+    private static HomeGameCopy? GetFor(BankEntry entry, byte[] original, string format)
+    {
+        try
+        {
+            var services = IPlatformApplication.Current?.Services;
+            var kept = services?.GetService<IBankService>()?.HomeRecord(entry.Id);
+            HomeEntity? home = HomeTracking.ReadRecord(kept);
+            var homeKey = kept is null ? "" : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(kept))[..24];
+            if (home is null)
+            {
+                if (services?.GetService<HomeTrackerService>() is not { } tracking) return null;
+                var soul = HomeTracking.SoulOf(original, entry.Info.Format);
+                var link = soul is null ? null : tracking.Store.Links().FirstOrDefault(l => l.DocumentId == HomeLink.BankDocument && l.Soul == soul);
+                if (link is null) return null;
+                home = tracking.Entity(link.Tracker);
+                homeKey = $"{link.Tracker:X16}|{tracking.Store.Entries().FirstOrDefault(e => e.Tracker == link.Tracker)?.Hash}";
+            }
+            if (home is null) return null;
+            var key = $"{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(original))[..24]}|{homeKey}";
+            if (ForFormat.TryGetValue((entry.Id, format), out var known) && known.Key == key) return known.Form;
+            var form = HomeForm.Build(original, entry.Info.Format, home, PokemonHistorySetting.Active(), out _, format);
+            ForFormat[(entry.Id, format)] = (key, form);
+            return form;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            AppLog.Warn("bank", $"{entry.Info.Nickname}'s HOME data for that game could not be used: {error.Message}");
+            return null;
+        }
+    }
 
     private static bool IsCobblemon(string? documentId) =>
         PKForge.Engine.Cobblemon.CobblemonSaveStore.IsEntry(documentId

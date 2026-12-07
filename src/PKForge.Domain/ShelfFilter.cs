@@ -76,6 +76,27 @@ public static class ShelfFilter
             };
 
     /// <summary>
+    /// The Pokémon format a Switch game stores ("PB7" for Let's Go, "PK8" for Sword/Shield...), read
+    /// from its label as the shelf writes it ("Pokémon Let's Go, Eevee!"), so a Pokémon from HOME can
+    /// arrive with HOME's own data for that game. Null for anything else, or a label it cannot tell.
+    /// </summary>
+    public static string? SwitchFormatOf(int generation, string gameLabel)
+    {
+        if (ConsoleOf(generation, gameLabel) != "Switch") return null;
+        bool Named(params string[] names) => names.Any(name => gameLabel.Contains(name, StringComparison.OrdinalIgnoreCase));
+        return generation switch
+        {
+            7 => "PB7",
+            8 when Named("Brilliant Diamond", "Shining Pearl", "BDSP") => "PB8",
+            8 when Named("Legends: Arceus", "Legends Arceus") => "PA8",
+            8 when Named("Sword", "Shield") => "PK8",
+            9 when Named("Legends: Z-A", "Legends Z-A") => "PA9",
+            9 when Named("Scarlet", "Violet") => "PK9",
+            _ => null,
+        };
+    }
+
+    /// <summary>
     /// A ROM hack: the player marked it as one (any "hack-" choice, or a hack title such as
     /// Unbound), or the bytes are a hack-only layout (CFRU, Recharged Yellow,
     /// Quetzal, Soul Gold, pokeemerald-expansion, Origin HeartGold).

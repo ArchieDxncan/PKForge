@@ -191,6 +191,8 @@ public sealed class FileBankService : IBankService
             // back if the index cannot follow, so bytes and facts never disagree.
             var previous = File.ReadAllBytes(DataPath(id));
             AtomicFile.Write(DataPath(id), data);
+            // Edited: HOME's copy is older than this now, so it must never be handed out in its place.
+            if (!previous.AsSpan().SequenceEqual(data)) DropHomeRecord(id);
             try
             {
                 Commit(() =>
@@ -227,6 +229,7 @@ public sealed class FileBankService : IBankService
             // Bytes go only once the index no longer lists them.
             try { File.Delete(DataPath(id)); }
             catch { /* index is authoritative; orphan bytes are harmless */ }
+            DropHomeRecord(id);
         }
     }
 
@@ -252,6 +255,7 @@ public sealed class FileBankService : IBankService
             {
                 try { File.Delete(DataPath(id)); }
                 catch { /* index is authoritative; orphan bytes are harmless */ }
+                DropHomeRecord(id);
             }
             return releasing.Count;
         }
@@ -465,6 +469,37 @@ public sealed class FileBankService : IBankService
     }
 
     private string DataPath(Guid id) => Path.Combine(_root, id.ToString("N") + ".bin");
+
+    /// <summary>The HOME record an entry was copied from (see <see cref="IBankService.HomeRecord"/>).</summary>
+    private string HomeRecordPath(Guid id) => Path.Combine(_root, id.ToString("N") + ".home");
+
+    public byte[]? HomeRecord(Guid id)
+    {
+        lock (_gate)
+        {
+            if (!_entries.Any(e => e.Id == id)) return null;
+            try { return File.Exists(HomeRecordPath(id)) ? File.ReadAllBytes(HomeRecordPath(id)) : null; }
+            catch (IOException) { return null; }
+        }
+    }
+
+    public void KeepHomeRecord(Guid id, byte[] record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        lock (_gate)
+        {
+            if (!_entries.Any(e => e.Id == id)) throw new InvalidOperationException("Unknown bank entry.");
+            EnsureWritable();
+            AtomicFile.Write(HomeRecordPath(id), record);
+        }
+    }
+
+    /// <summary>Lets an entry's HOME record go (edited or released); a leftover file is harmless.</summary>
+    private void DropHomeRecord(Guid id)
+    {
+        try { File.Delete(HomeRecordPath(id)); }
+        catch { /* only ever read for an entry that still has it */ }
+    }
     private string IndexPath => Path.Combine(_root, "index.json");
 
     // MigrationVersion, LockedBoxes and BoxGroups are absent from older indexes and read as

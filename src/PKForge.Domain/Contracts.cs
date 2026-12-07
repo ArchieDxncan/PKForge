@@ -238,6 +238,16 @@ public interface IBankService
     /// </summary>
     IReadOnlyList<BankEntry> AddMany(IReadOnlyList<BankDeposit> deposits);
     byte[] GetData(Guid id);
+
+    /// <summary>
+    /// The HOME record (.ph file bytes) the entry was copied from, kept beside it so a Switch game
+    /// it goes to gets HOME's own data for that game. Null when it has none: it did not come from
+    /// HOME, or it was edited since (an edit would be undone by HOME's older copy).
+    /// </summary>
+    byte[]? HomeRecord(Guid id) => null;
+
+    /// <summary>Keeps <paramref name="record"/> (a HOME record's bytes) beside the entry; see <see cref="HomeRecord"/>.</summary>
+    void KeepHomeRecord(Guid id, byte[] record) { }
     void Move(Guid id, int box, int slot);
     void Remove(Guid id);
     /// <summary>Removes every given entry in one index write (organizer releases); unknown ids
