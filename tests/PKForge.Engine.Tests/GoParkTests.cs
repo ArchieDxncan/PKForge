@@ -82,7 +82,7 @@ public class GoParkTests
     public void Nothing_can_be_put_into_the_park()
     {
         using var session = Open(out _, out _);
-        Assert.Throws<InvalidOperationException>(() => session.MoveSlot(0, 0, ParkBox, 5));
+        Assert.Throws<InvalidOperationException>(() => session.MoveSlot(-1, 0, ParkBox, 5)); // from the party
         Assert.Throws<InvalidOperationException>(() => session.MoveSlot(ParkBox, 0, 0, 0)); // onto a Pokémon
         Assert.Throws<InvalidOperationException>(() => session.ApplyEdit(ParkBox, 0, new EntityEdit(Nickname: "Bird")));
         Assert.Equal(144, session.ReadEntity(ParkBox, 0).Species);

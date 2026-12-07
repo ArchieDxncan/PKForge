@@ -101,7 +101,10 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
 
     /// <summary>Box -1 addresses the party (0-5, compact like the games).</summary>
     private PKM GetEntityCore(int box, int slot)
-        => box == -1 ? SaveParser.PartySlot(_save, slot) : box >= _save.BoxCount ? ParkEntity(box, slot) : _save.GetBoxSlotAtIndex(box, slot);
+        => box == -1 ? SaveParser.PartySlot(_save, slot)
+            : box >= _save.BoxCount ? ParkEntity(box, slot)
+            : BoxWrites.HoldsPartyPokemon(_save, box, slot) ? _save.BlankPKM // shown in the party only, as in game
+            : _save.GetBoxSlotAtIndex(box, slot);
 
     public (string Name, int Tid, int Sid)? OriginalTrainerOf(int box, int slot)
     {
@@ -839,10 +842,15 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         var mons = LivingDexBundles.Read(compressedBundle, _save.Context, _save.PKMType);
         var capacity = _save.BoxCount * _save.BoxSlotCount;
         var placed = 0;
+        var position = 0;
         foreach (var mon in mons)
         {
-            if (placed >= capacity) break;
-            _save.SetStoredBoxSlot(mon, placed / _save.BoxSlotCount, placed % _save.BoxSlotCount, ImportNone);
+            // A Let's Go party Pokémon's spot is stepped over: the party keeps it.
+            while (position < capacity && BoxWrites.HoldsPartyPokemon(_save, position / _save.BoxSlotCount, position % _save.BoxSlotCount))
+                position++;
+            if (position >= capacity) break;
+            _save.SetStoredBoxSlot(mon, position / _save.BoxSlotCount, position % _save.BoxSlotCount, ImportNone);
+            position++;
             placed++;
         }
         return placed;
@@ -906,6 +914,8 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         {
             for (var slot = 0; slot < slotsPerBox; slot++)
             {
+                // A Let's Go party Pokémon's spot is not the boxes' to sort: it stays where the party points.
+                if (BoxWrites.HoldsPartyPokemon(_save, box, slot)) continue;
                 if (placed < mons.Count)
                     SetEntityCore(box, slot, mons[placed++]);
                 else
@@ -1101,6 +1111,9 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         if (a == b) return;
         ThrowIfPark(a);
         ThrowIfPark(b);
+        if (_save is SAV7b && Enumerable.Range(0, _save.BoxSlotCount).Any(slot =>
+                BoxWrites.HoldsPartyPokemon(_save, a, slot) || BoxWrites.HoldsPartyPokemon(_save, b, slot)))
+            throw new InvalidOperationException("One of those boxes holds a party Pokémon, which Let's Go keeps in place. Move it out of the party first.");
         if (!_save.SwapBox(a, b))
             throw new InvalidOperationException("This save does not allow one of those boxes to move.");
     }
@@ -1120,7 +1133,7 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
                 if (targetBox == box) continue;
                 for (var targetSlot = 0; targetSlot < _save.BoxSlotCount; targetSlot++)
                 {
-                    if (GetEntityCore(targetBox, targetSlot).Species != 0) continue;
+                    if (GetEntityCore(targetBox, targetSlot).Species != 0 || BoxWrites.HoldsPartyPokemon(_save, targetBox, targetSlot)) continue;
                     SetEntityCore(targetBox, targetSlot, mon);
                     landed = true;
                     break;
@@ -1128,6 +1141,11 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
             }
             SetEntityCore(box, slot, _save.BlankPKM);
         }
+
+        // Let's Go's boxes are one packed list (packed again on every write), and its party points at
+        // spots in it: moving boxes would leave the party pointing at other Pokémon. The emptied box
+        // closes up when the list is packed.
+        if (_save is SAV7b) return;
 
         // Save formats have a fixed physical box count. Logical deletion closes the
         // ordering gap and leaves one new empty box at the end. PKHeX's MoveBox assumes
@@ -1147,7 +1165,8 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         ThrowIfDisposed();
         if ((uint)box >= (uint)_save.BoxCount) return;
         for (var slot = 0; slot < _save.BoxSlotCount; slot++)
-            SetEntityCore(box, slot, _save.BlankPKM);
+            if (!BoxWrites.HoldsPartyPokemon(_save, box, slot)) // the party keeps its own
+                SetEntityCore(box, slot, _save.BlankPKM);
     }
 
     public IReadOnlyList<int> GetSpeciesTypes(int species)
@@ -3227,7 +3246,7 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         for (var box = 0; box < _save.BoxCount; box++)
         for (var slot = 0; slot < _save.BoxSlotCount; slot++)
         {
-            var entity = _save.GetBoxSlotAtIndex(box, slot);
+            var entity = GetEntityCore(box, slot);
             slots.Add(new SlotSummary(box, slot, entity.Species == 0 ? null : entity.Species,
                 entity.IsNicknamed ? entity.Nickname : null, entity.IsShiny,
                 entity.Species == 0 || entity.Valid, entity.Form, entity.IsEgg, entity.HeldItem, EntitySprite.Traits(entity)));
