@@ -50,7 +50,10 @@ public static class HomeUpdateBuilder
         }
 
         var moves = PokemonHistoryService.Moves(game).Where(m => m != 0 && m <= copy.MaxMoveID).ToArray();
-        if (moves.Length > 0 && !moves.SequenceEqual(PokemonHistoryService.Moves(copy).Where(m => m != 0)))
+        // Let's Go has few of the other games' moves: HOME's Let's Go moves stay unless every move it
+        // has now is one Let's Go has, so moves Let's Go lacks never leave it with blanks in their place.
+        var fits = copy is not PB7 || moves.All(LetsGoMoves.Has);
+        if (fits && moves.Length > 0 && !moves.SequenceEqual(PokemonHistoryService.Moves(copy).Where(m => m != 0)))
         {
             copy.Move1 = moves.ElementAtOrDefault(0);
             copy.Move2 = moves.ElementAtOrDefault(1);

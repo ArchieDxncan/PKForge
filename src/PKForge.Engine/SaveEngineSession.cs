@@ -1762,8 +1762,10 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
             refusal = "Only the transfer flow can take a Pokémon back to an older game, because it shows what the downgrade changes.";
             return null;
         }
+        // HOME's Let's Go moves when it has them; one never in Let's Go has none there (HOME makes its
+        // Let's Go data blank), so it keeps the moves it was sent with.
         if (conversion.Entity is PB7 arriving)
-            conversion = FitLetsGoMoves(conversion, arriving, fromHome ?? imported);
+            conversion = FitLetsGoMoves(conversion, arriving, fromHome is { Move1: not 0 } ? fromHome : imported);
         if (box == -1)
         {
             if (_save.PartyCount >= 6)

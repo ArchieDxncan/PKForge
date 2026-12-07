@@ -143,4 +143,84 @@ public sealed class HomeLetsGoReturnTests
         Assert.Equal(original.EncryptionConstant, landed.EncryptionConstant);
         Assert.Equal(new[] { original.Move1, original.Move2 }, new[] { landed.Move1, landed.Move2 });
     }
+
+    /// <summary>A Sword Pikachu that has been in HOME but never in Let's Go: HOME has no Let's Go data for it.</summary>
+    private static (byte[] Record, byte[] Sent) SwordPikachuInHome()
+    {
+        var pk = new PK8
+        {
+            Species = (ushort)Species.Pikachu, PID = 0x1A2B3C4D, EncryptionConstant = 0x5E6F7081,
+            TID16 = 1234, SID16 = 5678, OriginalTrainerName = "ARCHIE", Version = GameVersion.SW,
+            Language = (int)LanguageID.English, MetLocation = 12, MetLevel = 5, Ball = (byte)Ball.Poke,
+            MetYear = 20, MetMonth = 1, MetDay = 1,
+            Move1 = (ushort)Move.Thunderbolt, Move2 = (ushort)Move.QuickAttack, Move3 = (ushort)Move.Nuzzle, Move4 = (ushort)Move.Thunder,
+            Tracker = 0x0A0B0C0D0E0F1011,
+        };
+        pk.Nickname = SpeciesName.GetSpeciesNameGeneration(pk.Species, (int)LanguageID.English, 8);
+        pk.CurrentLevel = 40;
+        pk.ResetPartyStats();
+        pk.RefreshChecksum();
+        var pkh = PKH.ConvertFromPKM(pk);
+        pkh.Tracker = 0x0A0B0C0D0E0F1011;
+        pkh.EncryptionSeed = 0x1122334455667788;
+        var record = new byte[pkh.SIZE_STORED];
+        pkh.WriteDecryptedDataStored(record);
+        var sent = new byte[pk.SIZE_PARTY];
+        pk.WriteDecryptedDataParty(sent);
+        return (record, sent);
+    }
+
+    [Fact]
+    public void One_never_in_Let_s_Go_keeps_the_moves_it_was_sent_with()
+    {
+        var (record, sent) = SwordPikachuInHome();
+
+        var pk = Arrive(record, sent, "Pokémon Let's Go, Pikachu!");
+
+        Assert.Equal((ushort)Species.Pikachu, pk.Species);
+        var sentMoves = new[] { (ushort)Move.Thunderbolt, (ushort)Move.QuickAttack, (ushort)Move.Nuzzle, (ushort)Move.Thunder };
+        Assert.Contains(sentMoves, LetsGoMoves.Has);
+        Assert.Equal(sentMoves.Where(LetsGoMoves.Has), new[] { pk.Move1, pk.Move2, pk.Move3, pk.Move4 }.Where(m => m != 0));
+    }
+
+    /// <summary>Played in Sword/Shield since: levelled and taught moves Let's Go doesn't have.</summary>
+    private static byte[] PlayedInSword(HomeEntity home, params ushort[] moves)
+    {
+        var played = (PK8)EntityBytes.Parse(SwordCopy(home), "PK8")!;
+        played.CurrentLevel = 60;
+        played.Move1 = moves.ElementAtOrDefault(0); played.Move2 = moves.ElementAtOrDefault(1);
+        played.Move3 = moves.ElementAtOrDefault(2); played.Move4 = moves.ElementAtOrDefault(3);
+        played.RefreshChecksum();
+        var bytes = new byte[played.SIZE_PARTY];
+        played.WriteDecryptedDataParty(bytes);
+        return bytes;
+    }
+
+    private static ushort[] MovesOf(PKM pk) => [pk.Move1, pk.Move2, pk.Move3, pk.Move4];
+
+    [Fact]
+    public void Sword_moves_Let_s_Go_lacks_leave_HOME_s_Let_s_Go_moves_in_place()
+    {
+        var (home, record) = InHomeAfterSwordShield(GoArticuno());
+        var sent = PlayedInSword(home, (ushort)Move.Hurricane, (ushort)Move.FreezeDry, (ushort)Move.IceBeam, (ushort)Move.Roost);
+        Assert.False(LetsGoMoves.Has((ushort)Move.Hurricane));
+
+        var pk = Arrive(record, sent, "Pokémon Let's Go, Eevee!");
+
+        Assert.Equal(GoArticuno().Moves, MovesOf(pk));
+        Assert.Equal(60, pk.CurrentLevel); // the play still comes with it
+        Assert.Equal(200, pk.AV_HP);
+    }
+
+    [Fact]
+    public void Moves_learned_since_that_Let_s_Go_has_come_with_it()
+    {
+        var (home, record) = InHomeAfterSwordShield(GoArticuno());
+        ushort[] learned = [(ushort)Move.IceBeam, (ushort)Move.Blizzard, (ushort)Move.Reflect, (ushort)Move.Agility];
+        Assert.All(learned, m => Assert.True(LetsGoMoves.Has(m)));
+
+        var pk = Arrive(record, PlayedInSword(home, learned), "Pokémon Let's Go, Eevee!");
+
+        Assert.Equal(learned, MovesOf(pk));
+    }
 }
