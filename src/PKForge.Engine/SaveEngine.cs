@@ -15,9 +15,14 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
     /// <summary>Where the sessions note a Pokémon's identities as they convert it (always on); unset in tests and tools.</summary>
     public IIdentityTrail? Trail { get; init; }
 
+    /// <summary>HOME's record of a Pokémon by its HOME tracker, for the sessions this engine opens
+    /// (<see cref="SaveEngineSession.HomeSource"/>); unset in tests and tools.</summary>
+    public Func<ulong, byte[]?>? HomeRecords { get; init; }
+
     private SaveEngineSession Attach(SaveEngineSession session)
     {
         session.HistorySource = History;
+        session.HomeSource = HomeRecords;
         session.Trail = Trail;
         return session;
     }

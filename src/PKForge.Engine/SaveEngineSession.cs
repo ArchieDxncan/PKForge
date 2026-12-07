@@ -1740,7 +1740,9 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
             refusal ??= "This is not a readable Pokémon file.";
             return null;
         }
-        var conversion = CrossFormatConverter.Convert(imported, _save, out refusal, traveler?.Hack);
+        // Been in HOME: HOME's own data for this game, whatever route it came by.
+        var fromHome = traveler is null ? FromHome(imported) : null;
+        var conversion = CrossFormatConverter.Convert(fromHome ?? imported, _save, out refusal, traveler?.Hack);
         if (conversion is null) return null;
         // Whatever the route, a slot never takes another species, or none, for the one that was sent.
         if (conversion.Entity.Species != imported.Species)
@@ -1752,7 +1754,8 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         // What a hack's record was read into is no copy it ever was: history has nothing to keep of it.
         // Cobblemon reads as Scarlet/Violet's format but is no Scarlet: a Scarlet copy is not restored
         // there, nor is the Cobblemon one kept as Scarlet's (Cobblemon keeps its own, CobblemonOriginals).
-        if (traveler?.Hack is null && _save is not Cobblemon.SAVCobblemon && HistorySource?.Invoke() is { } history)
+        // HOME's own copy for this game is the truth of where it has been: history does not restore over it.
+        if (fromHome is null && traveler?.Hack is null && _save is not Cobblemon.SAVCobblemon && HistorySource?.Invoke() is { } history)
             (conversion, trip) = PokemonHistoryService.Apply(history, imported, conversion, _save);
         if (conversion.Backwards && !allowBackwards)
         {
@@ -1760,7 +1763,7 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
             return null;
         }
         if (conversion.Entity is PB7 arriving)
-            conversion = FitLetsGoMoves(conversion, arriving, imported);
+            conversion = FitLetsGoMoves(conversion, arriving, fromHome ?? imported);
         if (box == -1)
         {
             if (_save.PartyCount >= 6)
@@ -1791,6 +1794,41 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
     /// run (a transfer preview, the hex editor, a refused write) never leaves a trace.
     /// </summary>
     public Func<IPokemonHistoryStore?>? HistorySource { get; set; }
+
+    /// <summary>
+    /// HOME's record of a Pokémon by its HOME tracker (a .ph file's bytes), or null when PKForge has
+    /// none. Set by the app from the HOME Pokémon it has read; unset (tests, tools), imports convert
+    /// as they always have. See <see cref="FromHome"/>.
+    /// </summary>
+    public Func<ulong, byte[]?>? HomeSource { get; set; }
+
+    /// <summary>
+    /// The Pokémon a Switch game gets when the one sent has been in HOME: HOME's own data for this
+    /// game's format (Let's Go its awakening values, size and Let's Go moves), with what it did since
+    /// it left HOME on top. Found by the HOME tracker the Pokémon carries, so every route into the save
+    /// (the Bank, HOME, a file) gets it. Null when it has no tracker, PKForge has no HOME record of it,
+    /// it is already in this game's format (it keeps its exact bytes), or this game is not one HOME has data for.
+    /// </summary>
+    private PKM? FromHome(PKM sent)
+    {
+        if (HomeSource is null || _save is Cobblemon.SAVCobblemon || sent.GetType() == _save.PKMType) return null;
+        if (sent is not IHomeTrack { Tracker: not 0 } tracked) return null;
+        if (Home.HomeTracking.SwitchFormat(_save.PKMType) == HomeGameDataFormat.None) return null;
+        try
+        {
+            if (Home.HomeTracking.ReadRecord(HomeSource(tracked.Tracker)) is not { } home || home.Tracker != tracked.Tracker) return null;
+            var data = new byte[sent.SIZE_PARTY];
+            sent.WriteDecryptedDataParty(data);
+            var form = Home.HomeForm.Build(data, EntityBytes.FormatOf(sent), home, null, out _, _save.PKMType.Name);
+            return form is not null && EntityBytes.Parse(form.Data, form.Format) is { Species: > 0 } made && made.GetType() == _save.PKMType
+                ? made
+                : null;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or IndexOutOfRangeException or IOException)
+        {
+            return null; // no HOME data this time: it converts as before
+        }
+    }
 
     private readonly List<(HistoryTripPlan Trip, PKM Landed)> _pendingHistory = [];
 

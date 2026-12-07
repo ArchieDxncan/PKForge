@@ -47,7 +47,13 @@ public static class MauiProgram
                 fonts.AddFont("NDS12.ttf", "PixelUI");
             });
         // Pokémon History reaches every save session the engine opens, and only while it is on.
-        builder.Services.AddSingleton<ISaveEngine>(_ => new SaveEngine { History = Services.PokemonHistorySetting.Active, Trail = Services.IdentityTrails.Shared });
+        builder.Services.AddSingleton<ISaveEngine>(sp => new SaveEngine
+        {
+            History = Services.PokemonHistorySetting.Active,
+            Trail = Services.IdentityTrails.Shared,
+            // A Pokémon that has been in HOME arrives in a Switch game with HOME's own data for it.
+            HomeRecords = tracker => sp.GetService<HomeStore>()?.Record(tracker),
+        });
         builder.Services.AddSingleton<IGameDataService, GameDataService>();
         builder.Services.AddSingleton<TrainerProfileStore>();
         builder.Services.AddSingleton<IGenerationOwnershipSettings>(sp => sp.GetRequiredService<TrainerProfileStore>());
