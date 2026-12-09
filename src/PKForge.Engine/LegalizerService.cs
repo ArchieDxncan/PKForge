@@ -165,7 +165,7 @@ public sealed class LegalizerService : ILegalizerService
 
         // Box -1 is the party: it has its own accessors, and the box path would go out
         // of range and abort the whole mutation behind the loading overlay.
-        var current = box == -1 ? save.GetPartySlotAtIndex(slot) : save.GetBoxSlotAtIndex(box, slot);
+        var current = box == -1 ? save.GetPartySlotAtIndex(slot) : save.GetStoredBoxSlot(box, slot);
         if (current.Species == 0)
             return new GenerationOutcome(false, "Empty slot.");
         if (new LegalityAnalysis(current).Valid)
@@ -337,7 +337,7 @@ public sealed class LegalizerService : ILegalizerService
             var (box, slot) = slots[i];
             // Party (-1) and boxes have different accessors; the box path would go out
             // of range and abort the whole batch behind the loading overlay.
-            var current = box == -1 ? save.GetPartySlotAtIndex(slot) : save.GetBoxSlotAtIndex(box, slot);
+            var current = box == -1 ? save.GetPartySlotAtIndex(slot) : save.GetStoredBoxSlot(box, slot);
             if (current.Species != 0 && !new LegalityAnalysis(current).Valid)
             {
                 var candidate = LegalizeKeepingOrigin(save, current);
@@ -502,7 +502,7 @@ public sealed class LegalizerService : ILegalizerService
     {
         for (var box = 0; box < save.BoxCount; box++)
         for (var slot = 0; slot < save.BoxSlotCount; slot++)
-            if (save.GetBoxSlotAtIndex(box, slot).Species == 0)
+            if (save.GetStoredBoxSlot(box, slot).Species == 0)
                 return (box, slot);
         return null;
     }

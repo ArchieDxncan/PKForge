@@ -103,8 +103,7 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
     private PKM GetEntityCore(int box, int slot)
         => box == -1 ? SaveParser.PartySlot(_save, slot)
             : box >= _save.BoxCount ? ParkEntity(box, slot)
-            : BoxWrites.HoldsPartyPokemon(_save, box, slot) ? _save.BlankPKM // shown in the party only, as in game
-            : _save.GetBoxSlotAtIndex(box, slot);
+            : _save.GetStoredBoxSlot(box, slot); // Let's Go: along its list, the party not in it
 
     public (string Name, int Tid, int Sid)? OriginalTrainerOf(int box, int slot)
     {
@@ -763,7 +762,7 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
             return;
         }
 
-        var target = _save.GetBoxSlotAtIndex(toBox, toSlot);
+        var target = _save.GetStoredBoxSlot(toBox, toSlot);
         if (fromBox == -1)
         {
             // Out of the party: the mon lands at the box slot. A box mon it lands on takes its
@@ -845,8 +844,8 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         var position = 0;
         foreach (var mon in mons)
         {
-            // A Let's Go party Pokémon's spot is stepped over: the party keeps it.
-            while (position < capacity && BoxWrites.HoldsPartyPokemon(_save, position / _save.BoxSlotCount, position % _save.BoxSlotCount))
+            // Let's Go's last spots (the party's share of its list) have no place: the bundle stops there.
+            while (position < capacity && BoxWrites.HasNoPlace(_save, position / _save.BoxSlotCount, position % _save.BoxSlotCount))
                 position++;
             if (position >= capacity) break;
             _save.SetStoredBoxSlot(mon, position / _save.BoxSlotCount, position % _save.BoxSlotCount, ImportNone);
@@ -914,8 +913,8 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         {
             for (var slot = 0; slot < slotsPerBox; slot++)
             {
-                // A Let's Go party Pokémon's spot is not the boxes' to sort: it stays where the party points.
-                if (BoxWrites.HoldsPartyPokemon(_save, box, slot)) continue;
+                // Let's Go's last spots (the party's share of its list) hold nothing.
+                if (BoxWrites.HasNoPlace(_save, box, slot)) continue;
                 if (placed < mons.Count)
                     SetEntityCore(box, slot, mons[placed++]);
                 else
@@ -1111,9 +1110,21 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         if (a == b) return;
         ThrowIfPark(a);
         ThrowIfPark(b);
-        if (_save is SAV7b && Enumerable.Range(0, _save.BoxSlotCount).Any(slot =>
-                BoxWrites.HoldsPartyPokemon(_save, a, slot) || BoxWrites.HoldsPartyPokemon(_save, b, slot)))
-            throw new InvalidOperationException("One of those boxes holds a party Pokémon, which Let's Go keeps in place. Move it out of the party first.");
+        if (_save is SAV7b)
+        {
+            // Let's Go's boxes are stretches of its list, the party skipped: the two stretches trade
+            // Pokémon spot by spot, and the party stays where it is.
+            if (Enumerable.Range(0, _save.BoxSlotCount).Any(slot => BoxWrites.HasNoPlace(_save, a, slot) || BoxWrites.HasNoPlace(_save, b, slot)))
+                throw new InvalidOperationException(BoxWrites.NoRoom);
+            for (var slot = 0; slot < _save.BoxSlotCount; slot++)
+            {
+                var first = GetEntityCore(a, slot);
+                var second = GetEntityCore(b, slot);
+                SetEntityCore(a, slot, second);
+                SetEntityCore(b, slot, first);
+            }
+            return;
+        }
         if (!_save.SwapBox(a, b))
             throw new InvalidOperationException("This save does not allow one of those boxes to move.");
     }
@@ -1133,7 +1144,7 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
                 if (targetBox == box) continue;
                 for (var targetSlot = 0; targetSlot < _save.BoxSlotCount; targetSlot++)
                 {
-                    if (GetEntityCore(targetBox, targetSlot).Species != 0 || BoxWrites.HoldsPartyPokemon(_save, targetBox, targetSlot)) continue;
+                    if (GetEntityCore(targetBox, targetSlot).Species != 0 || BoxWrites.HasNoPlace(_save, targetBox, targetSlot)) continue;
                     SetEntityCore(targetBox, targetSlot, mon);
                     landed = true;
                     break;
@@ -1165,7 +1176,7 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         ThrowIfDisposed();
         if ((uint)box >= (uint)_save.BoxCount) return;
         for (var slot = 0; slot < _save.BoxSlotCount; slot++)
-            if (!BoxWrites.HoldsPartyPokemon(_save, box, slot)) // the party keeps its own
+            if (!BoxWrites.HasNoPlace(_save, box, slot)) // Let's Go's last spots, the party's share, hold nothing
                 SetEntityCore(box, slot, _save.BlankPKM);
     }
 
@@ -1903,7 +1914,7 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         for (var slot = 0; slot < _save.PartyCount; slot++) Add(_save.GetPartySlotAtIndex(slot));
         for (var box = 0; box < _save.BoxCount; box++)
         for (var slot = 0; slot < _save.BoxSlotCount; slot++)
-            Add(_save.GetBoxSlotAtIndex(box, slot));
+            Add(_save.GetStoredBoxSlot(box, slot));
         return roster;
     }
 
@@ -2322,7 +2333,7 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         {
             for (slot = 0; slot < _save.BoxSlotCount; slot++)
             {
-                if (_save.GetBoxSlotAtIndex(box, slot).Species == 0)
+                if (_save.GetStoredBoxSlot(box, slot).Species == 0 && !BoxWrites.HasNoPlace(_save, box, slot))
                     return true;
             }
         }

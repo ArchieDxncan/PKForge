@@ -72,8 +72,8 @@ public class GoParkTests
         Assert.Equal([1], session.Snapshot.Slots.Where(s => s.Box == ParkBox && s.Species is not null).Select(s => s.Species!.Value));
 
         using var reopened = engine.OpenSession(session.Serialize(), "x", SaveFormat.Auto);
-        // Written packed, as the game keeps it: straight after the two party Pokémon.
-        Assert.Equal(144, reopened.ReadEntity(0, 2).Species);
+        // Written packed, as the game keeps it: straight after the two party Pokémon, the boxes' first spot.
+        Assert.Equal(144, reopened.ReadEntity(0, 0).Species);
         Assert.Equal(1, reopened.ReadEntity(ParkBox, 0).Species);
         Assert.Null(engine.CheckWriteSafety(bytes, session.Serialize(), null));
     }
@@ -83,6 +83,7 @@ public class GoParkTests
     {
         using var session = Open(out _, out _);
         Assert.Throws<InvalidOperationException>(() => session.MoveSlot(-1, 0, ParkBox, 5)); // from the party
+        session.MoveSlot(ParkBox, 1, 0, 0); // Bulbasaur out to the boxes' first spot
         Assert.Throws<InvalidOperationException>(() => session.MoveSlot(ParkBox, 0, 0, 0)); // onto a Pokémon
         Assert.Throws<InvalidOperationException>(() => session.ApplyEdit(ParkBox, 0, new EntityEdit(Nickname: "Bird")));
         Assert.Equal(144, session.ReadEntity(ParkBox, 0).Species);

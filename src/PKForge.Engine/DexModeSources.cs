@@ -58,7 +58,7 @@ public static class DexModeSources
             for (var slot = 0; slot < save.PartyCount; slot++) Add(save.GetPartySlotAtIndex(slot), -1, slot);
             for (var box = 0; box < save.BoxCount; box++)
                 for (var slot = 0; slot < save.BoxSlotCount; slot++)
-                    Add(save.GetBoxSlotAtIndex(box, slot), box, slot);
+                    Add(save.GetStoredBoxSlot(box, slot), box, slot);
             return list;
         }
         foreach (var slot in session.Snapshot.Slots)

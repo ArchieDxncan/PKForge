@@ -73,7 +73,7 @@ public sealed partial class SaveEngineSession
     {
         if (toBox == -1 || IsParkBox(toBox))
             throw new InvalidOperationException(NothingIntoPark);
-        if (_save.GetBoxSlotAtIndex(toBox, toSlot).Species != 0)
+        if (_save.GetStoredBoxSlot(toBox, toSlot).Species != 0)
             throw new InvalidOperationException("A GO Park Pokémon can only move into an empty box spot.");
         if (ParkIndexAt(fromBox, fromSlot) is not { } index) return;
         _save.SetStoredBoxSlot(ParkPokemon(index).Clone(), toBox, toSlot, ImportReceived);
