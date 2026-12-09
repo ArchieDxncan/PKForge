@@ -3658,6 +3658,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             (i, legality) => SummaryLoaders.FromSlot(session, summaries, box, i, legality),
             box == -1 ? "Party" : $"Box {box + 1:00}",
             CanEdit: true,
+            Games: services?.GetService<ISaveEngine>() is { } engine ? SummaryLoaders.GamesOfSlots(session, engine, summaries, box) : null,
             Icon: i => i < slots.Count && slots[i].Species is int species ? new SlotIcon(species, slots[i].Form, slots[i].IsShiny, slots[i].HasItem, slots[i].Traits) : null,
             Moved: i =>
             {

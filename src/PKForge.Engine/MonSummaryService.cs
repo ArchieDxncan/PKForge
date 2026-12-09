@@ -100,9 +100,34 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
             HistoryKey = entity is not null && PokemonHistoryService.Covers(entity) ? PokemonHistoryService.Soul(entity) : null,
             LegalityError = legalityError,
             LegalityUnsupported = !session.SupportsLegalityAnalysis,
+            Exp = isEgg || entity is null ? null : Try(() => ExpOf(entity)),
+            Size = entity is null ? null : SizeOf(entity),
+            Alpha = entity is IAlphaReadOnly alpha && entity is PA8 or PA9 ? alpha.IsAlpha : null,
+            Gigantamax = entity is IGigantamaxReadOnly gmax && entity is PK8 ? gmax.CanGigantamax : null,
+            DynamaxLevel = entity is IDynamaxLevelReadOnly dynamax && entity is PK8 ? dynamax.DynamaxLevel : null,
             // Matchups, tier, speed and coverage; null on ROM hacks and the Legends games.
             Battle = isEgg ? null : Try(() => StrategyService.Describe(session, box, slot)),
         };
+    }
+
+    private static ExpInfo ExpOf(PKM pk)
+    {
+        var growth = pk.PersonalInfo.EXPGrowth;
+        var level = Experience.GetLevel(pk.EXP, growth);
+        if (level >= Experience.MaxLevel) return new ExpInfo(pk.EXP, null, Experience.MaxLevel);
+        var next = Experience.GetEXP((byte)(level + 1), growth);
+        return new ExpInfo(pk.EXP, Math.Max(0L, (long)next - pk.EXP), level + 1);
+    }
+
+    private static SizeInfo? SizeOf(PKM pk)
+    {
+        if (pk is not IScaledSize size) return null;
+        int? scale = pk is IScaledSize3 s3 ? s3.Scale : null;
+        double? height = null, weight = null;
+        // Let's Go and Legends: Arceus keep the height (cm) and weight (hg) the game worked out.
+        if (pk is IScaledSizeAbsolute absolute && absolute.HeightAbsolute > 0)
+            (height, weight) = (Math.Round(absolute.HeightAbsolute / 100.0, 2), Math.Round(absolute.WeightAbsolute / 10.0, 1));
+        return new SizeInfo(size.HeightScalar, size.WeightScalar, scale, height, weight);
     }
 
     /// <summary>The sprite traits: straight from the entity when it parses, else the snapshot slot's

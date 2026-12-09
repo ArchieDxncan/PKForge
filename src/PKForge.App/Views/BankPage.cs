@@ -856,6 +856,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 : Task.FromResult<MonSummary?>(null),
             $"{(_home is null ? "Bank" : "HOME")} · Box {box + 1:00}",
             CanEdit: _home is null && Allowed(SaveAction.EditMon),
+            Games: SummaryLoaders.GamesOfBank(_bank, engine, summaries, slot => entries.TryGetValue(slot, out var e) ? e : null),
             Icon: slot => entries.TryGetValue(slot, out var e) ? new SlotIcon(e.Info.Species, e.Info.Form, e.Info.Shiny, _facts.HeldItem(e) != 0, e.Info.Traits ?? default) : null,
             Moved: slot =>
             {

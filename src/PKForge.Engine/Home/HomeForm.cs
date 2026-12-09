@@ -20,7 +20,7 @@ public static class HomeForm
     // The games a HOME form is made for when HOME's own copy does not say, in HOME's order.
     private static readonly GameVersion[] Targets = [GameVersion.SW, GameVersion.SL, GameVersion.BD];
 
-    private static readonly Lock Gate = new();
+    internal static readonly Lock Gate = new();
     private static readonly Dictionary<GameVersion, SaveFile> Blanks = [];
 
     /// <summary>The HOME form of the Pokémon in <paramref name="data"/>, or null when it has none
@@ -85,7 +85,7 @@ public static class HomeForm
 
     /// <summary>A blank save of <paramref name="version"/> whose trainer is the Pokémon's own, so the
     /// conversion leaves it with its original trainer (no handler is stamped on it).</summary>
-    private static SaveFile Blank(GameVersion version, PKM pk)
+    internal static SaveFile Blank(GameVersion version, PKM pk)
     {
         if (!Blanks.TryGetValue(version, out var save))
             Blanks[version] = save = BlankSaveFile.Get(version, "HOME", LanguageID.English);

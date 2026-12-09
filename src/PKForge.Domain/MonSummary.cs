@@ -105,6 +105,21 @@ public sealed record MonSummary(
     /// <summary>The HOME page: whether it is as HOME has it, or what changed (null: not looked up).</summary>
     public HomeSyncView? Home { get; init; }
 
+    /// <summary>Its EXP and what the next level needs; null for an egg or a format PKHeX cannot read.</summary>
+    public ExpInfo? Exp { get; init; }
+
+    /// <summary>Its size, in the games that keep one (Let's Go onwards); null elsewhere.</summary>
+    public SizeInfo? Size { get; init; }
+
+    /// <summary>True for a Legends: Arceus / Z-A alpha; null in a game with no alphas.</summary>
+    public bool? Alpha { get; init; }
+
+    /// <summary>Whether it has the Gigantamax factor; null outside Sword/Shield's format.</summary>
+    public bool? Gigantamax { get; init; }
+
+    /// <summary>Its Dynamax level (0-10); null outside Sword/Shield's format.</summary>
+    public int? DynamaxLevel { get; init; }
+
     /// <summary>The battle helper's sections (matchups, tier, speed, coverage), or null where it stays silent.</summary>
     public Strategy.MonBattleInfo? Battle { get; init; }
 
@@ -115,6 +130,33 @@ public sealed record MonSummary(
     /// <summary>A copy carrying a legality verdict (the analysis runs after the rest is shown).</summary>
     public MonSummary WithLegality(bool? legal, IReadOnlyList<string> lines, IReadOnlyList<LegalityCheck>? checks = null) =>
         this with { Legal = legal, LegalityLines = lines, LegalityChecks = checks };
+}
+
+/// <summary>A Pokémon's EXP: its total, and how much more it needs for the next level (null at Lv. 100).</summary>
+public sealed record ExpInfo(long Total, long? ToNext, int NextLevel);
+
+/// <summary>
+/// A Pokémon's size as its game keeps it: the height and weight scalars (0-255), Scarlet/Violet's and
+/// Z-A's scale where the game has one, and the height and weight Let's Go and Legends: Arceus store.
+/// </summary>
+public sealed record SizeInfo(int Height, int Weight, int? Scale, double? HeightMetres, double? WeightKilograms)
+{
+    /// <summary>The games' size class of a scalar: XXXS (0) to XXXL (255).</summary>
+    public static string Class(int scalar) => scalar switch
+    {
+        <= 0 => "XXXS",
+        < 25 => "XXS",
+        < 60 => "XS",
+        < 100 => "S",
+        <= 155 => "M",
+        <= 195 => "L",
+        <= 230 => "XL",
+        < 255 => "XXL",
+        _ => "XXXL",
+    };
+
+    /// <summary>Scarlet/Violet's word for a scale at either end: the Jumbo and Mini marks go with them.</summary>
+    public static string? Extreme(int scale) => scale switch { 255 => "Jumbo", 0 => "Mini", _ => null };
 }
 
 /// <summary>Builds <see cref="MonSummary"/> models from a live engine session.</summary>

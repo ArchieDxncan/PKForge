@@ -857,6 +857,8 @@ public sealed class MonSummaryView : ContentView
         if (f?.FormArgument is { } formArgument) blocks.Add(Row("Form", s.FormName.Length > 0 ? s.FormName : s.SpeciesName, formArgument));
         if (s.IsShiny && f?.Shiny is ShinyKind.Square or ShinyKind.Star)
             blocks.Add(Row("Shiny", f.Shiny == ShinyKind.Square ? "Square sparkles" : "Star sparkles"));
+        if (s.Alpha == true) blocks.Add(Row("Alpha", "Yes", "Bigger than others of its kind, with glowing red eyes."));
+        if (s.Size is { } size) blocks.Add(SizeRow(size));
         if (s.Characteristic is not null) blocks.Add(Row("Trait", s.Characteristic));
         if (s.AbilityName is not null) blocks.Add(Row("Ability", s.AbilityName, s.AbilityEffect));
         if (blocks.Count == character) blocks.Add(Text("Gen 1 and 2 Pokémon have no nature or ability."));
@@ -879,6 +881,19 @@ public sealed class MonSummaryView : ContentView
             });
         if (s.Markings.Count > 0) blocks.Add(Row("Markings", "", art: (canvas, x, cy) => Markings(canvas, x, cy, s.Markings)));
         return blocks;
+    }
+
+    /// <summary>Its size class (Scarlet/Violet's and Z-A's from the scale, else from the height), with
+    /// the height and weight the game stored, and the raw values.</summary>
+    private static Block SizeRow(SizeInfo size)
+    {
+        var value = size.Scale is { } scale ? SizeInfo.Extreme(scale) ?? SizeInfo.Class(scale) : SizeInfo.Class(size.Height);
+        var parts = new List<string>();
+        if (size.HeightMetres is { } m) parts.Add($"{m:0.00} m");
+        if (size.WeightKilograms is { } kg) parts.Add($"{kg:0.0} kg");
+        parts.Add(size.Scale is { } sc ? $"Scale {sc}" : $"Weight {SizeInfo.Class(size.Weight)}");
+        parts.Add($"Height {size.Height} · Weight {size.Weight}");
+        return Row("Size", value, string.Join(" · ", parts));
     }
 
     private static string GenderWord(int gender) => gender == 1 ? "Female" : "Male";
@@ -957,6 +972,16 @@ public sealed class MonSummaryView : ContentView
         {
             blocks.Add(Divider("Potential"));
             blocks.AddRange(potential);
+        }
+        var growth = new List<Block>();
+        if (s.Exp is { } exp)
+            growth.Add(Row("EXP", exp.Total.ToString("N0"), exp.ToNext is { } next ? $"{next:N0} more to Lv. {exp.NextLevel}" : "At the level cap."));
+        if (s.DynamaxLevel is { } dynamax) growth.Add(Row("Dynamax", $"Lv. {dynamax} / 10", "Dynamax Candy raises it; each level adds to its Dynamax HP."));
+        if (s.Gigantamax is { } gmax) growth.Add(Row("Gigantamax", gmax ? "Yes" : "No", gmax ? "It Gigantamaxes instead of Dynamaxing, where it has a form for it." : null));
+        if (growth.Count > 0)
+        {
+            blocks.Add(Divider("Growth"));
+            blocks.AddRange(growth);
         }
         if (s.Battle is { } battle) blocks.AddRange(BattleBlocks(battle));
         return blocks;
