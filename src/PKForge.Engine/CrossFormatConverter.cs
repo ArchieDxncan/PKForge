@@ -44,7 +44,7 @@ public static class CrossFormatConverter
     {
         var converted = ConvertCore(source, target, out refusal, hack);
         // Forms by name, not number: a form the target has keeps its name, one it has not is carried.
-        if (converted is not null && hack is null) CarriedForms.Fit(source, converted.Entity);
+        if (converted is not null && hack is null) CarriedForms.Fit(source, converted.Entity, target.Personal);
         if (converted is not null) FitGeolocation(converted.Entity, source, target);
         return converted;
     }
@@ -93,7 +93,10 @@ public static class CrossFormatConverter
         {
             RecentTrainerCache.SetRecentTrainer(target);
             forward = EntityConverter.ConvertToType(routed, routeType, out result);
+            if (forward is null && FromLegendsZA(routed, routeType) is { } viaHome)
+                (forward, result) = (viaHome, EntityConverterResult.Success);
         }
+        if (forward is not null && result is EntityConverterResult.Success) SizeAsHome(routed, forward);
         if (forward is not null && result is EntityConverterResult.Success or EntityConverterResult.None)
         {
             if (routeType != destType) forward = WithMovesOf(source, AsBdsp(forward, true));
@@ -104,6 +107,45 @@ public static class CrossFormatConverter
         }
 
         return Downgrade(source, target, out refusal);
+    }
+
+    /// <summary>
+    /// HOME sends a Legends: Z-A Pokémon to Scarlet/Violet and Legends: Arceus. PKHeX makes those games'
+    /// HOME data only from a Switch game's other than Z-A's, so one only ever in Z-A has no route there:
+    /// it is made from its Z-A data as HOME makes it (its moves the ones it would know at its level).
+    /// Null for any other conversion, or when the game has no such species.
+    /// </summary>
+    private static PKM? FromLegendsZA(PKM source, Type destType)
+    {
+        if (source is not PA9) return null;
+        var home = PKH.ConvertFromPKM(source);
+        if (home.DataPA9 is not { } za) return null;
+        if (destType == typeof(PK9) && PersonalTable.SV.IsPresentInGame(source.Species, source.Form))
+        {
+            var data = new GameDataPK9();
+            data.InitializeFrom(za, home);
+            return data.ConvertToPKM(home);
+        }
+        if (destType == typeof(PA8) && PersonalTable.LA.IsPresentInGame(source.Species, source.Form))
+        {
+            var data = new GameDataPA8();
+            data.InitializeFrom(za, home);
+            return data.ConvertToPKM(home);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// A Legends: Z-A Pokémon has one size, its scale. HOME writes it as both its height and its weight;
+    /// PKHeX's conversion fills in only the height, leaving the weight a size no game gives it.
+    /// </summary>
+    private static void SizeAsHome(PKM source, PKM arrived)
+    {
+        if (source is not PA9 za || arrived is not IScaledSize size || size.WeightScalar == size.HeightScalar) return;
+        size.HeightScalar = size.WeightScalar = za.Scale;
+        if (arrived is IScaledSize3 scaled) scaled.Scale = za.Scale;
+        if (arrived is IScaledSizeValue absolute) { absolute.ResetHeight(); absolute.ResetWeight(); }
+        arrived.RefreshChecksum();
     }
 
     /// <summary>Luminescent Platinum gives some species another growth curve: the level is kept there, not

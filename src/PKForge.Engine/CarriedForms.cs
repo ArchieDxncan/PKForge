@@ -52,16 +52,18 @@ public static class CarriedForms
     /// Gen 3 and older forms are left as they are (Unown's comes from its PID there). Returns true when
     /// the form changed.
     /// </summary>
-    public static bool Fit(PKM source, PKM arrived)
+    /// <param name="game">The receiving game's species data: a form its format names but the game does not
+    /// have (Alolan Vulpix in Brilliant Diamond) is carried like one the format has no name for.</param>
+    public static bool Fit(PKM source, PKM arrived, IPersonalTable? game = null)
     {
         if (arrived.Species != source.Species || source.Format < 4 || arrived.Format < 4) return false;
         var before = arrived.Form;
         var name = Name(source.Species, source.Form, source.Context);
-        var targetName = Name(arrived.Species, arrived.Form, arrived.Context);
+        bool Has(byte form) => game is null || game.IsPresentInGame(arrived.Species, form);
         if (source.Form != 0 && name is not null)
         {
-            if (Number(arrived.Species, name, arrived.Context) is { } same) arrived.Form = same;
-            else if (!string.Equals(targetName, name, StringComparison.OrdinalIgnoreCase))
+            if (Number(arrived.Species, name, arrived.Context) is { } same && Has(same)) arrived.Form = same;
+            else
             {
                 // No such form here: the base form, and the real one kept for later.
                 Keep(source, new CarriedForm(source.Species, name));
@@ -69,7 +71,7 @@ public static class CarriedForms
             }
         }
         else if (source.Form == 0 && Find(source) is { } carried && carried.Species == arrived.Species
-                 && Number(arrived.Species, carried.Name, arrived.Context) is { } back)
+                 && Number(arrived.Species, carried.Name, arrived.Context) is { } back && Has(back))
         {
             arrived.Form = back;
         }

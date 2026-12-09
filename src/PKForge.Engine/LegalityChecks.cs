@@ -29,6 +29,17 @@ public static class LegalityChecks
         ("Nickname", [CheckIdentifier.Nickname]),
     ];
 
+    /// <summary>
+    /// PKHeX's words for a move's verdict. Wording one walks the Pokémon's evolutions across every game,
+    /// and PKHeX throws there for some that crossed formats (a Legends: Z-A Pokémon in Sword/Shield): the
+    /// verdict stands, plainly worded, rather than the whole check failing.
+    /// </summary>
+    private static string Summary(MoveResult move, LegalityLocalizationContext context)
+    {
+        try { return move.Summary(context); }
+        catch (ArgumentOutOfRangeException) { return move.Valid ? "Valid." : "Invalid Move."; }
+    }
+
     public static IReadOnlyList<LegalityCheck> Group(LegalityAnalysis analysis)
     {
         var context = LegalityLocalizationContext.Create(analysis);
@@ -43,13 +54,13 @@ public static class LegalityChecks
         for (var i = 0; i < moves.Length; i++)
         {
             if (!moves[i].IsParsed || moves[i].Valid) continue;
-            findings.Add(("Moves", LegalityJudgement.Invalid, $"Move {i + 1}: {moves[i].Summary(context)}"));
+            findings.Add(("Moves", LegalityJudgement.Invalid, $"Move {i + 1}: {Summary(moves[i], context)}"));
         }
         var relearn = analysis.Info.Relearn;
         for (var i = 0; i < relearn.Length; i++)
         {
             if (!relearn[i].IsParsed || relearn[i].Valid) continue;
-            findings.Add(("Moves", LegalityJudgement.Invalid, $"Relearn move {i + 1}: {relearn[i].Summary(context)}"));
+            findings.Add(("Moves", LegalityJudgement.Invalid, $"Relearn move {i + 1}: {Summary(relearn[i], context)}"));
         }
 
         var checks = Topics.Select(topic => Summarize(topic.Name, findings)).ToList();
