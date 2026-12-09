@@ -229,8 +229,30 @@ public sealed class HomeTrackerService(
     /// Reads the games, finds the HOME Pokémon among them (new links are made for exact matches
     /// and offered for likely ones), and works out every link's state. Returns the statuses.
     /// </summary>
-    public async Task<IReadOnlyList<HomeLinkStatus>> CheckAsync(IProgress<HomeProgress>? progress = null, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<HomeLinkStatus>> CheckAsync(IProgress<HomeProgress>? progress = null, CancellationToken cancellationToken = default)
     {
+        // A check already running (the quiet one Home starts) is joined, not queued behind: its
+        // result is this one's, and the loading screen says why it has no steps of its own.
+        lock (_checkLock)
+        {
+            if (_checking is { IsCompleted: false } running)
+            {
+                progress?.Report(new("Finishing the check already running", 0.5));
+                return running.WaitAsync(cancellationToken);
+            }
+            _checking = CheckCoreAsync(progress, cancellationToken);
+            return _checking;
+        }
+    }
+
+    private readonly Lock _checkLock = new();
+    private Task<IReadOnlyList<HomeLinkStatus>>? _checking;
+
+    private async Task<IReadOnlyList<HomeLinkStatus>> CheckCoreAsync(IProgress<HomeProgress>? progress, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        // Another HOME task (an import, a refresh) holds the HOME copy: say so rather than nothing.
+        progress?.Report(new(_gate.CurrentCount == 0 ? "Waiting for HOME's last task to finish" : "Reading your games", 0));
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -280,28 +302,33 @@ public sealed class HomeTrackerService(
         }
         var byTracker = homes.ToDictionary(h => h.Info.Tracker);
         var before = store.Links();
-        found.AddRange(Trails(before, slots, byTracker, now));
+        // Pokémon History, read once for the whole check: looking each Pokémon up in the store reads every record.
+        var history = PokemonHistorySetting.Active();
+        var known = HistoryIndex(history);
+        found.AddRange(Trails(before, slots, byTracker, now, known));
 
         // One link per HOME Pokémon, where it is now; none for one gone from the games or from HOME.
         var links = HomeLinking.Resolve(before, found, (document, soul) => bySoul.ContainsKey((document, soul)), read, inHome.Contains);
-        var history = PokemonHistorySetting.Active();
-        foreach (var link in links.Where(l => !before.Contains(l)))
+        var beforeSet = before.ToHashSet();
+        foreach (var link in links.Where(l => !beforeSet.Contains(l)))
         {
-            if (byTracker.TryGetValue(link.Tracker, out var home)) RememberHomeCopy(history, home.Entity!, link.Soul);
+            if (byTracker.TryGetValue(link.Tracker, out var home)) RememberHomeCopy(history, known, home.Entity!, link.Soul);
             if (before.FirstOrDefault(b => b.Tracker == link.Tracker) is { } was && (was.DocumentId, was.Soul) != (link.DocumentId, link.Soul))
                 AppLog.Info("home", $"{Name(link.Tracker)} moved: linked in {link.GameLabel}, box {link.Box + 1} slot {link.Slot + 1}");
         }
-        foreach (var gone in before.Where(b => !links.Any(l => l.Tracker == b.Tracker)).DistinctBy(b => b.Tracker))
+        var linked = links.Select(l => l.Tracker).ToHashSet();
+        foreach (var gone in before.Where(b => !linked.Contains(b.Tracker)).DistinctBy(b => b.Tracker))
             AppLog.Info("home", inHome.Contains(gone.Tracker)
                 ? $"{Name(gone.Tracker)} was not found in any game or the Bank: its link is removed"
                 : $"{Name(gone.Tracker)} is no longer in HOME: its link is removed");
 
         var statuses = new List<HomeLinkStatus>();
         var updated = new List<HomeLink>();
+        var entryOf = entries.DistinctBy(e => e.Tracker).ToDictionary(e => e.Tracker);
         foreach (var link in links)
         {
             bySoul.TryGetValue((link.DocumentId, link.Soul), out var slot);
-            var status = StatusOf(link, entries.FirstOrDefault(e => e.Tracker == link.Tracker), slot,
+            var status = StatusOf(link, entryOf.GetValueOrDefault(link.Tracker), slot,
                 byTracker.TryGetValue(link.Tracker, out var home) ? home.Entity : null, now);
             updated.Add(status.Link);
             statuses.Add(status);
@@ -376,9 +403,8 @@ public sealed class HomeTrackerService(
     /// than was copied, the link it left behind (its copy no longer found) goes with it.
     /// </summary>
     private IEnumerable<HomeLinkCandidate> Trails(IReadOnlyList<HomeLink> links, IReadOnlyList<HomeGameSlot> slots,
-        Dictionary<ulong, (HomeEntryInfo Info, HomeEntity? Entity)> homes, DateTimeOffset now)
+        Dictionary<ulong, (HomeEntryInfo Info, HomeEntity? Entity)> homes, DateTimeOffset now, PokemonHistoryIndex? history)
     {
-        var history = PokemonHistorySetting.Active();
         var trackerOf = new Dictionary<string, ulong>(StringComparer.Ordinal);
         foreach (var link in links) trackerOf.TryAdd(link.Soul, link.Tracker);
         foreach (var (tracker, home) in homes)
@@ -389,11 +415,7 @@ public sealed class HomeTrackerService(
         foreach (var slot in slots)
         {
             var group = new HashSet<string>(trail.Group(slot.Soul), StringComparer.Ordinal);
-            try
-            {
-                if (history?.Find([slot.Soul]) is { } record) group.UnionWith(record.Souls);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            if (history?.Find([slot.Soul]) is { } record) group.UnionWith(record.Souls);
             if (group.Count < 2) continue;
             var tracked = group.Where(s => s != slot.Soul).Select(s => trackerOf.TryGetValue(s, out var t) ? t : (ulong?)null)
                 .FirstOrDefault(t => t is not null);
@@ -410,15 +432,27 @@ public sealed class HomeTrackerService(
     /// format, it gets back what HOME had (its tracker, met data, ribbons, marks) with its play
     /// since on top, not a fresh conversion of the older game's copy.
     /// </summary>
-    private static void RememberHomeCopy(IPokemonHistoryStore? history, HomeEntity home, string gameSoul)
+    /// <summary>Pokémon History read once for a whole check (null when it is off or cannot be read).</summary>
+    private static PokemonHistoryIndex? HistoryIndex(IPokemonHistoryStore? history)
     {
-        if (history is null || HomeTracking.GameCopy(home) is not { } copy || HomeTracking.TrackedSoulOf(copy.Data, copy.Format) is not { } homeSoul) return;
+        if (history is null) return null;
+        try { return new PokemonHistoryIndex(history.All()); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Warn("home", $"Pokémon History could not be read for the HOME check: {error.Message}");
+            return null;
+        }
+    }
+
+    private static void RememberHomeCopy(IPokemonHistoryStore? history, PokemonHistoryIndex? index, HomeEntity home, string gameSoul)
+    {
+        if (history is null || index is null || HomeTracking.GameCopy(home) is not { } copy || HomeTracking.TrackedSoulOf(copy.Data, copy.Format) is not { } homeSoul) return;
         try
         {
             string[] souls = [homeSoul, gameSoul];
             // Already kept (every check after the first): nothing is written.
-            if (history.Find(souls) is { } known && known.DepartureFor(copy.Format) is not null && souls.All(known.Souls.Contains)) return;
-            history.Update(souls, record =>
+            if (index.Find(souls) is { } known && known.DepartureFor(copy.Format) is not null && souls.All(known.Souls.Contains)) return;
+            var saved = history.Update(souls, record =>
             {
                 var current = record ?? PokemonHistoryRecord.Start(souls, home.Pokemon.Species);
                 current = current with { Souls = [.. current.Souls.Concat(souls).Distinct(StringComparer.Ordinal)] };
@@ -426,6 +460,7 @@ public sealed class HomeTrackerService(
                     ? current
                     : current with { Departures = [.. current.Departures, HistoryCopy.Of(copy.Format, "Pokémon HOME", DateTimeOffset.Now, copy.Data)] };
             });
+            index.Put(saved);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
