@@ -96,17 +96,39 @@ public static class CrossFormatConverter
             if (forward is null && FromLegendsZA(routed, routeType) is { } viaHome)
                 (forward, result) = (viaHome, EntityConverterResult.Success);
         }
-        if (forward is not null && result is EntityConverterResult.Success) SizeAsHome(routed, forward);
+        var notes = new List<string>();
+        if (forward is not null && result is EntityConverterResult.Success)
+        {
+            SizeAsHome(routed, forward);
+            KeepBall(source, forward, notes);
+        }
         if (forward is not null && result is EntityConverterResult.Success or EntityConverterResult.None)
         {
             if (routeType != destType) forward = WithMovesOf(source, AsBdsp(forward, true));
             // Cobblemon is no HOME game: HOME's level-up reset for a game the Pokémon has never been in
             // does not apply there, and Cobblemon knows every move, so it keeps the moves it has.
             else if (target is Cobblemon.SAVCobblemon) forward = WithMovesOf(source, forward);
-            return new TransferConversion(ReceivedBy(AtLevelOf(source, forward), target), false, []);
+            return new TransferConversion(ReceivedBy(AtLevelOf(source, forward), target), false, notes);
         }
 
         return Downgrade(source, target, out refusal);
+    }
+
+    // The balls Let's Go has: Master, Ultra, Great, Poké and Premier.
+    private static readonly int[] LetsGoBalls = [1, 2, 3, 4, 12];
+
+    /// <summary>
+    /// PKHeX's conversion into Let's Go (made from HOME's Let's Go data) leaves no ball at all for a
+    /// Pokémon from another game: the ball it was caught in stays when the game has it, else it is
+    /// a Poké Ball, said in <paramref name="notes"/>.
+    /// </summary>
+    private static void KeepBall(PKM source, PKM arrived, List<string> notes)
+    {
+        if (arrived.Ball != 0 || source.Ball == 0) return;
+        var fits = arrived is PB7 ? LetsGoBalls.Contains(source.Ball) : source.Ball <= arrived.MaxBallID;
+        arrived.Ball = fits ? source.Ball : (byte)PokeBall;
+        if (!fits) notes.Add($"{BallLabel(source.Ball)} isn't in {(arrived is PB7 ? "Let's Go" : $"Gen {arrived.Generation}")}: now a Poké Ball.");
+        arrived.RefreshChecksum();
     }
 
     /// <summary>

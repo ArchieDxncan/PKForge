@@ -151,7 +151,9 @@ public sealed class SpriteService : ISpriteService
         var key = $"ball-{ball}";
         lock (_gate)
         {
-            if (_cache.ContainsKey(key)) { onLoaded(); return; }
+            // Known: call back only with a picture. One known missing (a ball id with no art) would
+            // only make the caller repaint and ask again, without end.
+            if (_cache.TryGetValue(key, out var known)) { if (known is not null) onLoaded(); return; }
             if (!_loading.Add(key)) return;
         }
 
@@ -206,7 +208,9 @@ public sealed class SpriteService : ISpriteService
         var key = "home-" + remote.CacheName;
         lock (_gate)
         {
-            if (_cache.ContainsKey(key)) { onLoaded(); return; }
+            // Known: call back only with a picture. One known missing (a ball id with no art) would
+            // only make the caller repaint and ask again, without end.
+            if (_cache.TryGetValue(key, out var known)) { if (known is not null) onLoaded(); return; }
             // A recent failure (offline) is not retried on every repaint.
             if (_homeRetryAfter.TryGetValue(key, out var after) && DateTime.UtcNow < after) return;
             if (!_loading.Add(key)) return;
@@ -342,7 +346,9 @@ public sealed class SpriteService : ISpriteService
         var key = look.CacheKey;
         lock (_gate)
         {
-            if (_cache.ContainsKey(key)) { onLoaded(); return; }
+            // Known: call back only with a picture. One known missing (a ball id with no art) would
+            // only make the caller repaint and ask again, without end.
+            if (_cache.TryGetValue(key, out var known)) { if (known is not null) onLoaded(); return; }
             if (!_loading.Add(key)) return;
         }
 

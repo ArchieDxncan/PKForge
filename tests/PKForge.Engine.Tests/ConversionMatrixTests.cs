@@ -69,6 +69,7 @@ public sealed class ConversionMatrixTests
                     var export = session.ExportSlot(0, 0);
                     if (EntityBytes.Parse(export.Data, export.Format) is not { } landed) problems.Add($"{label}: unreadable");
                     else if (landed.Species != pk.Species) problems.Add($"{label}: became {(Species)landed.Species}");
+                    else if (pk.Ball != 0 && landed.Format > 2 && landed.Ball == 0) problems.Add($"{label}: lost its ball");
                     else _ = LegalityChecks.Group(new LegalityAnalysis(landed)); // the check never fails on it
                     session.ReleaseSlot(0, 0);
                 }
@@ -105,6 +106,25 @@ public sealed class ConversionMatrixTests
         var size = Assert.IsAssignableFrom<IScaledSize>(arrived.Entity);
         Assert.Equal(pikachu.Scale, size.HeightScalar);
         Assert.Equal(pikachu.Scale, size.WeightScalar);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.SW, (byte)Ball.Ultra, (byte)Ball.Ultra)]
+    [InlineData(GameVersion.US, (byte)Ball.Premier, (byte)Ball.Premier)]
+    [InlineData(GameVersion.SL, (byte)Ball.Dusk, (byte)Ball.Poke)] // Let's Go has no Dusk Ball
+    public void A_Pokemon_moved_into_Lets_Go_keeps_its_ball_when_the_game_has_it(GameVersion game, byte ball, byte expected)
+    {
+        var save = BlankSaveFile.Get(game, "ARCHIE", LanguageID.English);
+        var blank = save.BlankPKM;
+        blank.Species = (ushort)PKHeX.Core.Species.Pikachu;
+        var pikachu = EncounterMovesetGenerator.GenerateEncounters(blank, save, ReadOnlyMemory<ushort>.Empty, game)
+            .First(e => e.Species == blank.Species && !e.IsEgg).ConvertToPKM(save);
+        pikachu.Ball = ball;
+
+        var arrived = CrossFormatConverter.Convert(pikachu, BlankSaveFile.Get(GameVersion.GP, "MISTY", LanguageID.English), out _)!;
+
+        Assert.Equal(expected, arrived.Entity.Ball);
+        Assert.Equal(ball != expected, arrived.Warnings.Any(w => w.Contains("now a Poké Ball")));
     }
 
     [Fact]
