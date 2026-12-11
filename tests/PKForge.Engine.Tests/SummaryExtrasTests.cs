@@ -113,6 +113,35 @@ public sealed class SummaryExtrasTests
     }
 
     [Fact]
+    public void Each_game_shows_its_own_moves_after_the_Pokemon_learned_new_ones()
+    {
+        // Scarlet's Pikachu went to HOME, came back and learned new moves there.
+        var sent = (PK9)Made(GameVersion.SL, Species.Pikachu);
+        sent.CurrentLevel = 40;
+        sent.SetMoves([(ushort)Move.ThunderShock, (ushort)Move.QuickAttack, 0, 0]);
+        sent.Tracker = 0xABCDEF0123456789;
+        var pkh = PKH.ConvertFromPKM(sent);
+        pkh.EncryptionSeed = 0x1122334455667788;
+        var record = new byte[pkh.SIZE_STORED];
+        pkh.WriteDecryptedDataStored(record);
+        var home = PKForge.Engine.Home.HomeEntity.Read(record)!;
+        var played = (PK9)sent.Clone();
+        played.SetMoves([(ushort)Move.Thunderbolt, (ushort)Move.TeraBlast, (ushort)Move.ElectroBall, (ushort)Move.Agility]);
+        var bytes = Bytes(played);
+        ushort[] MovesIn(string format)
+        {
+            var game = SummaryGames.Available(bytes, "PK9", home).First(g => g.Format == format);
+            var copy = SummaryGames.Copy(bytes, "PK9", home, game, null, out var refusal);
+            Assert.True(copy is not null, refusal);
+            return EntityBytes.Parse(copy!.Data, copy.Format)!.Moves;
+        }
+
+        // Sword/Shield's own moves (as HOME would send it there), not Scarlet's new ones.
+        Assert.Equal(home.ToGameFormat(typeof(PK8))!.Moves, MovesIn("PK8"));
+        Assert.NotEqual(played.Moves.Where(m => m <= 826), MovesIn("PK8").Where(m => m != 0));
+    }
+
+    [Fact]
     public void A_species_a_game_lacks_is_not_offered()
     {
         var pk = Made(GameVersion.SL, Species.Sprigatito);

@@ -5,7 +5,8 @@ namespace PKForge.Engine.Home;
 /// <summary>
 /// Builds an updated copy of a HOME Pokémon for a Switch game, to deposit into HOME again:
 /// HOME's own copy (its tracker, encryption constant, PID, origin, met data and stamps kept) in
-/// that game's format, with what the game copy did since laid on top: evolution, EXP, moves,
+/// that game's format, with what the game copy did since laid on top: evolution, EXP, moves
+/// (only into the game it is in, or from a pre-Switch game: each Switch game has its own),
 /// EVs and nickname. This is not an official transfer: HOME holds the old copy under the same
 /// tracker, and may refuse or flag the new one; the app says so before it is placed.
 /// </summary>
@@ -50,10 +51,15 @@ public static class HomeUpdateBuilder
         }
 
         var moves = PokemonHistoryService.Moves(game).Where(m => m != 0 && m <= copy.MaxMoveID).ToArray();
+        // HOME keeps a moveset for each Switch game: the moves a Switch game copy knows now are that
+        // game's, so another Switch game keeps the moves HOME holds for it (its level-up moves where it
+        // has never been). An older game's copy has no other moveset: its moves go with it, and so do
+        // moves Let's Go has (below), as they always have.
+        var ownMoves = copy is PB7 || copy.GetType() == game.GetType() || HomeTracking.SwitchFormat(game.GetType()) == HomeGameDataFormat.None;
         // Let's Go has few of the other games' moves: HOME's Let's Go moves stay unless every move it
         // has now is one Let's Go has, so moves Let's Go lacks never leave it with blanks in their place.
         var fits = copy is not PB7 || moves.All(LetsGoMoves.Has);
-        if (fits && moves.Length > 0 && !moves.SequenceEqual(PokemonHistoryService.Moves(copy).Where(m => m != 0)))
+        if (ownMoves && fits && moves.Length > 0 && !moves.SequenceEqual(PokemonHistoryService.Moves(copy).Where(m => m != 0)))
         {
             copy.Move1 = moves.ElementAtOrDefault(0);
             copy.Move2 = moves.ElementAtOrDefault(1);
