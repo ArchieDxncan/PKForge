@@ -199,7 +199,7 @@ public sealed class PkforgeFolder
     internal static bool IsMirroredWrite(string fullPath)
     {
         var path = Path.GetRelativePath(Root, fullPath).Replace('\\', '/');
-        return path.StartsWith("bank/") || path.StartsWith("pokepark-album/") || path.StartsWith("backups/") || path.StartsWith(CustomGameArt.Folder + "/") || path == "item-presets.json" || path == "item-bank/item-bank.json" || path == "mon-presets.json"
+        return path.StartsWith("bank/") || path.StartsWith(BankShelf.ShelfFolder + "/") || path.StartsWith("pokepark-album/") || path.StartsWith("backups/") || path.StartsWith(CustomGameArt.Folder + "/") || path == "item-presets.json" || path == "item-bank/item-bank.json" || path == "mon-presets.json"
             || path == AchievementStore.Folder + "/" + AchievementStore.FileName
             || (path.StartsWith("cobblemon/originals/") && path.EndsWith(".nbt")) || path == "carried-forms.json" || path == FileIdentityTrail.FileName
             || path.StartsWith("home/entries/") || path == "home/index.json"
@@ -288,14 +288,20 @@ public sealed class PkforgeFolder
     internal static IReadOnlyList<IMirrorSource> SourcesFor(IServiceProvider services, string itemBankCommonPath)
     {
         var engine = services.GetRequiredService<ISaveEngine>();
-        var bank = services.GetRequiredService<IBankService>();
-        var names = new BankBoxNames(Path.Combine(Root, "bank"));
+        // The main bank syncs as "Bank/" whichever is open; every other one as "Banks/its folder/".
+        var shelf = services.GetRequiredService<BankShelf>();
         var species = PKHeX.Core.GameInfo.GetStrings("en").specieslist;
+        BankMirrorSource BankSource(IBankService bank, string id, string root) =>
+            new(bank, new BankBoxNames(shelf.RootOf(id)), (bytes, file, format) => engine.TryDescribeEntity(bytes, file, format),
+                info => (uint)info.Species < (uint)species.Length ? species[info.Species] : $"Species {info.Species}", RecentlyRemoved, root: root);
         var home = services.GetRequiredService<HomeStore>();
         List<IMirrorSource> sources =
         [
-            new BankMirrorSource(bank, names, (bytes, file, format) => engine.TryDescribeEntity(bytes, file, format),
-                info => (uint)info.Species < (uint)species.Length ? species[info.Species] : $"Species {info.Species}", RecentlyRemoved),
+            BankSource(shelf.Main, BankShelf.MainId, BankMirrorSource.Root),
+            .. shelf.Banks.Where(b => b.Id != BankShelf.MainId && shelf.Open(b.Id) is not null)
+                .Select(b => (IMirrorSource)BankSource(shelf.Open(b.Id)!, b.Id, $"Banks/{b.Folder}/")),
+            // Which banks there are: merged bank by bank, so a bank made on one PC appears on the other.
+            new MergingFileMirrorSource($"Banks/{BankShelf.ListFile}", shelf.ListBytes, BankShelf.IsList, shelf.MergeIn),
             new DirectoryMirrorSource("Album/", PokeparkAlbum.Folder, RecentlyRemoved),
             // History records merge by Pokémon, never side by side as conflict copies.
             new HistoryMirrorSource(PokemonHistorySetting.FileStore, RecentlyRemoved),

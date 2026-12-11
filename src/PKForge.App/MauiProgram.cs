@@ -14,6 +14,9 @@ namespace PKForge.App;
 
 public static class MauiProgram
 {
+    /// <summary>The preference holding which bank this PC has open.</summary>
+    private const string BankShelfKey = "bank.active";
+
     public static MauiApp CreateMauiApp()
     {
         // First thing: every crash from here on leaves a report the player can share.
@@ -62,19 +65,26 @@ public static class MauiProgram
         builder.Services.AddSingleton<IEncounterLookup, EncounterLookupService>();
         builder.Services.AddSingleton<IBackupService>(_ =>
             new FileBackupService(Path.Combine(FileSystem.AppDataDirectory, "backups")));
-        builder.Services.AddSingleton<IBankService>(sp =>
+        // The player's banks: the active one is "the Bank" to everything that asks for it.
+        builder.Services.AddSingleton(_ =>
         {
-            var bank = new FileBankService(Path.Combine(FileSystem.AppDataDirectory, "bank"), FileBankService.DefaultBoxes);
+            var shelf = new BankShelf(FileSystem.AppDataDirectory, FileBankService.DefaultBoxes,
+                Preferences.Default.Get(BankShelfKey, BankShelf.MainId), id => Preferences.Default.Set(BankShelfKey, id));
             // One-time index migration, off the UI thread: legacy entries get their exact format
             // (only when provable) and sprite traits recorded, then the index is marked so no
             // entry is read again on later launches. Concurrent bank edits are never undone.
-            _ = Task.Run(() =>
+            // Each bank has its own, run when it is first opened.
+            void Migrate(IBankService? bank) => _ = Task.Run(() =>
             {
-                try { PKForge.Engine.EntityBytes.MigrateBank(bank); }
+                try { if (bank is not null) PKForge.Engine.EntityBytes.MigrateBank(bank); }
                 catch (Exception) { /* a failed migration leaves the index as it was; retried next launch */ }
             });
-            return bank;
+            Migrate(shelf.Main);
+            if (shelf.Active.Id != BankShelf.MainId) Migrate(shelf.Open(shelf.Active.Id));
+            shelf.Switched += () => Migrate(shelf.Open(shelf.Active.Id));
+            return shelf;
         });
+        builder.Services.AddSingleton<IBankService>(sp => sp.GetRequiredService<BankShelf>());
         builder.Services.AddSingleton<InjectedGiftHistory>(_ =>
             new InjectedGiftHistory(Path.Combine(FileSystem.AppDataDirectory, "injected-gifts.json")));
         // The Item Bank's root is injected, so every data root can later move to one chosen folder.

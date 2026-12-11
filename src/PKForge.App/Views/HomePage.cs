@@ -36,6 +36,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         _cardIndex = Math.Clamp(_cardIndex, 0, Math.Max(0, _cards.Length - 1));
     }
     private DsCard _home = null!;
+    private DsCard _bankCard = null!;
     private readonly StatusToast _toast = new();
     private int _zone;       // 0 = game shelf, 1 = the destination cards, 2 = the Achievements button above the shelf
     private int _cardIndex;
@@ -110,7 +111,13 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         // their top and bottom. The Thor has the room, so nothing changes there.
         _shelf.SizeChanged += (_, _) => FitShelfTiles(_shelf.Height);
         // The destinations as PKSM tiles with bundled pixel icons.
-        var bank = new DsCard("bank", "Bank") { Tapped = () => _ = PushStorageAsync(StorageScreens.BankPage) };
+        var bank = _bankCard = new DsCard("bank", BankCardLabel()) { Tapped = () => _ = PushStorageAsync(StorageScreens.BankPage) };
+        // A tap opens the bank; a hold (or B) chooses which bank, like a game's saves. The press
+        // handler takes taps too: the card's own tap would open the Bank a second time.
+        bank.GestureRecognizers.Clear();
+        AttachPress(bank, () => bank.Tapped?.Invoke(), () => _ = ShowBanksAsync());
+        if (IPlatformApplication.Current?.Services.GetService<PKForge.Infrastructure.BankShelf>() is { } shelf)
+            shelf.Changed += () => MainThread.BeginInvokeOnMainThread(() => _bankCard.SetText(BankCardLabel()));
         var saves = new DsCard("sdcard", "Saves") { Tapped = () => _ = PushSavesAsync() };
         var autopilot = new DsCard("pokedex", "Dex Autopilot") { Tapped = () => _ = OpenAutopilotAsync() };
         var park = new DsCard("park", "Poképark") { Tapped = () => _ = PushParkAsync() };
@@ -141,7 +148,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             // The cartridge identity menu (rename, color, which game): B on the pad, a hold by touch.
             ("B", "Edit game · hold", () =>
             {
-                if ((uint)_shelfIndex < (uint)_viewModel.Groups.Count) _ = ShowSaveMenuAsync(_viewModel.Groups[_shelfIndex]);
+                if (_zone == 1 && _cardIndex < _cards.Length && _cards[_cardIndex] == _bankCard) _ = ShowBanksAsync();
+                else if ((uint)_shelfIndex < (uint)_viewModel.Groups.Count) _ = ShowSaveMenuAsync(_viewModel.Groups[_shelfIndex]);
             }),
             ("L", "Filter", () => _ = ShowFilterMenuAsync()),
             ("Y", "Link", () => _ = ShowLinkMenuAsync()),
@@ -547,6 +555,10 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 if (_zone == 1) { _cards[_cardIndex].Tapped?.Invoke(); return true; }
                 return OpenShelfSelection();
             case PadButton.L: _ = ShowFilterMenuAsync(); return true;
+            // B on the Bank card: which bank to use.
+            case PadButton.B when _zone == 1 && _cardIndex < _cards.Length && _cards[_cardIndex] == _bankCard:
+                _ = ShowBanksAsync();
+                return true;
             // B on a highlighted cartridge: its identity menu (rename, color, set game).
             case PadButton.B when _zone == 0 && _shelfIndex >= 0 && _shelfIndex < _viewModel.Groups.Count:
                 _ = ShowSaveMenuAsync(_viewModel.Groups[_shelfIndex]);
@@ -665,6 +677,83 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         if (save is null) return;
         if (await SaveIdentitySheet.ShowAsync(_hostGrid, _viewModel, save))
             await OpenSaveAsync(save);
+    }
+
+    /// <summary>The Bank card's label: "Bank", or the open bank's name when it isn't the main one.</summary>
+    private static string BankCardLabel() =>
+        IPlatformApplication.Current?.Services.GetService<PKForge.Infrastructure.BankShelf>()?.Active is { Id: not PKForge.Infrastructure.BankShelf.MainId } active
+            ? active.Name : "Bank";
+
+    /// <summary>
+    /// The banks, as B on a game shows its saves: pick one to open it (it becomes the Bank everywhere
+    /// until another is picked), or make, rename or delete one.
+    /// </summary>
+    private async Task ShowBanksAsync()
+    {
+        if (IPlatformApplication.Current?.Services.GetService<PKForge.Infrastructure.BankShelf>() is not { } shelf) return;
+        const string make = "New bank…", delete = "Delete a bank…";
+        var banks = shelf.Banks;
+        var active = shelf.Active;
+        string Count(PKForge.Infrastructure.BankShelfEntry b)
+        {
+            var count = shelf.Open(b.Id)?.Count ?? 0;
+            return $"{count:N0} Pokémon{(b.Id == active.Id ? " · open" : "")}";
+        }
+        var rename = $"Rename {active.Name}…";
+        var options = banks.Select(b => new PadOption(b.Name, IconPath: "bank", Detail: Count(b)))
+            .Append(new PadOption(make, IconPath: "create"))
+            .Append(new PadOption(rename, IconPath: "rename"));
+        if (banks.Count > 1) options = options.Append(new PadOption(delete, IconPath: "delete"));
+        var start = Math.Max(0, banks.ToList().FindIndex(b => b.Id == active.Id));
+        var choice = await PadMenu.ShowAtAsync(_hostGrid, "Banks", "Each bank is a Bank of its own. The one you open is the one the app uses.",
+            start, [.. options]);
+        try
+        {
+            switch (choice)
+            {
+                case null: return;
+                case make:
+                {
+                    var name = await TextPopup.ShowLineAsync(_hostGrid, "New bank", $"Up to {PKForge.Infrastructure.BankShelf.MaxName} characters", "", "Create");
+                    if (string.IsNullOrWhiteSpace(name)) return;
+                    var made = shelf.Create(name);
+                    shelf.Switch(made.Id);
+                    await PushStorageAsync(StorageScreens.BankPage);
+                    return;
+                }
+                case var label when label == rename:
+                {
+                    var name = await TextPopup.ShowLineAsync(_hostGrid, $"Rename {active.Name}", $"Up to {PKForge.Infrastructure.BankShelf.MaxName} characters", active.Name);
+                    if (!string.IsNullOrWhiteSpace(name)) shelf.Rename(active.Id, name);
+                    return;
+                }
+                case delete:
+                {
+                    // Only an empty bank other than the main and open one: nothing is ever lost.
+                    var others = shelf.Banks.Where(b => b.Id != PKForge.Infrastructure.BankShelf.MainId && b.Id != active.Id).ToList();
+                    if (others.Count == 0)
+                    {
+                        await PadMenu.ShowAsync(_hostGrid, "Delete a bank", "Open another bank first: the open one and the main one can't be deleted.", "OK");
+                        return;
+                    }
+                    var pick = await PadMenu.ShowAsync(_hostGrid, "Delete a bank", "Only an empty bank can be deleted.",
+                        [.. others.Select(b => new PadOption(b.Name, IconPath: "bank", Detail: Count(b)))]);
+                    if (others.FirstOrDefault(b => b.Name == pick) is not { } gone) return;
+                    if (!await PadMenu.ConfirmAsync(_hostGrid, $"Delete {gone.Name}?", "It's empty, and goes for good.", "Delete")) return;
+                    shelf.Delete(gone.Id);
+                    return;
+                }
+                default:
+                    if (banks.FirstOrDefault(b => b.Name == choice) is not { } chosen) return;
+                    shelf.Switch(chosen.Id);
+                    await PushStorageAsync(StorageScreens.BankPage);
+                    return;
+            }
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            await PadMenu.ShowAsync(_hostGrid, "Banks", Domain.ErrorText.Plain(error), "OK");
+        }
     }
 
     private Task<DetectedSave?> ChooseSaveAsync(SaveCard card, string message) =>

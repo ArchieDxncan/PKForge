@@ -103,19 +103,21 @@ public sealed class BankMirrorSource(
     Func<byte[], string, string?, BankEntryInfo?> describe,
     Func<BankEntryInfo, string> label,
     RecentlyRemovedStore removed,
-    Func<DateTimeOffset>? clock = null) : IMirrorSource
+    Func<DateTimeOffset>? clock = null,
+    string root = BankMirrorSource.Root) : IMirrorSource
 {
+    /// <summary>The main bank's folder. Other banks have their own (<c>Banks/name/</c>).</summary>
     public const string Root = "Bank/";
     public const string MappingPath = "Bank/.pkforge-bank.json";
     private Dictionary<string, Guid> _byPath = new(MirrorPlan.PathComparer);
 
-    public string Prefix => Root;
+    public string Prefix => root;
 
     public string BoxFolder(int box) =>
         $"{box + 1:00} - {PkFileExport.SafeFileName(names.Get(box) is { Length: > 0 } name ? name : $"Box {box + 1}")}";
 
     public string PathOf(BankEntry entry) =>
-        $"{Root}{BoxFolder(entry.Box)}/{PkFileExport.SafeFileName($"{entry.Slot + 1:000} - {label(entry.Info)}{BankEntryFiles.ExtensionFor(entry.Info)}")}";
+        $"{root}{BoxFolder(entry.Box)}/{PkFileExport.SafeFileName($"{entry.Slot + 1:000} - {label(entry.Info)}{BankEntryFiles.ExtensionFor(entry.Info)}")}";
 
     public ValueTask<IReadOnlyList<LocalMirrorFile>> SnapshotAsync(IReadOnlyDictionary<string, MirrorRecord> records, CancellationToken cancellationToken)
     {
@@ -149,7 +151,7 @@ public sealed class BankMirrorSource(
         {
             try
             {
-                var (box, slot, boxName) = Place(file.Path);
+                var (box, slot, boxName) = Place(file.Path, root);
                 if (_byPath.TryGetValue(file.Path, out var known) && entries.TryGetValue(known, out var current))
                 {
                     if (Describe(file) is not { } edited) { leftAlone.Add((file.Path, "not a Pokémon file PKForge can read")); continue; }
@@ -217,9 +219,9 @@ public sealed class BankMirrorSource(
     }
 
     /// <summary>Box and slot (from 0) a folder path names, -1 where it names none.</summary>
-    public static (int Box, int Slot, string? BoxName) Place(string path)
+    public static (int Box, int Slot, string? BoxName) Place(string path, string root = Root)
     {
-        var parts = path[Root.Length..].Split('/');
+        var parts = path[root.Length..].Split('/');
         if (parts.Length != 2) return (-1, -1, null);
         var (box, boxName) = Numbered(parts[0]);
         var (slot, _) = Numbered(parts[1]);
@@ -259,9 +261,9 @@ public sealed class BankMirrorSource(
             lockedBoxes = bank.LockedBoxes.Order().Select(box => box + 1).ToList(),
             // Groups live only here (and in the index): the box folders stay flat.
             groups = bank.BoxGroups.Select(g => new { name = g.Name, boxes = g.Boxes.Select(box => box + 1).ToList() }).ToList(),
-            entries = entries.Select(e => new { path = PathOf(e)[Root.Length..], id = e.Id, box = e.Box + 1, slot = e.Slot + 1, format = e.Info.Format }).ToList(),
+            entries = entries.Select(e => new { path = PathOf(e)[root.Length..], id = e.Id, box = e.Box + 1, slot = e.Slot + 1, format = e.Info.Format }).ToList(),
         };
-        return [(MappingPath, JsonSerializer.SerializeToUtf8Bytes(mapping, new JsonSerializerOptions { WriteIndented = true }))];
+        return [(root + ".pkforge-bank.json", JsonSerializer.SerializeToUtf8Bytes(mapping, new JsonSerializerOptions { WriteIndented = true }))];
     }
 }
 

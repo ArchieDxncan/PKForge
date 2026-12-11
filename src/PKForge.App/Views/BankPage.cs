@@ -81,7 +81,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         _boxViewModel = boxViewModel;
         _facts = new BankFacts(bank, data);
         _data = data;
-        Title = home is null ? "Bank" : "HOME";
+        Title = home is null ? ShelfName() : "HOME";
         NavigationPage.SetHasNavigationBar(this, false);
         // The window's black shows between the rows; a light theme fills it with its page.
         if (ColorTheme.Current.Light) BackgroundColor = UiTokens.Housing;
@@ -187,7 +187,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 new(GridLength.Auto), new(GridLength.Auto),
                 new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto),
             ],
-            Children = { DsChrome.TitleBar(), DsChrome.StatusStrip(home is null ? "Bank" : "Pokémon HOME", home is null ? "Open" : "Read only"), bodyHost, statusHost, footer },
+            Children = { DsChrome.TitleBar(), DsChrome.StatusStrip(home is null ? ShelfName() : "Pokémon HOME", home is null ? "Open" : "Read only"), bodyHost, statusHost, footer },
         };
         Grid.SetRow((View)root.Children[1], 1);
         Grid.SetRow(bodyHost, 2);
@@ -832,6 +832,11 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
 
     private static bool HasSecondScreen =>
         IPlatformApplication.Current?.Services.GetService<ISecondaryDisplayHost>()?.IsAvailable == true;
+
+    /// <summary>The open bank's name: "Bank" for the main one, else the name it was given.</summary>
+    private static string ShelfName() =>
+        IPlatformApplication.Current?.Services.GetService<PKForge.Infrastructure.BankShelf>()?.Active is { Id: not PKForge.Infrastructure.BankShelf.MainId } active
+            ? active.Name : "Bank";
 
     /// <summary>
     /// The full-screen summary of the cursor's mon. L/R inside it walk this bank box's
