@@ -75,4 +75,21 @@ public sealed class HomeLinkingTests
         var links = Resolve([Link(1, "emerald", "a")], [Link(1, "bank", "b", HomeMatchKind.Followed) with { Confirmed = false }], [("bank", "b")]);
         Assert.True(Assert.Single(links).Confirmed);
     }
+
+    [Fact]
+    public void A_loose_Game_Boy_link_is_dropped_and_only_an_exact_match_links_again()
+    {
+        // Linked by the old rule to the wrong Crystal Pidgeotto, still in its save.
+        var links = Resolve([Link(1, "crystal", "pidgeotto", HomeMatchKind.Likely)], [], [("crystal", "pidgeotto")]);
+        Assert.Empty(links);
+
+        // The check found its exact match: linked there instead.
+        links = Resolve([Link(1, "crystal", "pidgeotto", HomeMatchKind.Likely)], [Link(1, "crystal", "pidgey", minutes: 5)],
+            [("crystal", "pidgeotto"), ("crystal", "pidgey")]);
+        Assert.Equal("pidgey", Assert.Single(links).Soul);
+
+        // One the player linked by hand stays.
+        links = Resolve([Link(1, "crystal", "pidgeotto", HomeMatchKind.Manual)], [], [("crystal", "pidgeotto")]);
+        Assert.Single(links);
+    }
 }

@@ -10,6 +10,8 @@ public sealed record HomeLinkCandidate(HomeLink Link);
 /// link moves with it rather than a second one being made.</item>
 /// <item>A link whose Pokémon is no longer found in any game or the Bank is removed. Only when its
 /// save was actually read: a save that could not be read this time says nothing.</item>
+/// <item>A loose link (<see cref="HomeMatchKind.Likely"/>, the old Game Boy rule: same trainer and
+/// family) is dropped: the check links that Pokémon again only where it matches exactly.</item>
 /// <item>A HOME Pokémon that has left HOME (not in the latest whole-HOME read) keeps no link: its game
 /// copy is then a Pokémon HOME does not have, so it is listed as needing importing.</item>
 /// </list>
@@ -24,7 +26,7 @@ public static class HomeLinking
     public static IReadOnlyList<HomeLink> Resolve(IEnumerable<HomeLink> existing, IEnumerable<HomeLinkCandidate> found,
         Func<string, string, bool> copyFound, IReadOnlySet<string> documentsRead, Func<ulong, bool> inHome)
     {
-        var old = existing.GroupBy(l => l.Tracker).ToDictionary(g => g.Key, g => g.ToList());
+        var old = existing.Where(l => l.Match != HomeMatchKind.Likely).GroupBy(l => l.Tracker).ToDictionary(g => g.Key, g => g.ToList());
         var fresh = found.GroupBy(c => c.Link.Tracker).ToDictionary(g => g.Key, g => g.Select(c => c.Link).ToList());
         var result = new List<HomeLink>();
         var taken = new HashSet<(string, string)>();
