@@ -322,6 +322,18 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     }
 
     /// <summary>True when side <paramref name="index"/> shows the game's party.</summary>
+    /// <summary>The save's box and slot for a cell of the game's box (the game is always on the right).</summary>
+    private (int Box, int Slot) GameAt(int box, int cell) => _right is GameSide game ? game.Engine(box, cell) : (box, cell);
+
+    /// <summary>Whether a cell of the side's box is a place: the party's row, or a smaller box's block.</summary>
+    private bool Usable(int index, int cell) => Side(index) is not GameSide game || game.Has(game.Box, cell);
+
+    /// <summary>The right side's box shape when it is a game's box smaller than the grid.</summary>
+    private BoxShape? RightShape => _right is GameSide { Box: >= 0 } game ? game.Shape : null;
+
+    /// <summary>How many Pokémon one of the side's boxes holds (20 in a Game Boy save's).</summary>
+    private static int Capacity(PairedSide side) => side is GameSide game ? game.Shape.Size : PairedStorage.SlotsPerBox;
+
     private bool ShowsParty(int index) => Side(index) is GameSide { HasParty: true, Box: PairedStorage.PartyBox };
 
     private void Repaint()
@@ -377,7 +389,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     private void MoveCursor(int dx, int dy)
     {
         var was = _cursor;
-        _cursor = PairedStorage.Step(_cursor, dx, dy, HasRight, ShowsParty(PairedSpot.Right));
+        _cursor = PairedStorage.Step(_cursor, dx, dy, HasRight, ShowsParty(PairedSpot.Right), RightShape);
         if (_cursor != was) SoundEffects.Play(SoundCue.CursorMove);
         Repaint();
         LoadInfo();
@@ -405,6 +417,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         SoundEffects.Play(SoundCue.BoxChange);
         if (_cursor.Side == side && _cursor.InGrid && ShowsParty(side))
             _cursor = _cursor with { Slot = PairedStorage.PartyCell(_cursor.Slot % PairedStorage.Columns) };
+        else if (_cursor.Side == side && _cursor.InGrid && side == PairedSpot.Right && RightShape is { } shape && !shape.Has(_cursor.Slot))
+            _cursor = _cursor with { Slot = shape.Nearest(_cursor.Slot) };
         if (_rangeAnchor is { } anchor && anchor.Side == side) _rangeAnchor = null;
         _hands[side].Reset();
         Repaint();
@@ -649,8 +663,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             }
             case PairedRoute.WithinGame:
             {
-                var source = GameSide.Engine(held.Box, fromSlot);
-                var destination = GameSide.Engine(toBox, toSlot);
+                var source = GameAt(held.Box, fromSlot);
+                var destination = GameAt(toBox, toSlot);
                 // A box Pokémon onto a party one: the save only swaps them the other way round
                 // (the party's goes to the box slot, the box's joins the party).
                 if (target is not null && destination.Box == PairedStorage.PartyBox && source.Box != PairedStorage.PartyBox)
@@ -715,7 +729,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             var lifted = held.Side == _cursor.Side && held.Box == toBox ? held.Slots.ToHashSet() : [];
             if (shifted.Any(s => slots[s].Species is not null && !lifted.Contains(s)))
                 return "Every place under the group must be empty.";
-            if (ShowsParty(_cursor.Side) && shifted.Any(s => PairedStorage.PartyIndex(s) < 0))
+            if (shifted.Any(s => !Usable(_cursor.Side, s)))
                 return "The group doesn't fit there.";
             landing = [.. shifted];
         }
@@ -739,9 +753,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                     var left = 0;
                     foreach (var i in order)
                     {
-                        var (box, slot) = GameSide.Engine(held.Box, held.Slots[i]);
+                        var (box, slot) = GameAt(held.Box, held.Slots[i]);
                         if (fromParty) slot -= left++;
-                        var destination = toParty ? (PairedStorage.PartyBox, 0) : GameSide.Engine(toBox, landing[i]);
+                        var destination = toParty ? (PairedStorage.PartyBox, 0) : GameAt(toBox, landing[i]);
                         session.MoveSlot(box, slot, destination.Item1, destination.Item2);
                     }
                     return new GenerationOutcome(true, $"Moved {held.Slots.Count} Pokémon.");
@@ -791,7 +805,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             deposits.Add(new BankDeposit(mon.Data, info, targets[i].Box, targets[i].Slot));
         }
         // The save's own slots: the party closes up, which ReleaseAll allows for.
-        var leaving = source.Select(s => GameSide.Engine(s.Box, s.Slot)).ToList();
+        var leaving = source.Select(s => GameAt(s.Box, s.Slot)).ToList();
         // The save lets go in one write, as a move (Hardcore mode allows moves, not releases).
         var outcome = await BankTransfers.DepositAsync(_bank.Bank, deposits,
             async () => await Game.RunMutationAsync(session =>
@@ -807,7 +821,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     /// one save write, then the Bank lets them go.</summary>
     private async Task<string?> SendToGameAsync(IReadOnlyList<BankEntry> entries, IReadOnlyList<(int Box, int Slot)> targets)
     {
-        var places = targets.Select(t => t.Box == PairedStorage.PartyBox ? t : GameSide.Engine(t.Box, t.Slot)).ToList();
+        var places = targets.Select(t => t.Box == PairedStorage.PartyBox ? t : GameAt(t.Box, t.Slot)).ToList();
         // A Switch game gets each Pokémon's HOME form; an older game its exact bytes.
         var generation = _services.GetService<ISaveSessionService>()?.Current?.Snapshot.Generation ?? 0;
         var sent = entries.Select(e => BankHomeForms.ForGame(e, _bank.Bank.GetData(e.Id), generation, _right.Title)).ToList();
@@ -886,7 +900,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         var summary = side.Slots(box)[slot];
         var name = summary.Nickname is { Length: > 0 } nick ? nick : "Pokémon";
         // The save's own box and slot (the party's row is party 1-6) for what goes to the save.
-        var (gameBox, gameSlot) = side is GameSide ? GameSide.Engine(box, slot) : (box, slot);
+        var (gameBox, gameSlot) = side is GameSide ? GameAt(box, slot) : (box, slot);
         var inParty = side is GameSide && box == PairedStorage.PartyBox;
         var options = new List<PadOption>
         {
@@ -1129,7 +1143,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         }
         else if (side.Kind == PairedSideKind.Game)
         {
-            var (gameBox, gameSlot) = GameSide.Engine(box, slot);
+            var (gameBox, gameSlot) = GameAt(box, slot);
             var released = await Game.RunMutationAsync(session =>
             {
                 session.ReleaseSlot(gameBox, gameSlot);
@@ -1659,6 +1673,22 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             canvas.DrawRect(new SKRect(layout.Area.Left, layout.Area.Top, layout.Area.Right, top.Top), veil);
             canvas.DrawRect(new SKRect(layout.Area.Left, top.Bottom, layout.Area.Right, layout.Area.Bottom), veil);
         }
+        // A smaller box (a Game Boy save's 20, Let's Go's 25): the grid past its block is veiled.
+        else if (!_spaces[index] && side is GameSide { Shape: { IsFull: false } shape })
+        {
+            using var veil = new SKPaint { Color = StoragePaint.Well.WithAlpha(215), IsAntialias = true };
+            if (shape.Columns < PairedStorage.Columns)
+            {
+                var left = (layout.Cell(shape.Columns - 1).Right + layout.Cell(shape.Columns).Left) / 2;
+                canvas.DrawRect(new SKRect(left, layout.Area.Top, layout.Area.Right, layout.Area.Bottom), veil);
+            }
+            if (shape.Rows < PairedStorage.Rows)
+            {
+                var top = (layout.Cell((shape.Rows - 1) * PairedStorage.Columns).Bottom + layout.Cell(shape.Rows * PairedStorage.Columns).Top) / 2;
+                var right = shape.Columns < PairedStorage.Columns ? (layout.Cell(shape.Columns - 1).Right + layout.Cell(shape.Columns).Left) / 2 : layout.Area.Right;
+                canvas.DrawRect(new SKRect(layout.Area.Left, top, right, layout.Area.Bottom), veil);
+            }
+        }
         // HOME's own boxes: whether each Pokémon's game copy is in sync with it.
         if (side is HomeSide homeSide) PaintSyncBadges(canvas, layout, homeSide.View, side.Box, slots, held, index);
         // A game's or the Bank's Pokémon linked to HOME, when the setting is on.
@@ -1818,8 +1848,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                 canvas.DrawRoundRect(bar, 3 * u, 3 * u, track);
             if (filled > 0)
             {
-                using var amount = new SKPaint { Color = filled == PairedStorage.SlotsPerBox ? Pksm.ShinyGold : Pksm.Ink, IsAntialias = true };
-                canvas.DrawRoundRect(new SKRect(bar.Left, bar.Top, bar.Left + bar.Width * filled / PairedStorage.SlotsPerBox, bar.Bottom), 3 * u, 3 * u, amount);
+                using var amount = new SKPaint { Color = filled >= Capacity(side) ? Pksm.ShinyGold : Pksm.Ink, IsAntialias = true };
+                canvas.DrawRoundRect(new SKRect(bar.Left, bar.Top, bar.Left + bar.Width * Math.Min(1f, filled / (float)Capacity(side)), bar.Bottom), 3 * u, 3 * u, amount);
             }
             PksmPaint.ShadowText(canvas, $"{box + 1}", cell.MidX, cell.MidY + font.Size * 0.2f, font, Pksm.Ink, Pksm.LogoVoid, SKTextAlign.Center);
             if (_cursor.Side == index && _cursor.Slot == i) chosen = cell;
@@ -1828,7 +1858,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         using (var ring = new SKPaint { Color = ModeColor, IsStroke = true, StrokeWidth = 5 * u, IsAntialias = true })
             canvas.DrawRoundRect(on, 12 * u, 12 * u, ring);
         var shownBox = first + _cursor.Slot;
-        var name = $"{side.BoxName(shownBox)} · {side.Slots(shownBox).Count(s => s.Species is not null)}/{PairedStorage.SlotsPerBox}";
+        var name = $"{side.BoxName(shownBox)} · {side.Slots(shownBox).Count(s => s.Species is not null)}/{Capacity(side)}";
         var width = font.MeasureText(name) + 36 * u;
         var plate = new SKRect(on.MidX - width / 2, on.Top - 52 * u, on.MidX + width / 2, on.Top - 6 * u);
         if (plate.Top < -_headroom[index]) plate.Offset(0, on.Bottom + 52 * u - plate.Bottom);
@@ -1976,7 +2006,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             if (side == PairedSpot.Right && !HasRight) return null;
             var slot = BoxGridRenderer.StorageSlotFromTouch(size, p);
             if (slot < 0) return null;
-            if (!_spaces[side] && ShowsParty(side) && PairedStorage.PartyIndex(slot) < 0) return null; // the party's row only
+            if (!_spaces[side] && !Usable(side, slot)) return null; // the party's row, a smaller box's block
             if (_spaces[side] && _spacesPage[side] * PairedStorage.SlotsPerBox + slot >= Side(side).BoxCount) return null;
             return new PairedSpot(side, slot);
         }

@@ -49,6 +49,39 @@ public readonly record struct PairedSpot(int Side, int Slot)
 }
 
 /// <summary>
+/// The block of the 6×5 grid a box fills: all of it for a 30-slot box, 5×4 for a Game Boy save's
+/// 20 and 5×5 for Let's Go's 25, from the top left. A cell outside it is no place at all.
+/// </summary>
+public readonly record struct BoxShape(int Columns, int Rows)
+{
+    public static readonly BoxShape Full = new(PairedStorage.Columns, PairedStorage.Rows);
+
+    /// <summary>The shape a box of <paramref name="size"/> slots takes (the full grid when it fills it or does not fit a block).</summary>
+    public static BoxShape For(int size) =>
+        size <= 0 || size >= PairedStorage.SlotsPerBox ? Full
+        : size % PairedStorage.Columns == 0 ? new(PairedStorage.Columns, size / PairedStorage.Columns)
+        : size % 5 == 0 && size / 5 <= PairedStorage.Rows ? new(5, size / 5)
+        : Full;
+
+    public int Size => Columns * Rows;
+
+    public bool IsFull => Columns == PairedStorage.Columns && Rows == PairedStorage.Rows;
+
+    /// <summary>Whether a grid cell is one of the box's places.</summary>
+    public bool Has(int cell) => cell >= 0 && cell % PairedStorage.Columns < Columns && cell / PairedStorage.Columns < Rows;
+
+    /// <summary>The box slot a grid cell shows, or -1 off the box.</summary>
+    public int SlotOf(int cell) => Has(cell) ? cell / PairedStorage.Columns * Columns + cell % PairedStorage.Columns : -1;
+
+    /// <summary>The grid cell showing a box slot, or -1 past the box's end.</summary>
+    public int CellOf(int slot) => slot >= 0 && slot < Size ? slot / Columns * PairedStorage.Columns + slot % Columns : -1;
+
+    /// <summary>The nearest place to a cell: its row and column brought inside the box.</summary>
+    public int Nearest(int cell) =>
+        Math.Min(cell / PairedStorage.Columns, Rows - 1) * PairedStorage.Columns + Math.Min(cell % PairedStorage.Columns, Columns - 1);
+}
+
+/// <summary>
 /// The HOME-style screen's rules without its pixels: one cursor over two 6×5 boxes that crosses
 /// from one to the other at the edges, the mode tabs, the range rectangle, and which route a move takes.
 /// </summary>
@@ -72,9 +105,17 @@ public static class PairedStorage
     /// to the Box Spaces button; Down from the banner and Up from the button come back. A side
     /// showing the party (<paramref name="rightParty"/>: the right one) has the party's row only.
     /// </summary>
-    public static PairedSpot Step(PairedSpot at, int dx, int dy, bool hasRight, bool rightParty = false)
+    public static PairedSpot Step(PairedSpot at, int dx, int dy, bool hasRight, bool rightParty = false, BoxShape? rightShape = null)
     {
         var landed = StepGrid(at, dx, dy, hasRight, rightParty);
+        // A smaller box on the right (a Game Boy save's): the cursor stays on its places. Down off
+        // its last row goes to the button under it, as from a full box's.
+        if (!rightParty && rightShape is { IsFull: false } shape && landed is { Side: PairedSpot.Right, InGrid: true } && !shape.Has(landed.Slot))
+        {
+            if (dy > 0 && at is { Side: PairedSpot.Right, InGrid: true }) return at with { Slot = PairedSpot.SpacesButton };
+            if (dx > 0 && at is { Side: PairedSpot.Right, InGrid: true }) return at;
+            landed = landed with { Slot = shape.Nearest(landed.Slot) };
+        }
         // Onto the party's side, the cursor always lands on its row.
         if (rightParty && landed is { Side: PairedSpot.Right, InGrid: true } && landed.Slot / Columns != PartyRow)
             landed = landed with { Slot = PartyCell(landed.Slot % Columns) };

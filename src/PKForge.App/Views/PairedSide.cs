@@ -112,9 +112,17 @@ internal sealed class GameSide(BoxBrowserViewModel game, ISaveSessionService ses
     public override string Title => title;
     public override int BoxCount => Math.Max(1, game.BoxCount);
 
-    /// <summary>The save's box and slot for a grid slot (the party's row maps to party 1-6).</summary>
-    public static (int Box, int Slot) Engine(int box, int cell) =>
-        box == PairedStorage.PartyBox ? (box, PairedStorage.PartyIndex(cell)) : (box, cell);
+    /// <summary>The save's box and slot for a grid cell (the party's row maps to party 1-6; a smaller
+    /// box's block to its slots). The slot is -1 for a cell that is no place.</summary>
+    public (int Box, int Slot) Engine(int box, int cell) =>
+        box == PairedStorage.PartyBox ? (box, PairedStorage.PartyIndex(cell)) : (box, Shape.SlotOf(cell));
+
+    /// <summary>The block of the grid this save's boxes fill: 5×4 for a Game Boy save's 20 slots,
+    /// 5×5 for Let's Go's 25, the whole grid for the rest.</summary>
+    public BoxShape Shape => BoxShape.For(game.AllSlots.Count(s => s.Box == 0));
+
+    /// <summary>Whether a cell of a box is a place in it (the party: its row; a smaller box: its block).</summary>
+    public bool Has(int box, int cell) => box == PairedStorage.PartyBox ? PairedStorage.PartyIndex(cell) >= 0 : Shape.Has(cell);
 
     /// <summary>True when the save has a party (box-only saves do not).</summary>
     public bool HasParty => game.AllSlots.Any(s => s.Box == PairedStorage.PartyBox);
@@ -147,8 +155,10 @@ internal sealed class GameSide(BoxBrowserViewModel game, ISaveSessionService ses
                 slots[PairedStorage.PartyCell(slot.Slot)] = slot;
             return slots;
         }
-        foreach (var slot in game.AllSlots.Where(s => s.Box == box && s.Slot is >= 0 and < PairedStorage.SlotsPerBox))
-            slots[slot.Slot] = slot;
+        var shape = Shape;
+        foreach (var slot in game.AllSlots.Where(s => s.Box == box))
+            if (shape.CellOf(slot.Slot) is >= 0 and var cell)
+                slots[cell] = slot;
         return slots;
     }
 

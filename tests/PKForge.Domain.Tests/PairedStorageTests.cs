@@ -104,4 +104,44 @@ public sealed class PairedStorageTests
         Assert.Equal(route, PairedStorage.Route(from, to));
         Assert.Equal(route == PairedRoute.Refused, PairedStorage.Refusal(from, to) is not null);
     }
+
+    [Theory]
+    [InlineData(30, 6, 5)]
+    [InlineData(20, 5, 4)] // a Game Boy save's box
+    [InlineData(25, 5, 5)] // Let's Go's
+    [InlineData(0, 6, 5)]
+    public void A_box_fills_the_block_its_size_makes(int size, int columns, int rows)
+    {
+        Assert.Equal(new BoxShape(columns, rows), BoxShape.For(size));
+    }
+
+    [Fact]
+    public void A_Game_Boy_box_maps_its_20_slots_to_a_5x4_block()
+    {
+        var shape = BoxShape.For(20);
+
+        Assert.Equal(0, shape.SlotOf(0));
+        Assert.Equal(4, shape.SlotOf(4));
+        Assert.Equal(-1, shape.SlotOf(5)); // the grid's sixth column
+        Assert.Equal(5, shape.SlotOf(6));
+        Assert.Equal(19, shape.SlotOf(22));
+        Assert.Equal(-1, shape.SlotOf(24)); // the grid's fifth row
+        Assert.Equal(Enumerable.Range(0, 20), Enumerable.Range(0, 20).Select(slot => shape.SlotOf(shape.CellOf(slot))));
+        Assert.Equal(-1, shape.CellOf(20));
+    }
+
+    [Fact]
+    public void The_cursor_stays_on_a_Game_Boy_box()
+    {
+        var shape = BoxShape.For(20);
+        var right = PairedSpot.Right;
+
+        // Right from its last column stays; Down from its last row goes to the button under it.
+        Assert.Equal(new PairedSpot(right, 4), PairedStorage.Step(new PairedSpot(right, 4), 1, 0, true, rightShape: shape));
+        Assert.Equal(new PairedSpot(right, PairedSpot.SpacesButton), PairedStorage.Step(new PairedSpot(right, 18), 0, 1, true, rightShape: shape));
+        // Over from the Bank's bottom row it lands on the box's last row.
+        Assert.Equal(new PairedSpot(right, 18), PairedStorage.Step(new PairedSpot(PairedSpot.Left, 29), 1, 0, true, rightShape: shape));
+        // Up from the button comes back inside the box.
+        Assert.True(shape.Has(PairedStorage.Step(new PairedSpot(right, PairedSpot.SpacesButton), 0, -1, true, rightShape: shape).Slot));
+    }
 }
