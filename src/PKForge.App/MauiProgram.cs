@@ -69,7 +69,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<IBackupService>(_ =>
             new FileBackupService(Path.Combine(FileSystem.AppDataDirectory, "backups")));
         // The player's banks: the active one is "the Bank" to everything that asks for it.
-        builder.Services.AddSingleton(_ =>
+        builder.Services.AddSingleton(services =>
         {
             var shelf = new BankShelf(FileSystem.AppDataDirectory, FileBankService.DefaultBoxes,
                 Preferences.Default.Get(BankShelfKey, BankShelf.MainId), id => Preferences.Default.Set(BankShelfKey, id));
