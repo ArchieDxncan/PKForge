@@ -11,8 +11,9 @@ namespace PKForge.Engine.Home;
 /// PID itself may get one bit flipped for the new shiny rule); trainer IDs and IVs carry over.</item>
 /// <item>Gen 6–7 → Bank → HOME, and the Switch games: encryption constant and PID are kept, and
 /// a Switch-era copy carries HOME's tracker.</item>
-/// <item>Gen 1–2 (Virtual Console): PID, encryption constant and IVs are rolled anew, so only
-/// the trainer and the family remain: a likely match the player confirms.</item>
+/// <item>Gen 1–2 (Virtual Console): PID, encryption constant and IVs are rolled anew. What the
+/// transfer keeps exactly must all agree: the species, the trainer ID, the nickname (or none) as
+/// the transfer writes it, and the Poké Ball every one arrives in.</item>
 /// </list>
 /// Every match also needs the same evolution family.
 /// </summary>
@@ -36,10 +37,21 @@ public static class HomeMatcher
                 ? HomeMatchKind.Exact
                 : null;
 
-        return IsVirtualConsole(h.Version) && h.TID16 == game.TID16
-            && string.Equals(h.OriginalTrainerName.Trim(), game.OriginalTrainerName.Trim(), StringComparison.Ordinal)
-            ? HomeMatchKind.Likely
+        return game is GBPKM gb && IsVirtualConsole(h.Version) && h.Species == game.Species && h.TID16 == game.TID16
+            && h.Ball == (byte)Ball.Poke && SameTransferName(h, gb)
+            ? HomeMatchKind.Exact
             : null;
+    }
+
+    /// <summary>Whether HOME's copy carries the nickname the Virtual Console transfer gives this Game
+    /// Boy Pokémon: none when it has none, else its name exactly as the transfer writes it.</summary>
+    private static bool SameTransferName(PKM home, GBPKM game)
+    {
+        PK7 sent;
+        lock (HomeForm.Gate)
+            sent = game switch { PK1 pk1 => pk1.ConvertToPK7(), PK2 pk2 => pk2.ConvertToPK7(), _ => null! };
+        if (sent is null || sent.IsNicknamed != home.IsNicknamed) return false;
+        return !sent.IsNicknamed || string.Equals(sent.Nickname, home.Nickname, StringComparison.Ordinal);
     }
 
     private static bool IsVirtualConsole(GameVersion version) =>

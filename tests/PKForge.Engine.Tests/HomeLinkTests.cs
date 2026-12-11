@@ -118,6 +118,68 @@ public sealed class HomeLinkTests
         Assert.Equal(home.Hash, again.Hash);
     }
 
+    /// <summary>A Red Pidgey (nicknamed or not), and HOME's record of it after the Virtual Console transfer.</summary>
+    private static (PK1 Game, HomeEntity Home) RedPidgey(string? nickname)
+    {
+        var pk1 = new PK1 { Species = (ushort)Species.Pidgey, TID16 = 24680, OriginalTrainerName = "ARCHIE", CurrentLevel = 12 };
+        pk1.Nickname = nickname ?? SpeciesName.GetSpeciesNameGeneration(pk1.Species, (int)LanguageID.English, 1);
+        var pk8 = EntityConverter.ConvertToType(pk1.ConvertToPK7(), typeof(PK8), out var result) as PK8;
+        Assert.Equal(EntityConverterResult.Success, result);
+        pk8!.Tracker = 0x0102030405060708;
+        var pkh = PKH.ConvertFromPKM(pk8);
+        pkh.EncryptionSeed = 0x1122334455667788;
+        var bytes = new byte[pkh.SIZE_STORED];
+        pkh.WriteDecryptedDataStored(bytes);
+        return (pk1, HomeEntity.Read(bytes)!);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("BIRDY")]
+    public void AGameBoyPokemonMatchesHomeExactlyByWhatTheTransferKeeps(string? nickname)
+    {
+        var (game, home) = RedPidgey(nickname);
+
+        Assert.Equal(HomeMatchKind.Exact, HomeMatcher.Match(home, game));
+    }
+
+    [Fact]
+    public void AGameBoyPokemonWithAnotherNicknameSpeciesOrTrainerIdIsNotLinked()
+    {
+        var (game, home) = RedPidgey("BIRDY");
+
+        var renamed = (PK1)game.Clone();
+        renamed.Nickname = "PIDGE";
+        Assert.Null(HomeMatcher.Match(home, renamed));
+
+        var plain = (PK1)game.Clone();
+        plain.Nickname = SpeciesName.GetSpeciesNameGeneration(plain.Species, (int)LanguageID.English, 1);
+        Assert.Null(HomeMatcher.Match(home, plain));
+
+        var evolved = (PK1)game.Clone();
+        evolved.Species = (ushort)Species.Pidgeotto;
+        Assert.Null(HomeMatcher.Match(home, evolved));
+
+        var other = (PK1)game.Clone();
+        other.TID16 = 13579;
+        Assert.Null(HomeMatcher.Match(home, other));
+    }
+
+    [Fact]
+    public void AGameBoyPokemonIsNotLinkedToOneHomeHoldsInAnotherBall()
+    {
+        var (game, home) = RedPidgey("BIRDY");
+        var pk = home.Pokemon;
+        var pkh = PKH.ConvertFromPKM((PK8)home.ToGameFormat(typeof(PK8))!);
+        pkh.Ball = (byte)Ball.Great;
+        pkh.EncryptionSeed = 0x1122334455667788;
+        var bytes = new byte[pkh.SIZE_STORED];
+        pkh.WriteDecryptedDataStored(bytes);
+
+        Assert.Equal((byte)Ball.Poke, pk.Ball);
+        Assert.Null(HomeMatcher.Match(HomeEntity.Read(bytes)!, game));
+    }
+
     [Fact]
     public void AnEmptySlotIsNotAPokemon()
     {

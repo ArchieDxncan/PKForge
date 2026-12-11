@@ -288,11 +288,12 @@ public sealed class HomeTrackerService(
         // Where this check finds each HOME Pokémon: identity matches, then the trails of conversions.
         var found = new List<HomeLinkCandidate>();
         var matches = HomeTracking.FindMatches([.. homes.Select(h => h.Entity!)], [.. slots.Select(s => (s.Data, s.Format))]);
-        // A Gen 1–2 likely match is only offered when it is the only one in its save: two Pidgey
-        // of one trainer cannot be told apart, and the player links the right one by hand.
-        var ambiguous = matches.Where(m => m.Kind == HomeMatchKind.Likely)
-            .GroupBy(m => (m.Home, slots[m.Slot].DocumentId)).Where(g => g.Count() > 1)
-            .SelectMany(g => g).ToHashSet();
+        // A Game Boy match is only made when it is the only one either way: two un-nicknamed Pidgey
+        // of one trainer (or two such in HOME) cannot be told apart, so neither is linked.
+        var gameBoy = matches.Where(m => slots[m.Slot].Format?.ToUpperInvariant() is "PK1" or "PK2").ToList();
+        var ambiguous = gameBoy.GroupBy(m => (m.Home, slots[m.Slot].DocumentId)).Where(g => g.Count() > 1).SelectMany(g => g)
+            .Concat(gameBoy.GroupBy(m => m.Slot).Where(g => g.Count() > 1).SelectMany(g => g))
+            .ToHashSet();
         foreach (var (h, i, kind) in matches.Where(m => !ambiguous.Contains(m)))
         {
             var slot = slots[i];

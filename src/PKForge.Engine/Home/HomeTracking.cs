@@ -161,7 +161,7 @@ public static class HomeTracking
 
     /// <summary>
     /// Every (HOME Pokémon, game Pokémon) pair that is the same Pokémon, found through an index
-    /// (tracker; encryption constant + PID; Gen 3–5 PID; Gen 1–2 trainer) so each game Pokémon is
+    /// (tracker; encryption constant + PID; Gen 3–5 PID; Gen 1–2 trainer ID and species) so each game Pokémon is
     /// read once and only real candidates are compared.
     /// </summary>
     public static IReadOnlyList<(int Home, int Slot, HomeMatchKind Kind)> FindMatches(
@@ -180,7 +180,7 @@ public static class HomeTracking
             if (pk is IHomeTrack { Tracker: not 0 } track) Index($"t:{track.Tracker:X16}", i);
             if (pk.Format >= 6) Index($"e:{pk.EncryptionConstant:X8}:{pk.PID:X8}", i);
             else if (pk.Format >= 3) Index($"p:{pk.PID:X8}", i);
-            else Index($"v:{pk.TID16}:{pk.OriginalTrainerName.Trim()}", i);
+            else Index($"v:{pk.TID16}:{pk.Species}", i);
         }
         var found = new List<(int, int, HomeMatchKind)>();
         for (var h = 0; h < homes.Count; h++)
@@ -191,7 +191,7 @@ public static class HomeTracking
                 $"t:{homes[h].Tracker:X16}",
                 $"e:{pk.EncryptionConstant:X8}:{pk.PID:X8}",
                 $"p:{pk.EncryptionConstant:X8}",
-                $"v:{pk.TID16}:{pk.OriginalTrainerName.Trim()}",
+                $"v:{pk.TID16}:{pk.Species}",
             ];
             foreach (var i in keys.SelectMany(k => byKey.GetValueOrDefault(k) ?? []).Distinct())
                 if (HomeMatcher.Match(homes[h], parsed[i]!) is { } kind) found.Add((h, i, kind));
