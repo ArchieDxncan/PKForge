@@ -49,8 +49,10 @@ public readonly record struct PairedSpot(int Side, int Slot)
 }
 
 /// <summary>
-/// The block of the 6×5 grid a box fills: all of it for a 30-slot box, 5×4 for a Game Boy save's
-/// 20 and 5×5 for Let's Go's 25, from the top left. A cell outside it is no place at all.
+/// The block of the 6×5 grid a box fills: all of it for a 30-slot box, 4 across and 5 down for a
+/// Game Boy save's 20 and 5×5 for Let's Go's 25. Its cells are numbered from the grid's top left
+/// (so the cursor's rules stay the grid's); the box is drawn as its own grid, centred. A cell
+/// outside the block is no place at all.
 /// </summary>
 public readonly record struct BoxShape(int Columns, int Rows)
 {
@@ -60,7 +62,7 @@ public readonly record struct BoxShape(int Columns, int Rows)
     public static BoxShape For(int size) =>
         size <= 0 || size >= PairedStorage.SlotsPerBox ? Full
         : size % PairedStorage.Columns == 0 ? new(PairedStorage.Columns, size / PairedStorage.Columns)
-        : size % 5 == 0 && size / 5 <= PairedStorage.Rows ? new(5, size / 5)
+        : size % PairedStorage.Rows == 0 ? new(size / PairedStorage.Rows, PairedStorage.Rows)
         : Full;
 
     public int Size => Columns * Rows;

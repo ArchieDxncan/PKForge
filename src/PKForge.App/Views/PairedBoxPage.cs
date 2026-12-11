@@ -331,6 +331,10 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     /// <summary>The right side's box shape when it is a game's box smaller than the grid.</summary>
     private BoxShape? RightShape => _right is GameSide { Box: >= 0 } game ? game.Shape : null;
 
+    /// <summary>The side's box drawn as its own smaller grid (a Game Boy save's), or null for the full grid.</summary>
+    private BoxShape? ShapeOf(int index) =>
+        !_spaces[index] && Side(index) is GameSide { Box: >= 0, Shape: { IsFull: false } shape } ? shape : null;
+
     /// <summary>How many Pokémon one of the side's boxes holds (20 in a Game Boy save's).</summary>
     private static int Capacity(PairedSide side) => side is GameSide game ? game.Shape.Size : PairedStorage.SlotsPerBox;
 
@@ -1640,7 +1644,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             CarriedGroup: carriedHere && group ? held!.Pokemon.Count : 0,
             // The group is drawn here in its own arrangement, not fanned by the painter.
             CarriedGroupFront: null,
-            PointerTint: ModeColor);
+            PointerTint: ModeColor,
+            Shape: ShapeOf(index));
 
         // Each side wears its own screen's wallpaper: the Bank's chosen art, the game's own box
         // wallpaper, HOME's flat palette.
@@ -1664,7 +1669,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             c.DrawRoundRect(inner, 25 * unit, 25 * unit, tint);
         }, _wells[index], art is { } key ? (object)key : tone);
 
-        var layout = BoxGridRenderer.StorageMetrics(new SKSize(info.Width, info.Height));
+        var layout = BoxGridRenderer.StorageMetrics(new SKSize(info.Width, info.Height), ShapeOf(index));
         // The party uses the middle row only: the rest of the box is veiled.
         if (ShowsParty(index))
         {
@@ -1672,22 +1677,6 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             var top = layout.Cell(PairedStorage.PartyCell(0));
             canvas.DrawRect(new SKRect(layout.Area.Left, layout.Area.Top, layout.Area.Right, top.Top), veil);
             canvas.DrawRect(new SKRect(layout.Area.Left, top.Bottom, layout.Area.Right, layout.Area.Bottom), veil);
-        }
-        // A smaller box (a Game Boy save's 20, Let's Go's 25): the grid past its block is veiled.
-        else if (!_spaces[index] && side is GameSide { Shape: { IsFull: false } shape })
-        {
-            using var veil = new SKPaint { Color = StoragePaint.Well.WithAlpha(215), IsAntialias = true };
-            if (shape.Columns < PairedStorage.Columns)
-            {
-                var left = (layout.Cell(shape.Columns - 1).Right + layout.Cell(shape.Columns).Left) / 2;
-                canvas.DrawRect(new SKRect(left, layout.Area.Top, layout.Area.Right, layout.Area.Bottom), veil);
-            }
-            if (shape.Rows < PairedStorage.Rows)
-            {
-                var top = (layout.Cell((shape.Rows - 1) * PairedStorage.Columns).Bottom + layout.Cell(shape.Rows * PairedStorage.Columns).Top) / 2;
-                var right = shape.Columns < PairedStorage.Columns ? (layout.Cell(shape.Columns - 1).Right + layout.Cell(shape.Columns).Left) / 2 : layout.Area.Right;
-                canvas.DrawRect(new SKRect(layout.Area.Left, top, right, layout.Area.Bottom), veil);
-            }
         }
         // HOME's own boxes: whether each Pokémon's game copy is in sync with it.
         if (side is HomeSide homeSide) PaintSyncBadges(canvas, layout, homeSide.View, side.Box, slots, held, index);
@@ -2004,7 +1993,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             var size = new SKSize(view.CanvasSize.Width, view.CanvasSize.Height - _headroom[side]);
             if (p.X < 0 || p.Y < 0 || p.X > size.Width || p.Y > size.Height) continue;
             if (side == PairedSpot.Right && !HasRight) return null;
-            var slot = BoxGridRenderer.StorageSlotFromTouch(size, p);
+            var slot = BoxGridRenderer.StorageSlotFromTouch(size, p, ShapeOf(side));
             if (slot < 0) return null;
             if (!_spaces[side] && !Usable(side, slot)) return null; // the party's row, a smaller box's block
             if (_spaces[side] && _spacesPage[side] * PairedStorage.SlotsPerBox + slot >= Side(side).BoxCount) return null;

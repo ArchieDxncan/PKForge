@@ -72,14 +72,21 @@ public static class BoxGridRenderer
     /// The save box's layout: the canvas is the well, and the cells fill it inside a side
     /// margin, wider than tall like the designer's box. Unit 1 is the 1920×1080 design.
     /// </summary>
-    public readonly record struct StorageLayout(SKRect Area, float CellWidth, float CellHeight, float Unit)
+    /// <param name="Shape">A smaller box (a Game Boy save's 4×5, Let's Go's 5×5): its own grid of
+    /// the same cells, centred in the well; a cell of the 6×5 numbering outside it is empty.</param>
+    public readonly record struct StorageLayout(SKRect Area, float CellWidth, float CellHeight, float Unit, Domain.BoxShape? Shape = null)
     {
         public SKRect Cell(int index)
         {
             var col = index % Columns;
             var row = index / Columns;
-            return new SKRect(Area.Left + col * CellWidth, Area.Top + row * CellHeight,
-                Area.Left + (col + 1) * CellWidth, Area.Top + (row + 1) * CellHeight);
+            if (Shape is not { } shape || shape.IsFull)
+                return new SKRect(Area.Left + col * CellWidth, Area.Top + row * CellHeight,
+                    Area.Left + (col + 1) * CellWidth, Area.Top + (row + 1) * CellHeight);
+            if (!shape.Has(index)) return SKRect.Empty;
+            var left = Area.MidX - shape.Columns * CellWidth / 2;
+            var top = Area.MidY - shape.Rows * CellHeight / 2;
+            return new SKRect(left + col * CellWidth, top + row * CellHeight, left + (col + 1) * CellWidth, top + (row + 1) * CellHeight);
         }
     }
 
@@ -87,7 +94,7 @@ public static class BoxGridRenderer
     private const float DesignWellWidth = 1072f;
     private const float DesignWellHeight = 702f;
 
-    public static StorageLayout StorageMetrics(SKSize canvasSize)
+    public static StorageLayout StorageMetrics(SKSize canvasSize, Domain.BoxShape? shape = null)
     {
         var insetX = canvasSize.Width * StoragePaint.WellInsetX / DesignWellWidth;
         var insetY = canvasSize.Height * StoragePaint.WellInsetY / DesignWellHeight;
@@ -95,13 +102,19 @@ public static class BoxGridRenderer
         var cellWidth = area.Width / Columns;
         var cellHeight = area.Height / Rows;
         var unit = Math.Min(cellWidth / StoragePaint.DesignCellWidth, cellHeight / StoragePaint.DesignCellHeight);
-        return new StorageLayout(area, cellWidth, cellHeight, unit);
+        return new StorageLayout(area, cellWidth, cellHeight, unit, shape);
     }
 
     /// <summary>Maps a touch on the save box to a slot; -1 outside the cells.</summary>
-    public static int StorageSlotFromTouch(SKSize canvasSize, SKPoint location)
+    public static int StorageSlotFromTouch(SKSize canvasSize, SKPoint location, Domain.BoxShape? shape = null)
     {
-        var layout = StorageMetrics(canvasSize);
+        var layout = StorageMetrics(canvasSize, shape);
+        if (shape is { IsFull: false } smaller)
+        {
+            for (var cell = 0; cell < Columns * Rows; cell++)
+                if (smaller.Has(cell) && layout.Cell(cell).Contains(location)) return cell;
+            return -1;
+        }
         if (!layout.Area.Contains(location)) return -1;
         var col = Math.Min(Columns - 1, (int)((location.X - layout.Area.Left) / layout.CellWidth));
         var row = Math.Min(Rows - 1, (int)((location.Y - layout.Area.Top) / layout.CellHeight));
@@ -135,7 +148,9 @@ public static class BoxGridRenderer
         int CarriedGroup = 0,
         IReadOnlyList<Domain.SlotSummary>? CarriedGroupFront = null,
         // The pointer's colour on a screen with cursor modes (HOME-style storage); null: the usual hands.
-        SKColor? PointerTint = null);
+        SKColor? PointerTint = null,
+        // A smaller box's own grid (a Game Boy save's), drawn centred; null: the 6×5 grid.
+        Domain.BoxShape? Shape = null);
 
     /// <summary>
     /// Paints the save box: the well, each Pokémon standing on its row's ground line (the
@@ -195,7 +210,7 @@ public static class BoxGridRenderer
         // The next frame of a motion already under way (the hop, the hand's glide, the walking
         // dashes): a page may ask for it apart from repaints that change what is shown.
         animate ??= invalidate;
-        var layout = StorageMetrics(new SKSize(info.Width, info.Height));
+        var layout = StorageMetrics(new SKSize(info.Width, info.Height), scene.Shape);
         var unit = layout.Unit;
         canvas.Clear(SKColors.Transparent);
         if (wellLayer is not null) wellLayer.Draw(canvas, info, unit, backdropKey, backdrop);
@@ -223,6 +238,7 @@ public static class BoxGridRenderer
         for (var index = 0; index < Columns * Rows; index++)
         {
             var cell = layout.Cell(index);
+            if (cell.IsEmpty) continue; // outside a smaller box
             // Badges keep the square tile they were designed for, centered in the wide cell.
             var tile = SKRect.Create(cell.MidX - layout.CellHeight / 2, cell.Top, layout.CellHeight, layout.CellHeight);
 
@@ -289,6 +305,7 @@ public static class BoxGridRenderer
 
         if ((uint)scene.Selected >= (uint)(Columns * Rows)) return;
         var cursor = layout.Cell(scene.Selected);
+        if (cursor.IsEmpty) return; // off a smaller box
 
         // The Pokémon in hand glides from slot to slot under the pointer.
         if (hand is not null)
