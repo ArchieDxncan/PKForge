@@ -4,7 +4,7 @@ using PKForge.Infrastructure;
 namespace PKForge.App.Services;
 
 /// <summary>
-/// Pokémon History (Settings › Editing and safety), off by default. When on, every transfer that
+/// Pokémon History (Settings › Editing and safety), on for new users (see <see cref="SettleDefault"/>). When on, every transfer that
 /// changes a Pokémon's format remembers the exact copy it had in the format it left, and a Pokémon
 /// coming back to a format it has been in gets that copy back with its progress since laid on top
 /// (<see cref="PKForge.Engine.PokemonHistoryService"/>). It only ever gives a Pokémon its own data
@@ -19,6 +19,18 @@ public static class PokemonHistorySetting
         new FilePokemonHistoryStore(Path.Combine(FileSystem.AppDataDirectory, FilePokemonHistoryStore.Folder)));
 
     public static bool IsOn => Preferences.Default.Get(Key, false);
+
+    /// <summary>
+    /// Once, at launch, before anything is written: a new install (no Bank yet) starts with History on.
+    /// Someone who used PKForge before it was on by default keeps it as it was (off unless they turned
+    /// it on). The choice is kept, so it never changes on its own afterwards.
+    /// </summary>
+    public static void SettleDefault()
+    {
+        if (Preferences.Default.ContainsKey(Key)) return;
+        var newInstall = !Directory.Exists(Path.Combine(FileSystem.AppDataDirectory, BankShelf.MainFolder));
+        Set(newInstall);
+    }
 
     public static void Set(bool on) => Preferences.Default.Set(Key, on);
 

@@ -21,6 +21,9 @@ public static class MauiProgram
     {
         // First thing: every crash from here on leaves a report the player can share.
         Services.AppLog.Install();
+        // Before anything writes app data: a new install starts with Pokémon History on.
+        try { PokemonHistorySetting.SettleDefault(); }
+        catch (Exception error) { Services.AppLog.Warn("history", $"Could not settle Pokémon History's default: {error.Message}"); }
         Services.PerfTrace.SinceProcessStart("start.maui-program");
         var buildWatch = System.Diagnostics.Stopwatch.StartNew();
         var builder = MauiApp.CreateBuilder();
