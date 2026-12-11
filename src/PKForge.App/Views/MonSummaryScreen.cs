@@ -65,7 +65,8 @@ public sealed class MonSummaryScreen : IPadPagingHandler
     // The games each slot's Pokémon can be seen in, and the one asked for (null: as stored). The
     // choice holds while walking the box; a Pokémon that can't go there shows as stored.
     private readonly Dictionary<int, IReadOnlyList<SummaryGame>> _games = new();
-    private readonly Button? _gameChip;
+    private readonly Border? _gameChip;
+    private readonly Label? _gameLabel;
     private SummaryGame? _game;
     private SummaryGame? _shown;
     // One decode at a time: the loaders share the live session / engine with nobody else here.
@@ -107,10 +108,28 @@ public sealed class MonSummaryScreen : IPadPagingHandler
         Grid.SetColumn(next, 3);
         if (deck.Games is not null)
         {
-            // Which game it is seen as: tap (or −) for the next one it can go to.
-            _gameChip = Kit.MiniCapsule("As stored", UiTokens.Ink0);
+            // Which game it is seen as: tap (or −) for the next one it can go to. A tab in the
+            // menu-button language, lit while it shows another game than its own.
+            _gameLabel = new Label
+            {
+                Text = "As stored", FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextLabel,
+                VerticalTextAlignment = TextAlignment.Center, LineBreakMode = LineBreakMode.NoWrap,
+            };
+            _gameChip = Kit.Tab("");
+            _gameChip.Content = new HorizontalStackLayout
+            {
+                Spacing = 7,
+                VerticalOptions = LayoutOptions.Center,
+                Children = { Kit.GlyphKey("−"), PksmIcons.Icon("game", 18, PksmIcons.White), _gameLabel },
+            };
+            _gameChip.Padding = new Thickness(7, 0, 12, 0);
+            _gameChip.HeightRequest = 36;
+            _gameChip.VerticalOptions = LayoutOptions.Center;
             _gameChip.IsVisible = false;
-            _gameChip.Clicked += (_, _) => CycleGame();
+            var tap = new TapGestureRecognizer();
+            tap.Tapped += (_, _) => CycleGame();
+            _gameChip.GestureRecognizers.Add(tap);
+            ShowGameChip(null);
             top.Children.Add(_gameChip);
             Grid.SetColumn(_gameChip, 2);
         }
@@ -252,10 +271,19 @@ public sealed class MonSummaryScreen : IPadPagingHandler
         if (wanted())
         {
             _shown = game;
-            _gameChip!.Text = game?.Name ?? "As stored";
-            _gameChip.IsVisible = games.Count > 0;
+            ShowGameChip(game);
+            _gameChip!.IsVisible = games.Count > 0;
         }
         return game;
+    }
+
+    /// <summary>The chip's words and look: resting as stored, lit while another game's copy shows.</summary>
+    private void ShowGameChip(SummaryGame? game)
+    {
+        if (_gameChip is null || _gameLabel is null) return;
+        _gameLabel.Text = game is null ? "As stored" : $"As in {game.Name}";
+        Kit.SetTab(_gameChip, active: game is not null);
+        _gameLabel.TextColor = game is null ? UiTokens.InkSoft : UiTokens.Bright;
     }
 
     private async Task<IReadOnlyList<SummaryGame>> GamesOf(int slot)
