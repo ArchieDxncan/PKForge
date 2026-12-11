@@ -38,6 +38,9 @@ internal abstract class PairedSide
     /// <summary>The Pokémon's summary; with <paramref name="legality"/>, its legality checked too (slower).</summary>
     public abstract Task<MonSummary?> SummaryAsync(int box, int slot, bool legality = false);
 
+    /// <summary>The summary's game switch for a box of this side (null: it has none).</summary>
+    public virtual SummaryGameViews? Games(int box) => null;
+
     public virtual bool ReadOnly => false;
 
     /// <summary>Reads the side again after a write or an import.</summary>
@@ -78,6 +81,8 @@ internal class BankSide(IBankService bank, IGameDataService data, ISaveEngine en
 
     public override Task<MonSummary?> SummaryAsync(int box, int slot, bool legality = false) =>
         Entry(box, slot) is { } entry ? SummaryLoaders.FromBank(bank, engine, summaries, entry, legality) : Task.FromResult<MonSummary?>(null);
+
+    public override SummaryGameViews? Games(int box) => SummaryLoaders.GamesOfBank(bank, engine, summaries, slot => Entry(box, slot));
 }
 
 /// <summary>Pokémon HOME, read only: HOME's boxes as <see cref="HomeBankView"/> lays them out.</summary>
@@ -165,6 +170,11 @@ internal sealed class GameSide(BoxBrowserViewModel game, ISaveSessionService ses
             ? SummaryLoaders.FromSlot(session, summaries, box, slot, legality)
             : Task.FromResult<MonSummary?>(null);
     }
+
+    public override SummaryGameViews? Games(int box) =>
+        sessions.CurrentSession is { } session && IPlatformApplication.Current?.Services.GetService<ISaveEngine>() is { } engine
+            ? SummaryLoaders.GamesOfSlots(session, engine, summaries, cell => Engine(box, cell) is var (b, s) && s >= 0 ? (b, s) : null)
+            : null;
 
     public override void Refresh() => game.RefreshAllSlots();
 }

@@ -480,10 +480,16 @@ public static class SummaryLoaders
     private sealed record GameSource(byte[] Data, string? Format, PKForge.Engine.Home.HomeEntity? Home, HomeSyncView HomeView);
 
     /// <summary>The game switch for a save's box (or party, box -1).</summary>
-    public static SummaryGameViews GamesOfSlots(ISaveEngineSession session, ISaveEngine engine, IMonSummaryService summaries, int box)
+    public static SummaryGameViews GamesOfSlots(ISaveEngineSession session, ISaveEngine engine, IMonSummaryService summaries, int box) =>
+        GamesOfSlots(session, engine, summaries, slot => (box, slot));
+
+    /// <summary>The game switch for a view whose slots <paramref name="at"/> turns into the save's box and slot (null: none).</summary>
+    public static SummaryGameViews GamesOfSlots(ISaveEngineSession session, ISaveEngine engine, IMonSummaryService summaries, Func<int, (int Box, int Slot)?> at)
     {
-        GameSource? Source(int slot)
+        GameSource? Source(int cell)
         {
+            if (at(cell) is not { } place) return null;
+            var (box, slot) = place;
             var export = session.ExportSlot(box, slot);
             if (export.Data is not { Length: > 0 }) return null;
             var soul = PKForge.Engine.Home.HomeTracking.SoulOf(export.Data, export.Format);
