@@ -19,7 +19,8 @@ public enum HomeChangesTab { ChangedInGame, NewerInHome, BothChanged, NotInHome 
 /// </summary>
 public sealed class HomeChangesScreen : IPadHandler
 {
-    private const float CardWidth = 176, CardHeight = 96, Gap = 8;
+    // Cards are at least this wide; the row's spare width is shared out so the grid fills its panel.
+    private const float MinCardWidth = 172, CardHeight = 96, Gap = 8;
     // The sprite's room on a card, and how big one sprite pixel is drawn: every Pokémon at the
     // same scale, so a Caterpie stays small beside a Dialga.
     private const float SpriteRoomWidth = 72, SpriteRoomHeight = 60, SpritePixel = 1f;
@@ -43,8 +44,10 @@ public sealed class HomeChangesScreen : IPadHandler
     private readonly ScrollView _scroll;
     private readonly ScrollView _detailScroll;
     private readonly HorizontalStackLayout _tabBar = new() { Spacing = 6 };
-    private readonly HorizontalStackLayout _gameBar = new() { Spacing = 6 };
-    private readonly VerticalStackLayout _detail = new() { Spacing = 8 };
+    private readonly VerticalStackLayout _gameList = new() { Spacing = 2 };
+    private readonly VerticalStackLayout _detailHead = new() { Spacing = 2 };
+    private readonly VerticalStackLayout _detail = new() { Spacing = 4 };
+    private readonly VerticalStackLayout _actionStack = new() { Spacing = 6 };
     private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Grid _overlay;
     private List<Card> _all = [];
@@ -55,6 +58,7 @@ public sealed class HomeChangesScreen : IPadHandler
     private string? _game;
     private int _selected;
     private int _columns = 1;
+    private float _cardWidth = MinCardWidth;
     private bool _inPanel;
     private int _action;
     private bool _busy;
@@ -86,16 +90,30 @@ public sealed class HomeChangesScreen : IPadHandler
         _scroll = new ScrollView { Content = _canvas };
         _detailScroll = new ScrollView { Content = _detail };
 
-        var detail = Kit.Panel(_detailScroll);
+        // Left: the games in the open list. Middle: that game's Pokémon. Right: the chosen one,
+        // its changes scrolling between its name and its buttons, which stay put.
+        var games = Kit.Panel(new Grid
+        {
+            RowSpacing = 6,
+            RowDefinitions = [new(GridLength.Auto), new(GridLength.Star)],
+            Children = { PanelTitle("Games"), Below(new ScrollView { Content = _gameList }, 1) },
+        }, 8);
+        var cards = Kit.Panel(_scroll, 8);
+        var detail = Kit.Panel(new Grid
+        {
+            RowSpacing = 8,
+            RowDefinitions = [new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)],
+            Children = { _detailHead, Below(_detailScroll, 1), Below(_actionStack, 2) },
+        });
         var body = new Grid
         {
-            ColumnSpacing = 12,
-            ColumnDefinitions = [new(new GridLength(3, GridUnitType.Star)), new(new GridLength(2, GridUnitType.Star))],
-            Children = { _scroll, detail },
+            ColumnSpacing = 10,
+            ColumnDefinitions = [new(new GridLength(190)), new(GridLength.Star), new(new GridLength(360))],
+            Children = { games, cards, detail },
         };
-        Grid.SetColumn(detail, 1);
+        Grid.SetColumn(cards, 1);
+        Grid.SetColumn(detail, 2);
         var tabs = new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = _tabBar };
-        var games = new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = _gameBar };
         var footer = DsChrome.Footer(
             ("LR", "List", () => OnPadButton(PadButton.R)),
             ("ZL ZR", "Game", () => OnPadButton(PadButton.ZR)),
@@ -106,15 +124,24 @@ public sealed class HomeChangesScreen : IPadHandler
             Padding = new Thickness(14, 12, 14, 0),
             RowSpacing = 8,
             RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)],
-            Children = { tabs, games, body, footer },
+            Children = { Kit.HeaderBar("HOME changes"), Below(tabs, 1), Below(body, 2), Below(footer, 3) },
         };
-        Grid.SetRow(games, 1);
-        Grid.SetRow(body, 2);
-        Grid.SetRow(footer, 3);
         _overlay = Kit.AttachOverlay(host, new Grid { Children = { DsChrome.GridBackground(), screen } });
         _tab = Load(tab).Count > 0 ? tab : Tabs.Select(t => t.Tab).FirstOrDefault(t => Load(t).Count > 0, tab);
         Reload();
     }
+
+    private static T Below<T>(T view, int row) where T : View
+    {
+        Grid.SetRow(view, row);
+        return view;
+    }
+
+    private static Label PanelTitle(string text) => new()
+    {
+        Text = text, FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextTitle, TextColor = UiTokens.Bright,
+        LineBreakMode = LineBreakMode.TailTruncation,
+    };
 
     // ── Lists ────────────────────────────────────────────────────────────────
 
@@ -182,9 +209,30 @@ public sealed class HomeChangesScreen : IPadHandler
             if (count == 0 && tab != _tab) continue;
             _tabBar.Children.Add(Chip($"{label} ({count})", tab == _tab, () => SwitchTo(tab)));
         }
-        _gameBar.Children.Clear();
-        foreach (var game in Games())
-            _gameBar.Children.Add(Chip($"{game} ({_all.Count(c => c.Game == game)})", game == _game, () => PickGame(game)));
+        _gameList.Children.Clear();
+        var games = Games();
+        for (var i = 0; i < games.Count; i++)
+        {
+            var game = games[i];
+            var line = new Grid
+            {
+                ColumnSpacing = 6,
+                ColumnDefinitions = [new(GridLength.Star), new(GridLength.Auto)],
+            };
+            line.Add(new Label
+            {
+                Text = game, FontSize = UiTokens.TextBody, LineBreakMode = LineBreakMode.TailTruncation,
+                TextColor = game == _game ? UiTokens.Bright : UiTokens.Ink0, VerticalTextAlignment = TextAlignment.Center,
+            }, 0);
+            line.Add(Kit.Caption(_all.Count(c => c.Game == game).ToString()), 1);
+            var row = Kit.Row(line, shaded: i % 2 == 1);
+            Kit.SetRowFocus(row, game == _game, shaded: i % 2 == 1);
+            var tap = new TapGestureRecognizer();
+            tap.Tapped += (_, _) => PickGame(game);
+            row.GestureRecognizers.Add(tap);
+            _gameList.Children.Add(row);
+        }
+        if (games.Count == 0) _gameList.Children.Add(Kit.Caption("None"));
     }
 
     private void SwitchTo(HomeChangesTab tab)
@@ -231,7 +279,8 @@ public sealed class HomeChangesScreen : IPadHandler
     private void Fit()
     {
         if (_canvas.Width <= 0) return;
-        _columns = Math.Max(1, (int)((_canvas.Width + Gap) / (CardWidth + Gap)));
+        _columns = Math.Max(1, (int)((_canvas.Width + Gap) / (MinCardWidth + Gap)));
+        _cardWidth = (float)((_canvas.Width - (_columns - 1) * Gap) / _columns);
         var rows = Math.Max(1, (_cards.Count + _columns - 1) / _columns);
         var height = rows * (CardHeight + Gap);
         if (Math.Abs(_canvas.HeightRequest - height) > 0.5) _canvas.HeightRequest = height;
@@ -278,9 +327,9 @@ public sealed class HomeChangesScreen : IPadHandler
         {
             var card = _cards[i];
             var selected = i == _selected;
-            var x = i % _columns * (CardWidth + Gap) * scale;
+            var x = i % _columns * (_cardWidth + Gap) * scale;
             var y = i / _columns * (CardHeight + Gap) * scale;
-            var rect = new SKRect(x, y, x + CardWidth * scale, y + CardHeight * scale);
+            var rect = new SKRect(x, y, x + _cardWidth * scale, y + CardHeight * scale);
             _hits.Add(rect);
             var round = new SKRoundRect(rect, 8 * scale);
             fill.Color = selected ? Pksm.SelectFill : Pksm.LogoDeck;
@@ -330,11 +379,23 @@ public sealed class HomeChangesScreen : IPadHandler
             _sprites.Warm(look, () => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface));
             return;
         }
-        var unit = Math.Min(SpritePixel * scale, Math.Min(room.Width / bitmap.Width, room.Height / bitmap.Height));
-        var width = bitmap.Width * unit;
-        var height = bitmap.Height * unit;
-        var dest = new SKRect(room.MidX - width / 2, room.Bottom - height, room.MidX + width / 2, room.Bottom);
-        canvas.DrawImage(SpriteImages.Of(bitmap), dest, new SKSamplingOptions(SKFilterMode.Nearest));
+        // Pixel perfect: each sprite pixel is a whole number of screen pixels (on a 125% or 150%
+        // display too), placed on whole screen pixels. Only a sprite too big for its room at one
+        // screen pixel each is shrunk smoothly.
+        var fit = Math.Min(room.Width / bitmap.Width, room.Height / bitmap.Height);
+        var unit = MathF.Floor(Math.Min(SpritePixel * scale, fit));
+        var sampling = new SKSamplingOptions(SKFilterMode.Nearest);
+        if (unit < 1)
+        {
+            unit = fit;
+            sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear);
+        }
+        var width = MathF.Round(bitmap.Width * unit);
+        var height = MathF.Round(bitmap.Height * unit);
+        var left = MathF.Round(room.MidX - width / 2);
+        var top = MathF.Round(room.Bottom - height);
+        var dest = new SKRect(left, top, left + width, top + height);
+        canvas.DrawImage(SpriteImages.Of(bitmap), dest, sampling);
     }
 
     /// <summary>The text cut to fit a width, with an ellipsis.</summary>
@@ -409,26 +470,26 @@ public sealed class HomeChangesScreen : IPadHandler
             {
                 var lines = new VerticalStackLayout { Spacing = 2 };
                 foreach (var part in value.Split("; ", StringSplitOptions.RemoveEmptyEntries))
-                    lines.Children.Add(Line(char.ToUpperInvariant(part[0]) + part[1..], 13, UiTokens.Ink0));
+                    lines.Children.Add(Line(char.ToUpperInvariant(part[0]) + part[1..], UiTokens.TextBody, UiTokens.Ink0));
                 content = lines;
                 break;
             }
             case HomeChangeKind.Level when text.StartsWith("Level ", StringComparison.Ordinal):
-                content = Line(text["Level ".Length..], 13, UiTokens.Ink0);
+                content = Line(text["Level ".Length..], UiTokens.TextBody, UiTokens.Ink0);
                 break;
             case HomeChangeKind.Friendship when text.StartsWith("Friendship ", StringComparison.Ordinal):
-                content = Line(text["Friendship ".Length..], 13, UiTokens.Ink0);
+                content = Line(text["Friendship ".Length..], UiTokens.TextBody, UiTokens.Ink0);
                 break;
             default:
-                content = Line(value, 13, UiTokens.Ink0);
+                content = Line(value, UiTokens.TextBody, UiTokens.Ink0);
                 break;
         }
         var row = new Grid
         {
             ColumnSpacing = 8,
-            ColumnDefinitions = [new(new GridLength(84)), new(GridLength.Star)],
+            ColumnDefinitions = [new(new GridLength(78)), new(GridLength.Star)],
         };
-        row.Add(Line(KindName(change.Kind), 12, UiTokens.InkSoft, pixel: true), 0);
+        row.Add(Line(KindName(change.Kind), UiTokens.TextSmall, UiTokens.InkSoft, pixel: true), 0);
         row.Add(content, 1);
         return row;
     }
@@ -437,34 +498,29 @@ public sealed class HomeChangesScreen : IPadHandler
     private void Section(string title, IReadOnlyList<HomeChange> changes)
     {
         if (changes.Count == 0) return;
-        var stack = new VerticalStackLayout { Spacing = 6 };
-        stack.Children.Add(Line(title, 14, UiTokens.Bright, pixel: true));
-        foreach (var change in changes) stack.Children.Add(ChangeRow(change));
-        _detail.Children.Add(new Border
-        {
-            Padding = new Thickness(10, 8),
-            StrokeThickness = 1,
-            Stroke = UiTokens.ButtonEdge,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 6 },
-            Content = stack,
-        });
+        if (_detail.Children.Count > 0) _detail.Children.Add(Kit.Divider(6));
+        _detail.Children.Add(PanelTitle(title));
+        for (var i = 0; i < changes.Count; i++)
+            _detail.Children.Add(Kit.Row(ChangeRow(changes[i]), shaded: i % 2 == 1, padding: new Thickness(6, 5)));
     }
 
     private void ShowDetail()
     {
+        _detailHead.Children.Clear();
         _detail.Children.Clear();
+        _actionStack.Children.Clear();
         _actions.Clear();
         if (_cards.ElementAtOrDefault(_selected) is not { } card)
         {
-            _detail.Children.Add(Line("Nothing to look at in this list.", 14, UiTokens.InkSoft));
+            _detailHead.Children.Add(Kit.Caption("Nothing to look at in this list."));
             _inPanel = false;
             return;
         }
-        _detail.Children.Add(Line($"{card.Name}{(card.Shiny ? " ★" : "")} · Lv. {card.Level}", 18, UiTokens.Bright, pixel: true));
+        _detailHead.Children.Add(Line($"{card.Name}{(card.Shiny ? " ★" : "")} · Lv. {card.Level}", 17, UiTokens.Bright, pixel: true));
         if (card.Missing is { } missing)
         {
-            _detail.Children.Add(Line($"{card.Game}, box {missing.Box + 1} slot {missing.Slot + 1}", 13, UiTokens.InkSoft));
-            _detail.Children.Add(Line("It is in your games but not in HOME. Hide it if it isn't meant for HOME.", 14, UiTokens.Ink0));
+            _detailHead.Children.Add(Kit.Caption($"{card.Game}, box {missing.Box + 1} slot {missing.Slot + 1}"));
+            _detail.Children.Add(Kit.BodyText("It is in your games but not in HOME. Hide it if it isn't meant for HOME."));
             AddAction("Hide it", "close", async () =>
             {
                 if (!await PadMenu.ConfirmAsync(_host, "Hide it?", $"{missing.Nickname} stays where it is and won't show here again.", "Hide")) return;
@@ -476,7 +532,7 @@ public sealed class HomeChangesScreen : IPadHandler
         }
         if (card.Status is not { } status || card.Entry is not { } entry) return;
         var link = status.Link;
-        _detail.Children.Add(Line(link.DocumentId == HomeLink.BankDocument ? "In the Bank" : $"{link.GameLabel}, box {link.Box + 1} slot {link.Slot + 1}", 13, UiTokens.InkSoft));
+        _detailHead.Children.Add(Kit.Caption(link.DocumentId == HomeLink.BankDocument ? $"In the Bank, box {link.Box + 1} slot {link.Slot + 1}" : $"{link.GameLabel}, box {link.Box + 1} slot {link.Slot + 1}"));
         Section($"Changed in {card.Game}", status.Changes);
         Section("Newer in HOME", status.HomeSide);
 
@@ -528,7 +584,7 @@ public sealed class HomeChangesScreen : IPadHandler
             Content = button,
         };
         _actions.Add((frame, run));
-        _detail.Children.Add(frame);
+        _actionStack.Children.Add(frame);
     }
 
     private void FinishActions()
@@ -565,8 +621,6 @@ public sealed class HomeChangesScreen : IPadHandler
     {
         for (var i = 0; i < _actions.Count; i++)
             _actions[i].Frame.Stroke = _inPanel && i == _action ? UiTokens.Bright : Colors.Transparent;
-        if (_inPanel && _action < _actions.Count)
-            _ = _detailScroll.ScrollToAsync(_actions[_action].Frame, ScrollToPosition.MakeVisible, false);
     }
 
     /// <summary>Runs an action over this screen, then reads the lists again.</summary>
