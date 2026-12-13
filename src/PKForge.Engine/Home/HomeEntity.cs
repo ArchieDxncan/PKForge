@@ -118,6 +118,8 @@ public sealed class HomeEntity
         }
     }
 
+    // Each conversion works on a clone: PKHeX keeps the game data a conversion makes in the record
+    // itself, which would then claim HOME holds data for a game it never sent the Pokémon to.
     private static HomeEntity? FromPkh(PKH pk) => Valid(pk, 4, pk.Tracker, format => format switch
     {
         HomeGameDataFormat.PB7 => pk.DataPB7 is not null,
@@ -128,7 +130,7 @@ public sealed class HomeEntity
         HomeGameDataFormat.PC9 => pk.DataPC9 is not null,
         HomeGameDataFormat.PA9 => pk.DataPA9 is not null,
         _ => false,
-    }, pk.ConvertToPKM);
+    }, format => pk.Clone().ConvertToPKM(format));
 
     private static HomeEntity? FromPh3(PH3 pk) => Valid(pk, 3, pk.Tracker, format => format switch
     {
@@ -139,7 +141,7 @@ public sealed class HomeEntity
         HomeGameDataFormat.PK9 => pk.DataPK9 is not null,
         HomeGameDataFormat.PA9 => pk.DataPA9 is not null,
         _ => false,
-    }, pk.ConvertToPKM);
+    }, format => pk.Clone().ConvertToPKM(format));
 
     private static HomeEntity? FromPh2(PH2 pk) => Valid(pk, 2, pk.Tracker, format => format switch
     {
@@ -149,7 +151,7 @@ public sealed class HomeEntity
         HomeGameDataFormat.PB8 => pk.DataPB8 is not null,
         HomeGameDataFormat.PK9 => pk.DataPK9 is not null,
         _ => false,
-    }, pk.ConvertToPKM);
+    }, format => pk.Clone().ConvertToPKM(format));
 
     private static HomeEntity? FromPh1(PH1 pk) => Valid(pk, 1, pk.Tracker, format => format switch
     {
@@ -158,13 +160,13 @@ public sealed class HomeEntity
         HomeGameDataFormat.PA8 => pk.DataPA8 is not null,
         HomeGameDataFormat.PB8 => pk.DataPB8 is not null,
         _ => false,
-    }, format => format switch
+    }, format => pk.Clone() switch
     {
-        HomeGameDataFormat.PB7 => pk.ConvertToPB7(),
-        HomeGameDataFormat.PK8 => pk.ConvertToPK8(),
-        HomeGameDataFormat.PA8 => pk.ConvertToPA8(),
-        HomeGameDataFormat.PB8 => pk.ConvertToPB8(),
-        HomeGameDataFormat.PK9 => pk.ConvertToPK9(),
+        var copy when format == HomeGameDataFormat.PB7 => copy.ConvertToPB7(),
+        var copy when format == HomeGameDataFormat.PK8 => copy.ConvertToPK8(),
+        var copy when format == HomeGameDataFormat.PA8 => copy.ConvertToPA8(),
+        var copy when format == HomeGameDataFormat.PB8 => copy.ConvertToPB8(),
+        var copy when format == HomeGameDataFormat.PK9 => copy.ConvertToPK9(),
         _ => null,
     });
 
@@ -220,6 +222,9 @@ public sealed class HomeEntity
         if (place.Length == 0) return null;
         return new HomeOriginalMet(GameInfo.GetVersionName(version), place, own.MetLevel, own.MetDate?.ToString("yyyy-MM-dd") ?? "");
     }
+
+    /// <summary>Whether HOME holds its own data for that game (it has been there), not data it would make.</summary>
+    public bool Holds(HomeGameDataFormat format) => format != HomeGameDataFormat.None && _has(format);
 
     private PKM? Safe(HomeGameDataFormat format)
     {

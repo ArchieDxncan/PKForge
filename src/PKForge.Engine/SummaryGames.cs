@@ -25,6 +25,10 @@ public static class SummaryGames
         (new(nameof(PA9), "Legends: Z-A"), GameVersion.ZA, PersonalTable.ZA),
     ];
 
+    /// <summary>The Switch game a format belongs to ("PK9" → "Scarlet/Violet"), or the format itself.</summary>
+    public static string NameOf(string format) =>
+        Games.FirstOrDefault(g => g.Game.Format == format).Game?.Name ?? format;
+
     /// <summary>
     /// The Switch games other than its own that the Pokémon in <paramref name="data"/> can be seen in:
     /// those with its species (a form a game lacks arrives as the base form). Let's Go only takes
