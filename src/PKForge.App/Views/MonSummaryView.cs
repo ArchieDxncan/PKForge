@@ -848,6 +848,15 @@ public sealed class MonSummaryView : ContentView
                 f.WithHandler == true && f.OtFriendship is { } otf ? $"OT friendship {otf}" : null));
         }
 
+        if (s.GoPark is { } go)
+        {
+            blocks.Add(Divider("Pokémon GO"));
+            blocks.Add(Row("GO Trainer", go.TrainerName.Length > 0 ? go.TrainerName : "—"));
+            blocks.Add(Row("CP", go.CombatPower.ToString("N0"), "Its Combat Power in Pokémon GO."));
+            if (go.CaughtIn is not null || go.CaughtOn is not null)
+                blocks.Add(Row("Caught", go.CaughtIn ?? "In Pokémon GO", go.CaughtOn));
+        }
+
         blocks.Add(Divider("Character"));
         var character = blocks.Count;
         if (s.NatureName is not null && s.Nature is { } nature)

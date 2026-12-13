@@ -17,6 +17,7 @@ public class GoParkTests
         var data = record.Data;
         System.Text.Encoding.Unicode.GetBytes(goTrainer).CopyTo(data);
         BinaryPrimitives.WriteUInt16LittleEndian(data[0x28..], species);
+        BinaryPrimitives.WriteInt32LittleEndian(data[0x2C..], 1234);
         BinaryPrimitives.WriteSingleLittleEndian(data[0x30..], 20f);
         BinaryPrimitives.WriteInt32LittleEndian(data[0x50..], 15);
         BinaryPrimitives.WriteInt32LittleEndian(data[0x54..], 14);
@@ -104,5 +105,19 @@ public class GoParkTests
         var engine = new SaveEngine();
         using var session = engine.OpenSession(LetsGoPartyTests.SaveWithPartyOfTwo(), "x", SaveFormat.Auto);
         Assert.Equal(25, session.Snapshot.Slots.Count(s => s.Box == ParkBox && s.Species is null));
+    }
+
+    [Fact]
+    public void A_park_Pokemon_s_summary_shows_its_GO_trainer_and_CP()
+    {
+        using var session = Open(out _, out _);
+
+        var go = new MonSummaryService().Build(session, ParkBox, 0)!.GoPark;
+
+        Assert.NotNull(go);
+        Assert.Equal("GoAsh", go!.TrainerName);
+        Assert.Equal(1234, go.CombatPower);
+        Assert.Equal("01/06/2019", go.CaughtOn);
+        Assert.Null(((SaveEngineSession)session).GoParkInfoAt(0, 0));
     }
 }

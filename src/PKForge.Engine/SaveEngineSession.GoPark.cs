@@ -59,6 +59,33 @@ public sealed partial class SaveEngineSession
         return pokemon;
     }
 
+    /// <summary>What GO sent with the Pokémon in a GO Park spot (its CP and GO trainer); null off the park.</summary>
+    public GoParkInfo? GoParkInfoAt(int box, int slot)
+    {
+        if (!IsParkBox(box) || ParkIndexAt(box, slot) is not { } index) return null;
+        var record = ((SAV7b)_save).Park[index];
+        var data = record.Data;
+        var trainer = GoText(data[..0x10]);
+        if (trainer.Length == 0) trainer = GoText(data.Slice(0x10, 0x10));
+        var city = GoText(data.Slice(0x7C, 0x60));
+        var caughtOn = record.Year > 0 && record.Month is >= 1 and <= 12 && record.Day is >= 1 and <= 31
+            ? $"{record.Day:00}/{record.Month:00}/{record.Year}"
+            : null;
+        return new GoParkInfo(record.CP, trainer, city.Length > 0 ? city : null, caughtOn);
+    }
+
+    /// <summary>A GO text field: ASCII as GO writes it, read as UTF-16 when it is laid out that way.</summary>
+    private static string GoText(ReadOnlySpan<byte> field)
+    {
+        if (field.Length >= 2 && field[0] != 0 && field[1] == 0)
+        {
+            var text = System.Text.Encoding.Unicode.GetString(field[..(field.Length & ~1)]);
+            return text.Split('\0')[0].Trim();
+        }
+        var end = field.IndexOf((byte)0);
+        return System.Text.Encoding.ASCII.GetString(end < 0 ? field : field[..end]).Trim();
+    }
+
     /// <summary>Empties a GO Park spot; the park boxes close up behind it.</summary>
     private void ReleaseParkEntity(int box, int slot)
     {

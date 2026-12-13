@@ -120,6 +120,9 @@ public sealed record MonSummary(
     /// <summary>Its Dynamax level (0-10); null outside Sword/Shield's format.</summary>
     public int? DynamaxLevel { get; init; }
 
+    /// <summary>What Pokémon GO sent with it, for one still waiting in Let's Go's GO Park; null elsewhere.</summary>
+    public GoParkInfo? GoPark { get; init; }
+
     /// <summary>The battle helper's sections (matchups, tier, speed, coverage), or null where it stays silent.</summary>
     public Strategy.MonBattleInfo? Battle { get; init; }
 
@@ -131,6 +134,10 @@ public sealed record MonSummary(
     public MonSummary WithLegality(bool? legal, IReadOnlyList<string> lines, IReadOnlyList<LegalityCheck>? checks = null) =>
         this with { Legal = legal, LegalityLines = lines, LegalityChecks = checks };
 }
+
+/// <summary>A GO Park Pokémon's GO data: its CP in GO, the GO trainer who sent it, and where and
+/// when it was caught there (null when GO left them blank).</summary>
+public sealed record GoParkInfo(int CombatPower, string TrainerName, string? CaughtIn, string? CaughtOn);
 
 /// <summary>A Pokémon's EXP: its total, and how much more it needs for the next level (null at Lv. 100).</summary>
 public sealed record ExpInfo(long Total, long? ToNext, int NextLevel);

@@ -101,6 +101,7 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
             LegalityError = legalityError,
             LegalityUnsupported = !session.SupportsLegalityAnalysis,
             Exp = isEgg || entity is null ? null : Try(() => ExpOf(entity)),
+            GoPark = session is SaveEngineSession park ? Try(() => park.GoParkInfoAt(box, slot)) : null,
             Size = entity is null ? null : SizeOf(entity),
             Alpha = entity is IAlphaReadOnly alpha && entity is PA8 or PA9 ? alpha.IsAlpha : null,
             Gigantamax = entity is IGigantamaxReadOnly gmax && entity is PK8 ? gmax.CanGigantamax : null,
