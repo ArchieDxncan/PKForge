@@ -22,7 +22,7 @@ public sealed record TransferConversion(PKM Entity, bool Backwards, IReadOnlyLis
 /// The only refusals are physical ones: the species (or every form of it) does not exist
 /// in the target game's data.
 /// </summary>
-public static class CrossFormatConverter
+public static partial class CrossFormatConverter
 {
     private const int PokeBall = (int)Ball.Poke;
 
@@ -41,6 +41,17 @@ public static class CrossFormatConverter
     /// format held it (<see cref="RadicalRed.CfruTraveler"/>): no official route applies, whatever the
     /// game, so it is always fitted to the target's own data.</param>
     public static TransferConversion? Convert(PKM source, SaveFile target, out string? refusal, string? hack = null)
+    {
+        // A Game Boy Pokémon into Gen 3-6 comes in as FireRed or HeartGold/SoulSilver would have
+        // met it, then goes on the official way (CrossFormatConverter.GameBoy.cs).
+        if (hack is null && source is GBPKM && target.Generation is >= 3 and <= 6)
+            return FromGameBoy(source, target, out refusal);
+        return ConvertDirect(source, target, out refusal, hack);
+    }
+
+    [UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "PKM subclasses are preserved: PKHeX.Core is consumed whole and every entity type is referenced by EntityBlank.")]
+    private static TransferConversion? ConvertDirect(PKM source, SaveFile target, out string? refusal, string? hack = null)
     {
         var converted = ConvertCore(source, target, out refusal, hack);
         // Forms by name, not number: a form the target has keeps its name, one it has not is carried.

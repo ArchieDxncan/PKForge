@@ -1761,6 +1761,12 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
             refusal = "PKForge can't convert this Pokémon for this game.";
             return null;
         }
+        // A Game Boy Pokémon PKForge brought into Gen 3-6 goes on to Gen 7+ from its Game Boy self.
+        if (fromHome is null && traveler?.Hack is null && _save.Generation >= 7 && imported.Format is >= 3 and <= 6
+            && PokemonHistoryService.Covers(imported) && Trail?.Group(PokemonHistoryService.Soul(imported)) is { } known
+            && CrossFormatConverter.GameBoyOrigin(known) is { } gameBoy
+            && CrossFormatConverter.FromGameBoyOrigin(gameBoy, conversion, _save) is { } deep)
+            conversion = deep;
         HistoryTripPlan? trip = null;
         // What a hack's record was read into is no copy it ever was: history has nothing to keep of it.
         // Cobblemon reads as Scarlet/Violet's format but is no Scarlet: a Scarlet copy is not restored
@@ -1789,6 +1795,7 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
             (_save as Cobblemon.SAVCobblemon)?.Arrived(-1, landed);
             QueueHistory(trip, conversion.Entity);
             QueueTrail(imported, conversion.Entity);
+            QueueGameBoyOrigin(imported, conversion.Entity);
             return conversion;
         }
         // Received, so the save's dex registers it the way the game would.
@@ -1796,6 +1803,7 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         (_save as Cobblemon.SAVCobblemon)?.Arrived(box, slot);
         QueueHistory(trip, conversion.Entity);
         QueueTrail(imported, conversion.Entity);
+        QueueGameBoyOrigin(imported, conversion.Entity);
         return conversion;
     }
 
@@ -1866,6 +1874,14 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         if (!PokemonHistoryService.Covers(from) || !PokemonHistoryService.Covers(to)) return;
         var (a, b) = (PokemonHistoryService.Soul(from), PokemonHistoryService.Soul(to));
         if (a != b) _pendingTrail.Add((a, b));
+    }
+
+    /// <summary>A Game Boy Pokémon landing in Gen 3-6: the trail keeps its Game Boy self, so it can go on
+    /// to Gen 7+ as the Game Boy Pokémon it is (<see cref="CrossFormatConverter.FromGameBoyOrigin"/>).</summary>
+    private void QueueGameBoyOrigin(PKM from, PKM to)
+    {
+        if (from is GBPKM gb && to.Format is >= 3 and <= 6 && PokemonHistoryService.Covers(to))
+            _pendingTrail.Add((PokemonHistoryService.Soul(to), CrossFormatConverter.GameBoyMark(gb)));
     }
 
     public void CommitHistory()
