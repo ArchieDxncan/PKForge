@@ -664,8 +664,56 @@ public sealed class HomeTrackerService(
         return null;
     }
 
-    /// <summary>The Switch saves an updated copy for HOME can go into.</summary>
-    public async Task<IReadOnlyList<DetectedSave>> HomeGamesAsync(CancellationToken cancellationToken = default)
+    /// <summary>
+    /// The game copies of <paramref name="links"/>, read fresh: each save they are in is opened once
+    /// (the Bank read in place), so many links cost no more than the saves behind them. A copy not in
+    /// its save any more is left out.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<(string Document, string Soul), HomeGameSlot>> ReadCopiesAsync(
+        IEnumerable<HomeLink> links, IProgress<HomeProgress>? progress = null, CancellationToken cancellationToken = default)
+    {
+        var wanted = links.Select(l => (l.DocumentId, l.Soul)).ToHashSet();
+        var documents = wanted.Select(w => w.DocumentId).ToHashSet();
+        var found = new Dictionary<(string, string), HomeGameSlot>();
+        var games = Games().Where(s => documents.Contains(s.DocumentId)).ToList();
+        for (var i = 0; i < games.Count; i++)
+        {
+            var save = games[i];
+            progress?.Report(new($"Reading {save.GameLabel} ({i + 1} of {games.Count})", 0.8 * i / Math.Max(1, games.Count)));
+            try
+            {
+                using var session = await transfer.OpenGameAsync(save, cancellationToken).ConfigureAwait(false);
+                foreach (var slot in session.Snapshot.Slots.Where(s => s.Species is > 0 && !s.IsEgg))
+                {
+                    var export = session.ExportSlot(slot.Box, slot.Slot);
+                    if (HomeTracking.TrackedSoulOf(export.Data, export.Format) is { } soul && wanted.Contains((save.DocumentId, soul)))
+                        found[(save.DocumentId, soul)] = new(save.DocumentId, save.GameLabel, slot.Box, slot.Slot, export.Data, export.Format, soul);
+                }
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                AppLog.Warn("home", $"{save.GameLabel} could not be read for the Transfer Bank: {error.Message}");
+            }
+        }
+        if (documents.Contains(HomeLink.BankDocument))
+        {
+            progress?.Report(new("Reading the Bank", 0.8));
+            foreach (var entry in bank.GetAll())
+            {
+                var data = bank.GetData(entry.Id);
+                if (HomeTracking.TrackedSoulOf(data, entry.Info.Format) is { } soul && wanted.Contains((HomeLink.BankDocument, soul)))
+                    found[(HomeLink.BankDocument, soul)] = new(HomeLink.BankDocument, "Bank", entry.Box, entry.Slot, data, entry.Info.Format, soul);
+            }
+        }
+        return found;
+    }
+
+    /// <summary>The Switch saves an updated copy for HOME can go into; with <paramref name="format"/>,
+    /// only those holding that format ("PK9": Scarlet/Violet saves).</summary>
+    public async Task<IReadOnlyList<DetectedSave>> HomeGamesAsync(CancellationToken cancellationToken = default) =>
+        await HomeGamesAsync(null, cancellationToken).ConfigureAwait(false);
+
+    public async Task<IReadOnlyList<DetectedSave>> HomeGamesAsync(string? format, CancellationToken cancellationToken = default)
     {
         var found = new List<DetectedSave>();
         // Never a Cobblemon save: HOME takes nothing from Cobblemon.
@@ -674,7 +722,7 @@ public sealed class HomeTrackerService(
             try
             {
                 using var session = await transfer.OpenGameAsync(save, cancellationToken).ConfigureAwait(false);
-                if (HomeTracking.IsHomeGame(session)) found.Add(save);
+                if (HomeTracking.IsHomeGame(session) && (format is null || HomeTracking.FormatOf(session) == format)) found.Add(save);
             }
             catch (Exception error) when (error is not OperationCanceledException)
             {

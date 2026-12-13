@@ -199,6 +199,10 @@ public static class HomeTracking
         return found;
     }
 
+    /// <summary>The format a save holds its Pokémon in ("PK9"), or null for one PKForge does not open itself.</summary>
+    public static string? FormatOf(ISaveEngineSession session) =>
+        session is SaveEngineSession { SaveFile: var save } ? save.PKMType.Name : null;
+
     /// <summary>True when the save is a Switch game HOME exchanges with (where an updated copy can go).</summary>
     public static bool IsHomeGame(ISaveEngineSession session) =>
         session is SaveEngineSession { SaveFile: var save } && SwitchFormat(save.PKMType) != HomeGameDataFormat.None;

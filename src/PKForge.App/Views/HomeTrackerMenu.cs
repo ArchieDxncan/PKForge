@@ -45,6 +45,8 @@ public static class HomeTrackerMenu
             if (unconfirmed > 0) options.Add(new($"To confirm ({unconfirmed})", IconPath: "check", Detail: "Gen 1–2 matches to check."));
             var missing = service.NotInHome.Count;
             if (missing > 0) options.Add(new($"Not in HOME yet ({missing})", IconPath: "inbox", Detail: "In your games, not in HOME."));
+            if (TransferBankView.Waiting(service) is var waiting and > 0)
+                options.Add(new($"Transfer Bank ({waiting})", IconPath: "bank", Detail: "Their updated copies, by the game each goes back through."));
             if (entries.Count > 0)
             {
                 options.Add(new($"Browse HOME ({entries.Count})", IconPath: "storage"));
@@ -68,6 +70,10 @@ public static class HomeTrackerMenu
             else if (choice.StartsWith("To confirm", StringComparison.Ordinal))
                 await ListAsync(host, "To confirm", statuses.Where(s => s.State == HomeLinkState.Unconfirmed).Select(s => s.Link.Tracker), status);
             else if (choice.StartsWith("Not in HOME yet", StringComparison.Ordinal)) await NotInHomeAsync(host, status);
+            else if (choice.StartsWith("Transfer Bank", StringComparison.Ordinal))
+            {
+                if (await OpenTransferBankAsync(host)) return;
+            }
             else if (choice.StartsWith("Browse HOME", StringComparison.Ordinal))
             {
                 // HOME's boxes open as their own screen, the Bank's: this menu closes behind it.
@@ -90,7 +96,8 @@ public static class HomeTrackerMenu
         "PKForge keeps a copy of your HOME to compare with your games. It never writes to HOME.\n\n" +
         "A HOME Pokémon you copy into a game stays linked to it, and HOME Pokémon already in your games are found on their own. Gen 1–2 matches are yours to confirm.\n\n" +
         "Changed in game: the game's copy has moved on. Newer in HOME: HOME's has, and the game's copy can be updated from it. Changed on both sides: you pick which to keep.\n\n" +
-        "For a Switch game, PKForge can also build an updated copy to deposit into HOME. It isn't an official transfer, so HOME may refuse it.";
+        "For a Switch game, PKForge can also build an updated copy to deposit into HOME. It isn't an official transfer, so HOME may refuse it.\n\n" +
+        "Transfer Bank: every Changed in game Pokémon's updated copy at once, in the Switch game it goes back to HOME through (the game it was played in when that is one). Z-A only takes Pokémon HOME holds as Z-A ones, Let's Go only Let's Go ones.";
 
     // ── Lists ────────────────────────────────────────────────────────────────
 
@@ -104,6 +111,7 @@ public static class HomeTrackerMenu
         var options = new List<PadOption>
         {
             new("Changes", IconPath: "update", Detail: $"{HomeTracker.NeedingAttention(statuses)} need a look."),
+            new("Transfer Bank", IconPath: "bank", Detail: $"{TransferBankView.Waiting(Service)} updated copies to send to HOME."),
             new($"Not in HOME yet ({service.NotInHome.Count})", IconPath: "inbox"),
             new("Check games now", IconPath: "refresh"),
             new("Read HOME from the Switch…", IconPath: "download"),
@@ -113,6 +121,7 @@ public static class HomeTrackerMenu
         var choice = await PadMenu.ShowAsync(host, "HOME Live", null, [.. options]);
         if (choice is null) return;
         if (choice == "Changes") await ChangesAsync(host, status);
+        else if (choice == "Transfer Bank") await OpenTransferBankAsync(host);
         else if (choice.StartsWith("Not in HOME yet", StringComparison.Ordinal)) await NotInHomeAsync(host, status);
         else if (choice == "Check games now") await CheckAsync(host, status);
         else if (choice == "Read HOME from the Switch…") await ReadSwitchAsync(host, status);
@@ -425,6 +434,59 @@ public static class HomeTrackerMenu
         });
         if (homeSummary is null || gameSummary is null) return;
         await MonCompareScreen.ShowAsync(host, sprites, new CompareCandidate(homeSummary, "HOME"), new CompareCandidate(gameSummary, link.GameLabel));
+    }
+
+    /// <summary>Builds the Transfer Bank behind a loading screen and opens it beside the Bank. True when it opened.</summary>
+    internal static async Task<bool> OpenTransferBankAsync(Grid host)
+    {
+        var services = IPlatformApplication.Current!.Services;
+        var view = new TransferBankView(Service, services.GetRequiredService<ISaveEngine>());
+        var overlay = LoadingOverlay.Show(host, "Building the Transfer Bank");
+        try { await view.ReloadAsync(Reporting(overlay), overlay.Cancellation.Token); }
+        catch (OperationCanceledException) { return false; }
+        finally { overlay.Close(); }
+        if (view.Refused.Count > 0)
+            await PadMenu.ShowAsync(host, $"{view.Refused.Count} couldn't be built",
+                string.Join("\n", view.Refused.Take(8).Select(r => $"{r.Name}: {r.Reason}")) + (view.Refused.Count > 8 ? $"\n…and {view.Refused.Count - 8} more." : ""), "OK");
+        if (view.Count == 0)
+        {
+            if (view.Refused.Count == 0) await PadMenu.ShowAsync(host, "Transfer Bank", "Nothing has changed in your games since HOME's copies.", "OK");
+            return false;
+        }
+        await host.Navigation.PushAsync(PairedBoxPage.ForTransferBank(services, view));
+        return true;
+    }
+
+    /// <summary>
+    /// Puts a Transfer Bank copy into a save of its game, after the usual preview, and marks its link
+    /// as waiting for HOME. True when it went.
+    /// </summary>
+    internal static async Task<bool> SendTransferAsync(Grid host, TransferBankItem item, Action<string> status)
+    {
+        var service = Service;
+        if (service.Statuses.FirstOrDefault(s => s.Link.Tracker == item.Tracker && s.State == HomeLinkState.ChangedInGame)?.Link is not { } link)
+        {
+            await PadMenu.ShowAsync(host, "Already sent", "This Pokémon isn't waiting to go back to HOME any more.", "OK");
+            return false;
+        }
+        var overlay = LoadingOverlay.Show(host, $"Finding {item.GameName} saves");
+        IReadOnlyList<DetectedSave> games;
+        try { games = await service.HomeGamesAsync(item.Copy.Format, overlay.Cancellation.Token); }
+        catch (OperationCanceledException) { return false; }
+        finally { overlay.Close(); }
+        if (games.Count == 0)
+        {
+            await PadMenu.ShowAsync(host, "No save for it", $"Link a {item.GameName} save on Home first: its copy can only go back to HOME through that game.", "OK");
+            return false;
+        }
+        if (await PickGameAsync(host, $"Put it in a {item.GameName} save…", games) is not { } target) return false;
+        var transfer = IPlatformApplication.Current!.Services.GetRequiredService<TransferService>();
+        var preview = await transfer.PreviewAsync(item.Copy.Data, item.Copy.Nickname, target, format: item.Copy.Format);
+        if (item.Notes.Count > 0) await PadMenu.ShowAsync(host, "What it carries", string.Join(", ", item.Notes) + ".", "OK");
+        if (!await TransferPreviewPrompt.ConfirmAsync(host, preview, item.Copy.Nickname, target.GameLabel)) return false;
+        var outcome = await service.SendUpdateAsync(link, item.Copy, target);
+        status(outcome.Success ? $"{outcome.Message} Deposit it into HOME from there." : outcome.Message);
+        return outcome.Success;
     }
 
     private static async Task BuildUpdateAsync(Grid host, HomeLink link, Action<string> status)

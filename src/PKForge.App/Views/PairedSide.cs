@@ -98,6 +98,18 @@ internal sealed class HomeSide(HomeBankView home, IGameDataService data, ISaveEn
     public override void Refresh() => home.Reload();
 }
 
+/// <summary>The Transfer Bank, read only: <see cref="TransferBankView"/>'s boxes, one game's per box.</summary>
+internal sealed class TransferSide(TransferBankView transfer, IGameDataService data, ISaveEngine engine, IMonSummaryService summaries)
+    : BankSide(transfer, data, engine, summaries)
+{
+    public TransferBankView View => transfer;
+    public override PairedSideKind Kind => PairedSideKind.Transfer;
+    public override string Title => "Transfer Bank";
+    public override string BoxName(int box) => transfer.BoxName(box);
+    public override string CountText => $"{transfer.Count} to send to HOME";
+    public override bool ReadOnly => true;
+}
+
 /// <summary>
 /// The game open in the app, through its live session: its boxes, and its party as box -1
 /// (<see cref="PairedStorage.PartyBox"/>), laid along the grid's middle row. Every method here
@@ -117,8 +129,8 @@ internal sealed class GameSide(BoxBrowserViewModel game, ISaveSessionService ses
     public (int Box, int Slot) Engine(int box, int cell) =>
         box == PairedStorage.PartyBox ? (box, PairedStorage.PartyIndex(cell)) : (box, Shape.SlotOf(cell));
 
-    /// <summary>The block of the grid this save's boxes fill: 5×4 for a Game Boy save's 20 slots,
-    /// 5×5 for Let's Go's 25, the whole grid for the rest.</summary>
+    /// <summary>The block of the grid this save's boxes fill: 4 across and 5 down for a Game Boy
+    /// save's 20 slots, 5×5 for Let's Go's 25, the whole grid for the rest.</summary>
     public BoxShape Shape => BoxShape.For(game.AllSlots.Count(s => s.Box == 0));
 
     /// <summary>Whether a cell of a box is a place in it (the party: its row; a smaller box: its block).</summary>
