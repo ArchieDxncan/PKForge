@@ -146,4 +146,14 @@ public sealed class PairedStorageTests
         // Up from the button comes back inside the box.
         Assert.True(shape.Has(PairedStorage.Step(new PairedSpot(right, PairedSpot.SpacesButton), 0, -1, true, rightShape: shape).Slot));
     }
+
+    [Fact]
+    public void The_Transfer_Bank_only_copies_out_to_the_Bank()
+    {
+        Assert.Equal(PairedRoute.TransferToBank, PairedStorage.Route(PairedSideKind.Transfer, PairedSideKind.Bank));
+        Assert.Equal(PairedRoute.Refused, PairedStorage.Route(PairedSideKind.Transfer, PairedSideKind.Transfer));
+        Assert.Equal(PairedRoute.Refused, PairedStorage.Route(PairedSideKind.Bank, PairedSideKind.Transfer));
+        Assert.NotNull(PairedStorage.Refusal(PairedSideKind.Bank, PairedSideKind.Transfer));
+        Assert.Null(PairedStorage.Refusal(PairedSideKind.Transfer, PairedSideKind.Bank));
+    }
 }

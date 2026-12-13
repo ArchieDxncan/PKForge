@@ -9,6 +9,8 @@ public enum PairedSideKind
     Game,
     /// <summary>Pokémon HOME, read only.</summary>
     Home,
+    /// <summary>The Transfer Bank, read only: HOME Pokémon changed in a game, as updated copies to send back.</summary>
+    Transfer,
     /// <summary>Nothing chosen yet: the side asks for a game.</summary>
     Empty,
 }
@@ -33,6 +35,8 @@ public enum PairedRoute
     BankToGame,
     /// <summary>HOME to the Bank: a copy, HOME untouched.</summary>
     HomeToBank,
+    /// <summary>The Transfer Bank to the Bank: a copy of the updated copy.</summary>
+    TransferToBank,
     /// <summary>Not allowed: into HOME, or to an empty side.</summary>
     Refused,
 }
@@ -224,6 +228,7 @@ public static class PairedStorage
         (PairedSideKind.Game, PairedSideKind.Bank) => PairedRoute.GameToBank,
         (PairedSideKind.Bank, PairedSideKind.Game) => PairedRoute.BankToGame,
         (PairedSideKind.Home, PairedSideKind.Bank) => PairedRoute.HomeToBank,
+        (PairedSideKind.Transfer, PairedSideKind.Bank) => PairedRoute.TransferToBank,
         _ => PairedRoute.Refused,
     };
 
@@ -231,6 +236,7 @@ public static class PairedStorage
     public static string? Refusal(PairedSideKind from, PairedSideKind to) => (from, to) switch
     {
         (_, PairedSideKind.Home) => "HOME is read only: nothing can be put into it from here.",
+        (_, PairedSideKind.Transfer) => "The Transfer Bank is read only: it fills itself from what changed in your games.",
         (_, PairedSideKind.Empty) or (PairedSideKind.Empty, _) => "Choose a game for that side first.",
         _ => Route(from, to) == PairedRoute.Refused ? "That cannot be moved there." : null,
     };
