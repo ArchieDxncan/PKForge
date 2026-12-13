@@ -81,13 +81,10 @@ public sealed record HomeEntryInfo(
 /// <param name="Baseline">The game copy as it was when linked (always for a copy PKForge made):
 /// what play is measured from for moves, EVs, nickname, friendship and ribbons, which a
 /// conversion to an older format rewrites on its own.</param>
-/// <param name="Discarded">Set when the player discarded the game copy's changes
-/// (<see cref="HomeTracker.DiscardKey"/> of HOME's copy and the game copy then): while both stay as
-/// they were, the game copy's changes are not listed.</param>
 public sealed record HomeLink(
     ulong Tracker, string DocumentId, string GameLabel, string Soul, int Box, int Slot,
     HomeMatchKind Match, DateTimeOffset LinkedUtc, bool Confirmed = true, string? UpdateHash = null,
-    HomeBaseline? Baseline = null, HomeBaseline? HomeAtLink = null, string? Discarded = null)
+    HomeBaseline? Baseline = null, HomeBaseline? HomeAtLink = null)
 {
     public const string BankDocument = "bank";
 
@@ -127,11 +124,6 @@ public sealed record HomeLinkStatus(HomeLink Link, HomeLinkState State, IReadOnl
 public static class HomeTracker
 {
     public static string Key(ulong tracker) => tracker.ToString("X16");
-
-    /// <summary>What a discard is tied to: HOME's copy (its hash) and the game copy's bytes. Either
-    /// changing (played again, or a new HOME read with other data) makes the changes show again.</summary>
-    public static string DiscardKey(string homeHash, byte[] gameData) =>
-        homeHash + ":" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(gameData));
 
     /// <summary>Links that need the player: either copy behind the other, or waiting on a confirmation.</summary>
     public static int NeedingAttention(IEnumerable<HomeLinkStatus> statuses) =>

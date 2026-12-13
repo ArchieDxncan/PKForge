@@ -349,12 +349,6 @@ public sealed class HomeTrackerService(
         {
             changes = HomeTracking.Changes(home, slot.Data, slot.Format, link.Baseline, link.HomeAtLink);
             homeChanges = HomeTracking.HomeChanges(home, slot.Data, slot.Format, link.HomeAtLink, link.Baseline);
-            // Changes the player discarded stay hidden while neither copy has moved on since.
-            if (link.Discarded is { } discarded)
-            {
-                if (entry is not null && discarded == HomeTracker.DiscardKey(entry.Hash, slot.Data)) changes = [];
-                else current = current with { Discarded = null };
-            }
             // A link from before HOME's own changes were followed starts following them now.
             current = current with { HomeAtLink = current.HomeAtLink ?? HomeTracking.HomeBaselineOf(home) };
         }
@@ -627,16 +621,17 @@ public sealed class HomeTrackerService(
     }
 
     /// <summary>
-    /// Stops listing what the game copy did that HOME lacks, without touching either copy: it shows
-    /// again once the Pokémon is played again or HOME's copy changes. False when the copy can't be read.
+    /// Throws away what the game copy did since HOME: HOME's copy, whole, overwrites it in its own
+    /// slot (a save keeps a restore point first; the Bank's entry is replaced). Returns what to tell the player.
     /// </summary>
-    public async Task<bool> DiscardChangesAsync(HomeLink link, CancellationToken cancellationToken = default)
+    public async Task<(bool Success, string Message)> DiscardChangesAsync(HomeLink link, CancellationToken cancellationToken = default)
     {
-        var entry = store.Entries().FirstOrDefault(e => e.Tracker == link.Tracker);
-        if (entry is null || await FindCopyAsync(link, cancellationToken).ConfigureAwait(false) is not { } slot) return false;
-        store.SaveLink(link with { Discarded = HomeTracker.DiscardKey(entry.Hash, slot.Data) });
-        await RefreshAsync(link.Tracker, cancellationToken).ConfigureAwait(false);
-        return true;
+        if (Entity(link.Tracker) is not { } home) return (false, "PKForge's copy of this HOME Pokémon could not be read.");
+        if (await FindCopyAsync(link, cancellationToken).ConfigureAwait(false) is not { } game)
+            return (false, $"{Name(link.Tracker)} is not in {link.GameLabel} any more.");
+        if (HomeTracking.RestoredCopy(home, game.Format, out var refusal) is not { } copy) return (false, refusal!);
+        var (success, message) = await UpdateGameFromHomeAsync(link, copy, game, cancellationToken).ConfigureAwait(false);
+        return success ? (true, $"{Name(link.Tracker)} in {link.GameLabel} is back to HOME's copy.") : (false, message);
     }
 
     public void Confirm(HomeLink link)

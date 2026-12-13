@@ -49,8 +49,6 @@ public static class HomeLinking
                 chosen = chosen with { Confirmed = true };
             if (!before.Contains(chosen) && before.FirstOrDefault(b => b.UpdateHash is not null) is { } waiting)
                 chosen = chosen with { UpdateHash = waiting.UpdateHash };
-            if (!before.Contains(chosen) && before.FirstOrDefault(b => b.Discarded is not null) is { } discarded)
-                chosen = chosen with { Discarded = discarded.Discarded };
             if (!taken.Add((chosen.DocumentId, chosen.Soul))) continue; // one game Pokémon, one HOME Pokémon
             result.Add(chosen);
         }

@@ -501,16 +501,17 @@ public sealed class HomeChangesScreen : IPadHandler
         FinishActions();
     }
 
-    /// <summary>Stops listing the game copy's changes (neither copy is touched) until it changes again.</summary>
+    /// <summary>Overwrites the game copy with HOME's, after asking: what it did in the game is lost.</summary>
     private async Task DiscardAsync(string name, HomeLink link)
     {
         if (!await PadMenu.ConfirmAsync(_host, "Discard these changes?",
-                $"{name} won't be listed as changed in {link.GameLabel} any more. Nothing in your save or in HOME is changed: " +
-                "if it's played again, or HOME's copy changes, it shows up here again.", "Discard"))
+                $"{name} in {link.GameLabel} is overwritten with HOME's copy, so what it did there is lost. " +
+                (link.DocumentId == HomeLink.BankDocument ? "Its Bank entry is replaced." : "A restore point of the save is kept first."),
+                "Discard"))
             return;
-        _status(await _service.DiscardChangesAsync(link)
-            ? $"{name}'s changes in {link.GameLabel} are discarded."
-            : $"{name} couldn't be found in {link.GameLabel}, so nothing was discarded.");
+        var (success, message) = await _service.DiscardChangesAsync(link);
+        if (success) _status(message);
+        else await PadMenu.ShowAsync(_host, "Not discarded", message, "OK");
     }
 
     private void AddAction(string label, string icon, Func<Task> run)

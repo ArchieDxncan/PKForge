@@ -32,6 +32,24 @@ public static class HomeTracking
         return Copy(pk);
     }
 
+    /// <summary>
+    /// HOME's copy, whole, in the format of the game copy it replaces (<paramref name="gameFormat"/>):
+    /// what "Discard changes" puts back. Only a Switch game's copy can be: HOME can't make an older
+    /// game's file. Null with a reason when it can't be made.
+    /// </summary>
+    public static HomeGameCopy? RestoredCopy(HomeEntity home, string? gameFormat, out string? refusal)
+    {
+        refusal = null;
+        if (SwitchType(gameFormat) is null)
+        {
+            refusal = "HOME can only put its copy back into a Switch game: this game's copy can't be overwritten from HOME.";
+            return null;
+        }
+        if (GameCopy(home, gameFormat) is { } copy && copy.Format == gameFormat) return copy;
+        refusal = "HOME couldn't make its copy for this game.";
+        return null;
+    }
+
     /// <summary>HOME's copies of a Pokémon for its other Switch games, HOME's own choice first: where a
     /// Let's Go copy without moves takes its moves from (<see cref="LetsGoMoves.Refill"/>).</summary>
     internal static IEnumerable<PKM?> OtherGames(HomeEntity home)

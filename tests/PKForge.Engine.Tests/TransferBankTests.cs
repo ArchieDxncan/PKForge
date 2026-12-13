@@ -109,4 +109,21 @@ public sealed class TransferBankTests
 
         Assert.DoesNotContain(typeof(PK9), TransferFormat.Allowed(home));
     }
+
+    [Fact]
+    public void Discarding_puts_HOME_s_copy_back_whole_and_only_into_a_Switch_game()
+    {
+        var sent = Made(GameVersion.SL, Species.Pikachu);
+        sent.CurrentLevel = 20;
+        var home = InHome(sent);
+
+        var copy = HomeTracking.RestoredCopy(home, "PK9", out var refusal);
+
+        Assert.True(copy is not null, refusal);
+        var restored = EntityBytes.Parse(copy!.Data, copy.Format)!;
+        Assert.Equal(20, restored.CurrentLevel);
+        Assert.Equal(sent.EncryptionConstant, restored.EncryptionConstant);
+        Assert.Null(HomeTracking.RestoredCopy(home, "PK3", out refusal));
+        Assert.NotNull(refusal);
+    }
 }
