@@ -43,12 +43,12 @@ public static class HomeTrackerMenu
                 options.Add(new($"Browse HOME ({entries.Count})", IconPath: "storage"));
                 options.Add(new("Check games now", IconPath: "refresh"));
             }
-            if (TransferBankView.Waiting(service) is var waiting and > 0)
-                options.Add(new($"Transfer Bank ({waiting})", IconPath: "bank", Detail: "Their updated copies, by the game each goes back through."));
             var missing = service.NotInHome.Count;
             if (changed + homeNewer + both + missing > 0)
                 options.Add(new($"Changes ({changed + homeNewer + both + missing})", IconPath: "update",
                     Detail: "Changed in game, newer in HOME, both changed, not in HOME yet."));
+            if (TransferBankView.Waiting(service) is var waiting and > 0)
+                options.Add(new($"Transfer Bank ({waiting})", IconPath: "bank", Detail: "Their updated copies, by the game each goes back through."));
             options.Add(service.DumpFolderName is { } folder
                 ? new($"Import dumps ({folder})", IconPath: "import")
                 : new("Link the HOME-Live-Plugin dump folder…", IconPath: "folder"));
@@ -100,8 +100,8 @@ public static class HomeTrackerMenu
         var options = new List<PadOption>
         {
             new("Check games now", IconPath: "refresh"),
-            new("Transfer Bank", IconPath: "bank", Detail: $"{TransferBankView.Waiting(Service)} updated copies to send to HOME."),
             new("Changes", IconPath: "update", Detail: $"{HomeTracker.NeedingAttention(statuses) + service.NotInHome.Count} to look at."),
+            new("Transfer Bank", IconPath: "bank", Detail: $"{TransferBankView.Waiting(Service)} updated copies to send to HOME."),
             new("Read HOME from the Switch…", IconPath: "download"),
             service.DumpFolderName is { } folder ? new($"Import dumps ({folder})", IconPath: "import") : new("Link the HOME-Live-Plugin dump folder…", IconPath: "folder"),
             new("How it works", IconPath: "info"),
