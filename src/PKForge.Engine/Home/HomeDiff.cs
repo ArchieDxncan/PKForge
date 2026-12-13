@@ -28,6 +28,14 @@ public static class HomeDiff
 
     /// <summary>What the game copy has that HOME's copy lacks. <paramref name="baseline"/> and
     /// <paramref name="homeAtLink"/> are the two copies as they were when linked.</summary>
+    /// <summary>Every move that was an HM in some game (Gen 1 to Gen 4), which never counts as a change.</summary>
+    internal static readonly HashSet<ushort> HmMoves =
+    [
+        (ushort)Move.Cut, (ushort)Move.Fly, (ushort)Move.Surf, (ushort)Move.Strength, (ushort)Move.Flash,
+        (ushort)Move.Whirlpool, (ushort)Move.RockSmash, (ushort)Move.Waterfall, (ushort)Move.Dive,
+        (ushort)Move.Defog, (ushort)Move.RockClimb,
+    ];
+
     public static IReadOnlyList<HomeChange> Compare(HomeEntity home, PKM game, HomeBaseline? baseline = null, HomeBaseline? homeAtLink = null) =>
         Diff(home, game, baseline, homeAtLink).Game;
 
@@ -66,7 +74,8 @@ public static class HomeDiff
 
         // Moves, as far as the game's format holds them.
         var maxMove = game.MaxMoveID;
-        HashSet<ushort> Fit(IEnumerable<ushort> moves) => [.. moves.Where(m => m != 0 && m <= maxMove)];
+        // HM moves are left out: a game teaches them to get around, not as the Pokémon's own moves.
+        HashSet<ushort> Fit(IEnumerable<ushort> moves) => [.. moves.Where(m => m != 0 && m <= maxMove && !HmMoves.Contains(m))];
         var gameMoves = Fit(PokemonHistoryService.Moves(game));
         var homeMoves = Fit(PokemonHistoryService.Moves(held));
         if (!gameMoves.SetEquals(homeMoves) && homeMoves.Count > 0)

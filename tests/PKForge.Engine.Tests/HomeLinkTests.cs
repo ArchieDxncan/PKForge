@@ -100,6 +100,18 @@ public sealed class HomeLinkTests
     }
 
     [Fact]
+    public void Teaching_it_an_HM_is_not_a_change()
+    {
+        var black = BlackPidove();
+        var home = ToHome(black);
+        var played = (PK5)black.Clone();
+        played.Move4 = (ushort)Move.Fly;
+        played.RefreshChecksum();
+
+        Assert.DoesNotContain(HomeDiff.Compare(home, played, HomeMatcher.Baseline(black)), c => c.Kind == HomeChangeKind.Moves);
+    }
+
+    [Fact]
     public void AnUntouchedCopyHasNoChanges()
     {
         var black = BlackPidove();
