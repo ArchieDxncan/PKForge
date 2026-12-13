@@ -117,13 +117,39 @@ public sealed class TransferBankTests
         sent.CurrentLevel = 20;
         var home = InHome(sent);
 
-        var copy = HomeTracking.RestoredCopy(home, "PK9", out var refusal);
+        var copy = HomeTracking.RestoredCopy(home, Bytes(sent), "PK9", out var refusal);
 
         Assert.True(copy is not null, refusal);
         var restored = EntityBytes.Parse(copy!.Data, copy.Format)!;
         Assert.Equal(20, restored.CurrentLevel);
         Assert.Equal(sent.EncryptionConstant, restored.EncryptionConstant);
-        Assert.Null(HomeTracking.RestoredCopy(home, "PK3", out refusal));
-        Assert.NotNull(refusal);
+    }
+
+    [Fact]
+    public void Discarding_in_an_older_game_transfers_HOME_s_Pokemon_back_with_the_game_s_met_data()
+    {
+        // HOME holds it as a Sword Pikachu at level 20; the copy in an older game (Gen 7) went on to 30.
+        var sword = Made(GameVersion.SW, Species.Pikachu);
+        sword.CurrentLevel = 20;
+        var home = InHome(sword);
+        var played = (PK7)EntityConverter.ConvertToType(Made(GameVersion.US, Species.Pikachu), typeof(PK7), out _)!;
+        played.CurrentLevel = 30;
+        played.MetLocation = 40;
+        played.MetLevel = 7;
+        played.Ball = (byte)Ball.Great;
+        var bytes = new byte[played.SIZE_STORED];
+        played.WriteDecryptedDataStored(bytes);
+
+        var copy = HomeTracking.RestoredCopy(home, bytes, "PK7", out var refusal);
+
+        Assert.True(copy is not null, refusal);
+        Assert.Equal("PK7", copy!.Format);
+        Assert.Equal(bytes.Length, copy.Data.Length);
+        var back = EntityBytes.Parse(copy.Data, copy.Format)!;
+        Assert.Equal(20, back.CurrentLevel);
+        Assert.Equal(40, back.MetLocation);
+        Assert.Equal(7, back.MetLevel);
+        Assert.Equal((byte)Ball.Great, back.Ball);
+        Assert.Equal(played.Version, back.Version);
     }
 }

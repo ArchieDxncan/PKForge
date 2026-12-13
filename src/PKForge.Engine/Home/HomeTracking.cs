@@ -33,21 +33,66 @@ public static class HomeTracking
     }
 
     /// <summary>
-    /// HOME's copy, whole, in the format of the game copy it replaces (<paramref name="gameFormat"/>):
-    /// what "Discard changes" puts back. Only a Switch game's copy can be: HOME can't make an older
-    /// game's file. Null with a reason when it can't be made.
+    /// What "Discard changes" puts in the game copy's slot: HOME's Pokémon in the game copy's
+    /// format. A Switch game gets HOME's copy whole; an older game gets HOME's Pokémon transferred
+    /// backwards (<see cref="CrossFormatConverter"/>) with the game copy's met data kept (and, on a
+    /// Game Boy game, its DVs, which are what the game knows it by). Null with a reason.
     /// </summary>
-    public static HomeGameCopy? RestoredCopy(HomeEntity home, string? gameFormat, out string? refusal)
+    public static HomeGameCopy? RestoredCopy(HomeEntity home, byte[] gameBytes, string? gameFormat, out string? refusal)
     {
         refusal = null;
-        if (SwitchType(gameFormat) is null)
+        if (SwitchType(gameFormat) is not null)
         {
-            refusal = "HOME can only put its copy back into a Switch game: this game's copy can't be overwritten from HOME.";
+            if (GameCopy(home, gameFormat) is { } copy && copy.Format == gameFormat) return copy;
+            refusal = "HOME couldn't make its copy for this game.";
             return null;
         }
-        if (GameCopy(home, gameFormat) is { } copy && copy.Format == gameFormat) return copy;
-        refusal = "HOME couldn't make its copy for this game.";
-        return null;
+        if (EntityBytes.Parse(gameBytes, gameFormat) is not { Species: > 0 } game)
+        {
+            refusal = "The game copy could not be read.";
+            return null;
+        }
+        if (home.ToGameFormat() is not { } held)
+        {
+            refusal = "HOME's copy could not be read.";
+            return null;
+        }
+        var target = BlankSaveFile.Get(game.Context);
+        if (CrossFormatConverter.Convert(held, target, out refusal)?.Entity is not { } back) return null;
+        if (back.GetType() != game.GetType())
+        {
+            refusal = "HOME's Pokémon couldn't be put into this game's format.";
+            return null;
+        }
+        KeepMetData(back, game);
+        back.RefreshChecksum();
+        var made = Copy(back);
+        // The bytes keep the game copy's own size (a box record stays one).
+        return gameBytes.Length == back.SIZE_STORED ? made with { Data = made.Data[..back.SIZE_STORED] } : made;
+    }
+
+    /// <summary>Where, when and how the game copy was met, onto <paramref name="into"/>.</summary>
+    private static void KeepMetData(PKM into, PKM from)
+    {
+        if (from is GBPKM gb && into is GBPKM gbInto)
+        {
+            gbInto.DV16 = gb.DV16;
+            if (from is ICaughtData2 caught && into is ICaughtData2 caughtInto) caughtInto.CaughtData = caught.CaughtData;
+            return;
+        }
+        into.Version = from.Version;
+        into.MetLocation = from.MetLocation;
+        into.MetLevel = from.MetLevel;
+        into.Ball = from.Ball;
+        into.FatefulEncounter = from.FatefulEncounter;
+        into.OriginalTrainerGender = from.OriginalTrainerGender;
+        if (from.Format >= 4)
+        {
+            into.EggLocation = from.EggLocation;
+            into.MetDate = from.MetDate;
+            into.EggMetDate = from.EggMetDate;
+        }
+        if (from is IGroundTile tile && into is IGroundTile tileInto) tileInto.GroundTile = tile.GroundTile;
     }
 
     /// <summary>HOME's copies of a Pokémon for its other Switch games, HOME's own choice first: where a

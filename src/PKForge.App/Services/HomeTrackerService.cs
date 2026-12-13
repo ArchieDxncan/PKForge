@@ -621,15 +621,16 @@ public sealed class HomeTrackerService(
     }
 
     /// <summary>
-    /// Throws away what the game copy did since HOME: HOME's copy, whole, overwrites it in its own
-    /// slot (a save keeps a restore point first; the Bank's entry is replaced). Returns what to tell the player.
+    /// Throws away what the game copy did since HOME, in its own slot (a save keeps a restore point
+    /// first; the Bank's entry is replaced): HOME's Pokémon overwrites it, transferred backwards
+    /// into an older game with the game copy's met data kept. Returns what to tell the player.
     /// </summary>
     public async Task<(bool Success, string Message)> DiscardChangesAsync(HomeLink link, CancellationToken cancellationToken = default)
     {
         if (Entity(link.Tracker) is not { } home) return (false, "PKForge's copy of this HOME Pokémon could not be read.");
         if (await FindCopyAsync(link, cancellationToken).ConfigureAwait(false) is not { } game)
             return (false, $"{Name(link.Tracker)} is not in {link.GameLabel} any more.");
-        if (HomeTracking.RestoredCopy(home, game.Format, out var refusal) is not { } copy) return (false, refusal!);
+        if (HomeTracking.RestoredCopy(home, game.Data, game.Format, out var refusal) is not { } copy) return (false, refusal!);
         var (success, message) = await UpdateGameFromHomeAsync(link, copy, game, cancellationToken).ConfigureAwait(false);
         return success ? (true, $"{Name(link.Tracker)} in {link.GameLabel} is back to HOME's copy.") : (false, message);
     }
@@ -819,6 +820,7 @@ public sealed class HomeTrackerService(
         if (Entity(link.Tracker) is { } home)
             store.SaveLink(link with
             {
+                Soul = HomeTracking.TrackedSoulOf(copy.Data, copy.Format) ?? link.Soul,
                 Baseline = HomeTracking.BaselineOf(copy.Data, copy.Format),
                 HomeAtLink = HomeTracking.HomeBaselineOf(home),
             });

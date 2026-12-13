@@ -505,7 +505,7 @@ public sealed class HomeChangesScreen : IPadHandler
     private async Task DiscardAsync(string name, HomeLink link)
     {
         if (!await PadMenu.ConfirmAsync(_host, "Discard these changes?",
-                $"{name} in {link.GameLabel} is overwritten with HOME's copy, so what it did there is lost. " +
+                $"{name} in {link.GameLabel} goes back to how HOME has it, so what it did there is lost. " +
                 (link.DocumentId == HomeLink.BankDocument ? "Its Bank entry is replaced." : "A restore point of the save is kept first."),
                 "Discard"))
             return;
