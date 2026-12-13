@@ -38,18 +38,17 @@ public static class HomeTrackerMenu
                       : "");
 
             var options = new List<PadOption>();
-            if (changed > 0) options.Add(new($"Changed in game ({changed})", IconPath: "update", Detail: "HOME's copy is behind."));
-            if (homeNewer > 0) options.Add(new($"Newer in HOME ({homeNewer})", IconPath: "download", Detail: "The game's copy is behind."));
-            if (both > 0) options.Add(new($"Changed on both sides ({both})", IconPath: "warning", Detail: "Pick which one to keep."));
-            var missing = service.NotInHome.Count;
-            if (missing > 0) options.Add(new($"Not in HOME yet ({missing})", IconPath: "inbox", Detail: "In your games, not in HOME."));
-            if (TransferBankView.Waiting(service) is var waiting and > 0)
-                options.Add(new($"Transfer Bank ({waiting})", IconPath: "bank", Detail: "Their updated copies, by the game each goes back through."));
             if (entries.Count > 0)
             {
                 options.Add(new($"Browse HOME ({entries.Count})", IconPath: "storage"));
                 options.Add(new("Check games now", IconPath: "refresh"));
             }
+            if (TransferBankView.Waiting(service) is var waiting and > 0)
+                options.Add(new($"Transfer Bank ({waiting})", IconPath: "bank", Detail: "Their updated copies, by the game each goes back through."));
+            var missing = service.NotInHome.Count;
+            if (changed + homeNewer + both + missing > 0)
+                options.Add(new($"Changes ({changed + homeNewer + both + missing})", IconPath: "update",
+                    Detail: "Changed in game, newer in HOME, both changed, not in HOME yet."));
             options.Add(service.DumpFolderName is { } folder
                 ? new($"Import dumps ({folder})", IconPath: "import")
                 : new("Link the HOME-Live-Plugin dump folder…", IconPath: "folder"));
@@ -57,15 +56,9 @@ public static class HomeTrackerMenu
             if (service.DumpFolderName is not null) options.Add(new("Unlink the dump folder", IconPath: "unlink"));
             options.Add(new("How it works", IconPath: "info"));
 
-            var choice = await PadMenu.ShowAsync(host, "HOME Live", message, [.. options]);
+            var choice = await PadMenu.ShowAsync(host, "HOME Live Plugin", message, [.. options]);
             if (choice is null) return;
-            if (choice.StartsWith("Changed in game", StringComparison.Ordinal))
-                await HomeChangesScreen.ShowAsync(host, HomeChangesTab.ChangedInGame, status);
-            else if (choice.StartsWith("Newer in HOME", StringComparison.Ordinal))
-                await HomeChangesScreen.ShowAsync(host, HomeChangesTab.NewerInHome, status);
-            else if (choice.StartsWith("Changed on both sides", StringComparison.Ordinal))
-                await HomeChangesScreen.ShowAsync(host, HomeChangesTab.BothChanged, status);
-            else if (choice.StartsWith("Not in HOME yet", StringComparison.Ordinal)) await NotInHomeAsync(host, status);
+            if (choice.StartsWith("Changes", StringComparison.Ordinal)) await ChangesAsync(host, status);
             else if (choice.StartsWith("Transfer Bank", StringComparison.Ordinal))
             {
                 if (await OpenTransferBankAsync(host)) return;
@@ -84,7 +77,7 @@ public static class HomeTrackerMenu
             }
             else if (choice == "Read HOME from the Switch…") await ReadSwitchAsync(host, status);
             else if (choice == "Unlink the dump folder") service.UnlinkDumpFolder();
-            else if (choice == "How it works") await PadMenu.ShowAsync(host, "HOME Live", Explanation, "OK");
+            else if (choice == "How it works") await PadMenu.ShowAsync(host, "HOME Live Plugin", Explanation, "OK");
         }
     }
 
@@ -106,23 +99,21 @@ public static class HomeTrackerMenu
         var statuses = service.Statuses;
         var options = new List<PadOption>
         {
-            new("Changes", IconPath: "update", Detail: $"{HomeTracker.NeedingAttention(statuses)} need a look."),
-            new("Transfer Bank", IconPath: "bank", Detail: $"{TransferBankView.Waiting(Service)} updated copies to send to HOME."),
-            new($"Not in HOME yet ({service.NotInHome.Count})", IconPath: "inbox"),
             new("Check games now", IconPath: "refresh"),
+            new("Transfer Bank", IconPath: "bank", Detail: $"{TransferBankView.Waiting(Service)} updated copies to send to HOME."),
+            new("Changes", IconPath: "update", Detail: $"{HomeTracker.NeedingAttention(statuses) + service.NotInHome.Count} to look at."),
             new("Read HOME from the Switch…", IconPath: "download"),
             service.DumpFolderName is { } folder ? new($"Import dumps ({folder})", IconPath: "import") : new("Link the HOME-Live-Plugin dump folder…", IconPath: "folder"),
             new("How it works", IconPath: "info"),
         };
-        var choice = await PadMenu.ShowAsync(host, "HOME Live", null, [.. options]);
+        var choice = await PadMenu.ShowAsync(host, "HOME Live Plugin", null, [.. options]);
         if (choice is null) return;
         if (choice == "Changes") await ChangesAsync(host, status);
         else if (choice == "Transfer Bank") await OpenTransferBankAsync(host);
-        else if (choice.StartsWith("Not in HOME yet", StringComparison.Ordinal)) await NotInHomeAsync(host, status);
         else if (choice == "Check games now") await CheckAsync(host, status);
         else if (choice == "Read HOME from the Switch…") await ReadSwitchAsync(host, status);
         else if (choice.StartsWith("Import dumps", StringComparison.Ordinal) || choice == "Link the HOME-Live-Plugin dump folder…") await ImportOrLinkAsync(host, status);
-        else if (choice == "How it works") await PadMenu.ShowAsync(host, "HOME Live", Explanation, "OK");
+        else if (choice == "How it works") await PadMenu.ShowAsync(host, "HOME Live Plugin", Explanation, "OK");
     }
 
     /// <summary>The changes screen, on the first list with Pokémon in it.</summary>
@@ -142,10 +133,6 @@ public static class HomeTrackerMenu
     }
 
     // ── Not in HOME yet ──────────────────────────────────────────────────────
-
-    /// <summary>The game Pokémon with no HOME record (the last check's), on the changes screen's own tab.</summary>
-    internal static Task NotInHomeAsync(Grid host, Action<string> status) =>
-        HomeChangesScreen.ShowAsync(host, HomeChangesTab.NotInHome, status);
 
     /// <summary>Where a HOME Pokémon is in the games, in a few words.</summary>
     internal static string Where(ulong tracker)

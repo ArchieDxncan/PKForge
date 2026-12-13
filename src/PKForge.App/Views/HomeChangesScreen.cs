@@ -12,13 +12,17 @@ namespace PKForge.App.Views;
 public enum HomeChangesTab { ChangedInGame, NewerInHome, BothChanged, NotInHome }
 
 /// <summary>
-/// HOME's changes as one screen: a tab per list, the Pokémon as cards, and the chosen one's
-/// changes beside them (HOME | the game), with what can be done about it. The d-pad picks a card,
-/// L/R the tab, A does the first action, Y opens everything else, B closes.
+/// HOME's changes as one screen: a tab per list, a chip per game in it, that game's Pokémon as
+/// cards, and the chosen one's changes beside them with what can be done about it. L/R pick the
+/// list, ZL/ZR the game, the d-pad a card; A (or a tap) goes into the panel on the right
+/// (up/down its buttons, A presses one, B or left comes back), B closes.
 /// </summary>
 public sealed class HomeChangesScreen : IPadHandler
 {
-    private const float CardWidth = 168, CardHeight = 92, Gap = 8;
+    private const float CardWidth = 176, CardHeight = 96, Gap = 8;
+    // The sprite's room on a card, and how big one sprite pixel is drawn: every Pokémon at the
+    // same scale, so a Caterpie stays small beside a Dialga.
+    private const float SpriteRoomWidth = 72, SpriteRoomHeight = 60, SpritePixel = 1f;
 
     /// <summary>One card: a link in a state, or a game Pokémon not in HOME.</summary>
     private sealed record Card(string Name, int Species, int Form, bool Shiny, int Level, string Game, HomeLinkStatus? Status, HomeMissing? Missing, HomeEntryInfo? Entry);
@@ -37,18 +41,23 @@ public sealed class HomeChangesScreen : IPadHandler
     private readonly ISpriteService _sprites;
     private readonly SKCanvasView _canvas = new() { EnableTouchEvents = true };
     private readonly ScrollView _scroll;
+    private readonly ScrollView _detailScroll;
     private readonly HorizontalStackLayout _tabBar = new() { Spacing = 6 };
+    private readonly HorizontalStackLayout _gameBar = new() { Spacing = 6 };
     private readonly VerticalStackLayout _detail = new() { Spacing = 8 };
     private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Grid _overlay;
+    private List<Card> _all = [];
     private List<Card> _cards = [];
-    private List<(string Label, Func<Task> Run)> _actions = [];
+    private readonly List<(Border Frame, Func<Task> Run)> _actions = [];
     private readonly List<SKRect> _hits = [];
     private HomeChangesTab _tab;
+    private string? _game;
     private int _selected;
     private int _columns = 1;
+    private bool _inPanel;
+    private int _action;
     private bool _busy;
-    private Func<Task>? _then;
 
     /// <summary>Opens on <paramref name="tab"/> (the first one with Pokémon when it has none) until B.</summary>
     public static async Task ShowAsync(Grid host, HomeChangesTab tab, Action<string> status)
@@ -62,7 +71,6 @@ public sealed class HomeChangesScreen : IPadHandler
             router?.Remove(screen);
             host.Remove(screen._overlay);
         }
-        if (screen._then is { } then) await then();
     }
 
     private HomeChangesScreen(Grid host, HomeChangesTab tab, Action<string> status)
@@ -76,8 +84,9 @@ public sealed class HomeChangesScreen : IPadHandler
         _canvas.Touch += OnTouch;
         _canvas.SizeChanged += (_, _) => Fit();
         _scroll = new ScrollView { Content = _canvas };
+        _detailScroll = new ScrollView { Content = _detail };
 
-        var detail = Kit.Panel(new ScrollView { Content = _detail });
+        var detail = Kit.Panel(_detailScroll);
         var body = new Grid
         {
             ColumnSpacing = 12,
@@ -85,28 +94,26 @@ public sealed class HomeChangesScreen : IPadHandler
             Children = { _scroll, detail },
         };
         Grid.SetColumn(detail, 1);
+        var tabs = new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = _tabBar };
+        var games = new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = _gameBar };
         var footer = DsChrome.Footer(
             ("LR", "List", () => OnPadButton(PadButton.R)),
-            ("A", "Do it", () => OnPadButton(PadButton.A)),
-            ("Y", "More", () => OnPadButton(PadButton.Y)),
-            ("B", "Close", () => OnPadButton(PadButton.B)));
+            ("ZL ZR", "Game", () => OnPadButton(PadButton.ZR)),
+            ("A", "Choose", () => OnPadButton(PadButton.A)),
+            ("B", "Back", () => OnPadButton(PadButton.B)));
         var screen = new Grid
         {
             Padding = new Thickness(14, 12, 14, 0),
-            RowSpacing = 10,
-            RowDefinitions = [new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)],
-            Children = { _tabBar, body, footer },
+            RowSpacing = 8,
+            RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)],
+            Children = { tabs, games, body, footer },
         };
-        Grid.SetRow(body, 1);
-        Grid.SetRow(footer, 2);
+        Grid.SetRow(games, 1);
+        Grid.SetRow(body, 2);
+        Grid.SetRow(footer, 3);
         _overlay = Kit.AttachOverlay(host, new Grid { Children = { DsChrome.GridBackground(), screen } });
-        _tab = tab;
+        _tab = Load(tab).Count > 0 ? tab : Tabs.Select(t => t.Tab).FirstOrDefault(t => Load(t).Count > 0, tab);
         Reload();
-        if (_cards.Count == 0 && Tabs.Select(t => t.Tab).FirstOrDefault(t => Load(t).Count > 0, tab) is var first && first != tab)
-        {
-            _tab = first;
-            Reload();
-        }
     }
 
     // ── Lists ────────────────────────────────────────────────────────────────
@@ -114,7 +121,7 @@ public sealed class HomeChangesScreen : IPadHandler
     private List<Card> Load(HomeChangesTab tab)
     {
         if (tab == HomeChangesTab.NotInHome)
-            return [.. _service.NotInHome.OrderBy(m => m.GameLabel, StringComparer.Ordinal).ThenBy(m => m.Box).ThenBy(m => m.Slot)
+            return [.. _service.NotInHome.OrderBy(m => m.Box).ThenBy(m => m.Slot)
                 .Select(m => new Card(m.Nickname, m.Species, m.Form, m.Shiny, m.Level, m.DocumentId == HomeLink.BankDocument ? "Bank" : m.GameLabel, null, m, null))];
         var state = tab switch
         {
@@ -125,45 +132,81 @@ public sealed class HomeChangesScreen : IPadHandler
         var entries = _service.Store.Entries().ToDictionary(e => e.Tracker);
         return [.. _service.Statuses.Where(s => s.State == state && entries.ContainsKey(s.Link.Tracker))
             .DistinctBy(s => (s.Link.Tracker, s.Link.DocumentId))
+            .OrderBy(s => s.Link.Box).ThenBy(s => s.Link.Slot)
             .Select(s => (Status: s, Entry: entries[s.Link.Tracker]))
-            .OrderBy(x => x.Status.Link.GameLabel, StringComparer.Ordinal).ThenBy(x => x.Entry.Species)
-            .Select(x => new Card(x.Entry.Nickname, x.Entry.Species, x.Entry.Form, x.Entry.Shiny, x.Entry.Level, x.Status.Link.GameLabel, x.Status, null, x.Entry))];
+            .Select(x => new Card(x.Entry.Nickname, x.Entry.Species, x.Entry.Form, x.Entry.Shiny, x.Entry.Level,
+                x.Status.Link.DocumentId == HomeLink.BankDocument ? "Bank" : x.Status.Link.GameLabel, x.Status, null, x.Entry))];
     }
+
+    /// <summary>The games in the open list, alphabetically with the Bank last.</summary>
+    private List<string> Games() =>
+        [.. _all.Select(c => c.Game).Distinct().OrderBy(g => g == "Bank").ThenBy(g => g, StringComparer.Ordinal)];
 
     /// <summary>Reads the lists again (after an action, a fixed Pokémon leaves its tab) and redraws.</summary>
     private void Reload()
     {
         var keep = _cards.ElementAtOrDefault(_selected);
-        _cards = Load(_tab);
-        _selected = keep is null ? 0 : Math.Max(0, _cards.FindIndex(c => c.Name == keep.Name && c.Game == keep.Game && c.Species == keep.Species));
-        _selected = Math.Clamp(_selected, 0, Math.Max(0, _cards.Count - 1));
-        BuildTabs();
+        _all = Load(_tab);
+        var games = Games();
+        if (_game is null || !games.Contains(_game)) _game = games.FirstOrDefault();
+        _cards = [.. _all.Where(c => c.Game == _game)];
+        var at = keep is null ? 0 : _cards.FindIndex(c => c.Name == keep.Name && c.Species == keep.Species && c.Level == keep.Level);
+        if (at < 0)
+        {
+            // The one chosen left the list: the cursor stays where it was, back on the cards.
+            at = _selected;
+            _inPanel = false;
+        }
+        _selected = Math.Clamp(at, 0, Math.Max(0, _cards.Count - 1));
+        BuildBars();
         Fit();
         ShowDetail();
         _canvas.InvalidateSurface();
     }
 
-    private void BuildTabs()
+    private static Border Chip(string text, bool active, Action tapped)
+    {
+        var chip = Kit.Tab(text, active);
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += (_, _) => tapped();
+        chip.GestureRecognizers.Add(tap);
+        return chip;
+    }
+
+    private void BuildBars()
     {
         _tabBar.Children.Clear();
         foreach (var (tab, label) in Tabs)
         {
-            var count = tab == _tab ? _cards.Count : Load(tab).Count;
+            var count = tab == _tab ? _all.Count : Load(tab).Count;
             if (count == 0 && tab != _tab) continue;
-            var chip = Kit.Tab($"{label} ({count})", tab == _tab);
-            var tap = new TapGestureRecognizer();
-            tap.Tapped += (_, _) => SwitchTo(tab);
-            chip.GestureRecognizers.Add(tap);
-            _tabBar.Children.Add(chip);
+            _tabBar.Children.Add(Chip($"{label} ({count})", tab == _tab, () => SwitchTo(tab)));
         }
+        _gameBar.Children.Clear();
+        foreach (var game in Games())
+            _gameBar.Children.Add(Chip($"{game} ({_all.Count(c => c.Game == game)})", game == _game, () => PickGame(game)));
     }
 
     private void SwitchTo(HomeChangesTab tab)
     {
         if (_busy || tab == _tab) return;
         _tab = tab;
+        _game = null;
+        ResetCursor();
+    }
+
+    private void PickGame(string game)
+    {
+        if (_busy || game == _game) return;
+        _game = game;
+        ResetCursor();
+    }
+
+    private void ResetCursor()
+    {
         _cards = [];
         _selected = 0;
+        _inPanel = false;
         Reload();
         _ = _scroll.ScrollToAsync(0, 0, false);
     }
@@ -172,8 +215,14 @@ public sealed class HomeChangesScreen : IPadHandler
     private void StepTab(int direction)
     {
         var shown = Tabs.Select(t => t.Tab).Where(t => t == _tab || Load(t).Count > 0).ToList();
-        var at = shown.IndexOf(_tab);
-        SwitchTo(shown[(at + direction + shown.Count) % shown.Count]);
+        SwitchTo(shown[(shown.IndexOf(_tab) + direction + shown.Count) % shown.Count]);
+    }
+
+    private void StepGame(int direction)
+    {
+        var games = Games();
+        if (games.Count < 2 || _game is null) return;
+        PickGame(games[(games.IndexOf(_game) + direction + games.Count) % games.Count]);
     }
 
     // ── The card grid ────────────────────────────────────────────────────────
@@ -200,7 +249,7 @@ public sealed class HomeChangesScreen : IPadHandler
         _canvas.InvalidateSurface();
     }
 
-    private SKColor AccentOf(Card card) => card.Status?.State switch
+    private static SKColor AccentOf(Card card) => card.Status?.State switch
     {
         HomeLinkState.ChangedInGame => Pksm.Legal,
         HomeLinkState.HomeAhead => Pksm.LogoCyan,
@@ -228,12 +277,13 @@ public sealed class HomeChangesScreen : IPadHandler
         for (var i = 0; i < _cards.Count; i++)
         {
             var card = _cards[i];
+            var selected = i == _selected;
             var x = i % _columns * (CardWidth + Gap) * scale;
             var y = i / _columns * (CardHeight + Gap) * scale;
             var rect = new SKRect(x, y, x + CardWidth * scale, y + CardHeight * scale);
             _hits.Add(rect);
             var round = new SKRoundRect(rect, 8 * scale);
-            fill.Color = i == _selected ? Pksm.SelectFill : Pksm.LogoDeck;
+            fill.Color = selected ? Pksm.SelectFill : Pksm.LogoDeck;
             canvas.DrawRoundRect(round, fill);
             // The state's colour as a strip down the leading edge.
             fill.Color = AccentOf(card);
@@ -241,29 +291,50 @@ public sealed class HomeChangesScreen : IPadHandler
             canvas.ClipRoundRect(round, antialias: true);
             canvas.DrawRect(new SKRect(rect.Left, rect.Top, rect.Left + 5 * scale, rect.Bottom), fill);
             canvas.Restore();
-            stroke.Color = i == _selected ? Pksm.SelectBorder : Pksm.LogoGrid;
-            stroke.StrokeWidth = (i == _selected ? 2.5f : 1f) * scale;
+            stroke.Color = selected ? (_inPanel ? Pksm.InkSoft : Pksm.SelectBorder) : Pksm.LogoGrid;
+            stroke.StrokeWidth = (selected ? 2.5f : 1f) * scale;
             canvas.DrawRoundRect(round, stroke);
 
-            var look = new SpriteLook(card.Species, card.Form, card.Shiny);
-            var spriteBox = new SKRect(rect.Left + 10 * scale, rect.Top + 8 * scale, rect.Left + 66 * scale, rect.Top + 64 * scale);
-            if (_sprites.GetSprite(look) is { } bitmap)
-                canvas.DrawImage(SpriteImages.Of(bitmap), spriteBox, new SKSamplingOptions(SKFilterMode.Nearest));
-            else _sprites.Warm(look, () => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface));
+            var room = new SKRect(rect.Left + 8 * scale, rect.Top + 6 * scale,
+                rect.Left + (8 + SpriteRoomWidth) * scale, rect.Top + (6 + SpriteRoomHeight) * scale);
+            DrawSprite(canvas, room, scale, new SpriteLook(card.Species, card.Form, card.Shiny));
 
             fill.Color = Pksm.Ink;
-            var textLeft = rect.Left + 72 * scale;
-            canvas.DrawText(Fit(card.Name, rect.Right - textLeft - 6 * scale, nameFont), textLeft, rect.Top + 26 * scale, SKTextAlign.Left, nameFont, fill);
+            var textLeft = room.Right + 6 * scale;
+            canvas.DrawText(Fit(card.Name, rect.Right - textLeft - 14 * scale, nameFont), textLeft, rect.Top + 28 * scale, SKTextAlign.Left, nameFont, fill);
             fill.Color = Pksm.InkSoft;
-            canvas.DrawText($"Lv. {card.Level}", textLeft, rect.Top + 46 * scale, SKTextAlign.Left, smallFont, fill);
+            canvas.DrawText($"Lv. {card.Level}", textLeft, rect.Top + 48 * scale, SKTextAlign.Left, smallFont, fill);
             if (card.Shiny)
             {
                 fill.Color = Pksm.ShinyGoldOn(Pksm.LogoDeck);
                 canvas.DrawCircle(rect.Right - 12 * scale, rect.Top + 12 * scale, 4 * scale, fill);
             }
-            fill.Color = Pksm.InkSoft;
-            canvas.DrawText(Fit(card.Game, rect.Width - 20 * scale, smallFont), rect.Left + 12 * scale, rect.Bottom - 10 * scale, SKTextAlign.Left, smallFont, fill);
+            // What changed, in a word each, along the bottom.
+            var kinds = (card.Status?.Changes ?? []).Concat(card.Status?.HomeSide ?? []).Select(c => KindName(c.Kind)).Distinct().ToList();
+            if (kinds.Count > 0)
+            {
+                fill.Color = Pksm.InkSoft;
+                canvas.DrawText(Fit(string.Join(" · ", kinds), rect.Width - 22 * scale, smallFont), rect.Left + 14 * scale, rect.Bottom - 11 * scale, SKTextAlign.Left, smallFont, fill);
+            }
         }
+    }
+
+    /// <summary>
+    /// The sprite at its own size (one sprite pixel to <see cref="SpritePixel"/> points, never
+    /// stretched), standing on the bottom of its room; shrunk only when it is bigger than the room.
+    /// </summary>
+    private void DrawSprite(SKCanvas canvas, SKRect room, float scale, SpriteLook look)
+    {
+        if (_sprites.GetSprite(look) is not { } bitmap)
+        {
+            _sprites.Warm(look, () => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface));
+            return;
+        }
+        var unit = Math.Min(SpritePixel * scale, Math.Min(room.Width / bitmap.Width, room.Height / bitmap.Height));
+        var width = bitmap.Width * unit;
+        var height = bitmap.Height * unit;
+        var dest = new SKRect(room.MidX - width / 2, room.Bottom - height, room.MidX + width / 2, room.Bottom);
+        canvas.DrawImage(SpriteImages.Of(bitmap), dest, new SKSamplingOptions(SKFilterMode.Nearest));
     }
 
     /// <summary>The text cut to fit a width, with an ellipsis.</summary>
@@ -280,7 +351,10 @@ public sealed class HomeChangesScreen : IPadHandler
         args.Handled = args.ActionType is SKTouchAction.Pressed or SKTouchAction.Released;
         if (args.ActionType != SKTouchAction.Released || _busy) return;
         var index = _hits.FindIndex(r => r.Contains(args.Location));
-        if (index >= 0) Select(index);
+        if (index < 0) return;
+        // A tap picks the Pokémon and hands the pad to its panel, as A does.
+        Select(index);
+        EnterPanel();
     }
 
     // ── The detail panel ─────────────────────────────────────────────────────
@@ -291,13 +365,99 @@ public sealed class HomeChangesScreen : IPadHandler
         FontFamily = pixel ? DsChrome.PixelFont : null,
     };
 
+    private static string KindName(HomeChangeKind kind) => kind switch
+    {
+        HomeChangeKind.Evolved => "Evolved",
+        HomeChangeKind.Level => "Level",
+        HomeChangeKind.Moves => "Moves",
+        HomeChangeKind.EffortValues => "EVs",
+        HomeChangeKind.Nickname => "Nickname",
+        HomeChangeKind.Friendship => "Friendship",
+        _ => "Ribbons",
+    };
+
+    private static Border Pill(string text) => new()
+    {
+        Margin = new Thickness(0, 0, 4, 4),
+        Padding = new Thickness(6, 2),
+        StrokeThickness = 1,
+        Stroke = UiTokens.ButtonEdge,
+        BackgroundColor = UiTokens.ButtonTop,
+        StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 4 },
+        Content = Line(text, 12, UiTokens.Ink0, pixel: true),
+    };
+
+    /// <summary>
+    /// One change as a row: its kind on the left, what changed on the right. EVs come as one pill
+    /// per stat, moves as a line for what was learned and one for what was forgotten.
+    /// </summary>
+    private static View ChangeRow(HomeChange change)
+    {
+        var text = change.Text.Replace(" in HOME", "", StringComparison.Ordinal);
+        var value = text.IndexOf(": ", StringComparison.Ordinal) is var colon and >= 0 ? text[(colon + 2)..] : text;
+        View content;
+        switch (change.Kind)
+        {
+            case HomeChangeKind.EffortValues:
+            {
+                var pills = new FlexLayout { Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap };
+                foreach (var stat in value.Split(", ", StringSplitOptions.RemoveEmptyEntries)) pills.Children.Add(Pill(stat));
+                content = pills;
+                break;
+            }
+            case HomeChangeKind.Moves:
+            {
+                var lines = new VerticalStackLayout { Spacing = 2 };
+                foreach (var part in value.Split("; ", StringSplitOptions.RemoveEmptyEntries))
+                    lines.Children.Add(Line(char.ToUpperInvariant(part[0]) + part[1..], 13, UiTokens.Ink0));
+                content = lines;
+                break;
+            }
+            case HomeChangeKind.Level when text.StartsWith("Level ", StringComparison.Ordinal):
+                content = Line(text["Level ".Length..], 13, UiTokens.Ink0);
+                break;
+            case HomeChangeKind.Friendship when text.StartsWith("Friendship ", StringComparison.Ordinal):
+                content = Line(text["Friendship ".Length..], 13, UiTokens.Ink0);
+                break;
+            default:
+                content = Line(value, 13, UiTokens.Ink0);
+                break;
+        }
+        var row = new Grid
+        {
+            ColumnSpacing = 8,
+            ColumnDefinitions = [new(new GridLength(84)), new(GridLength.Star)],
+        };
+        row.Add(Line(KindName(change.Kind), 12, UiTokens.InkSoft, pixel: true), 0);
+        row.Add(content, 1);
+        return row;
+    }
+
+    /// <summary>A titled block of changes; nothing when there are none.</summary>
+    private void Section(string title, IReadOnlyList<HomeChange> changes)
+    {
+        if (changes.Count == 0) return;
+        var stack = new VerticalStackLayout { Spacing = 6 };
+        stack.Children.Add(Line(title, 14, UiTokens.Bright, pixel: true));
+        foreach (var change in changes) stack.Children.Add(ChangeRow(change));
+        _detail.Children.Add(new Border
+        {
+            Padding = new Thickness(10, 8),
+            StrokeThickness = 1,
+            Stroke = UiTokens.ButtonEdge,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 6 },
+            Content = stack,
+        });
+    }
+
     private void ShowDetail()
     {
         _detail.Children.Clear();
-        _actions = [];
+        _actions.Clear();
         if (_cards.ElementAtOrDefault(_selected) is not { } card)
         {
             _detail.Children.Add(Line("Nothing to look at in this list.", 14, UiTokens.InkSoft));
+            _inPanel = false;
             return;
         }
         _detail.Children.Add(Line($"{card.Name}{(card.Shiny ? " ★" : "")} · Lv. {card.Level}", 18, UiTokens.Bright, pixel: true));
@@ -305,68 +465,107 @@ public sealed class HomeChangesScreen : IPadHandler
         {
             _detail.Children.Add(Line($"{card.Game}, box {missing.Box + 1} slot {missing.Slot + 1}", 13, UiTokens.InkSoft));
             _detail.Children.Add(Line("It is in your games but not in HOME. Hide it if it isn't meant for HOME.", 14, UiTokens.Ink0));
-            AddAction("Hide it", "close", UiTokens.AccentNeutral, async () =>
+            AddAction("Hide it", "close", async () =>
             {
                 if (!await PadMenu.ConfirmAsync(_host, "Hide it?", $"{missing.Nickname} stays where it is and won't show here again.", "Hide")) return;
                 _service.LeaveOut(missing);
                 _status($"{missing.Nickname} is hidden from the list.");
             });
+            FinishActions();
             return;
         }
         if (card.Status is not { } status || card.Entry is not { } entry) return;
         var link = status.Link;
         _detail.Children.Add(Line(link.DocumentId == HomeLink.BankDocument ? "In the Bank" : $"{link.GameLabel}, box {link.Box + 1} slot {link.Slot + 1}", 13, UiTokens.InkSoft));
-
-        var columns = new Grid
-        {
-            ColumnSpacing = 10,
-            ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star)],
-        };
-        var home = Column("HOME", status.HomeSide, "Nothing newer.");
-        var game = Column(link.GameLabel, status.Changes, "Nothing newer.");
-        columns.Add(home, 0);
-        columns.Add(game, 1);
-        _detail.Children.Add(columns);
+        Section($"Changed in {card.Game}", status.Changes);
+        Section("Newer in HOME", status.HomeSide);
 
         switch (status.State)
         {
             case HomeLinkState.ChangedInGame:
-                AddAction("Build updated copy", "update", UiTokens.AccentNeutral, () => HomeTrackerMenu.BuildUpdateAsync(_host, link, _status));
-                AddAction("Open the Transfer Bank", "bank", UiTokens.AccentNeutral, () =>
-                {
-                    _then = () => HomeTrackerMenu.OpenTransferBankAsync(_host);
-                    _closed.TrySetResult();
-                    return Task.CompletedTask;
-                });
+                AddAction("Build updated copy", "update", () => HomeTrackerMenu.BuildUpdateAsync(_host, link, _status));
+                AddAction("Compare", "info", () => HomeTrackerMenu.CompareAsync(_host, entry, link));
+                AddAction("Discard changes", "close", () => DiscardAsync(card.Name, link));
                 break;
             case HomeLinkState.HomeAhead:
-                AddAction("Update the game copy", "download", UiTokens.AccentNeutral, () => HomeTrackerMenu.UpdateGameAsync(_host, link, _status));
+                AddAction("Update the game copy", "download", () => HomeTrackerMenu.UpdateGameAsync(_host, link, _status));
+                AddAction("Compare", "info", () => HomeTrackerMenu.CompareAsync(_host, entry, link));
                 break;
             case HomeLinkState.Diverged:
-                AddAction("Keep the game's", "update", UiTokens.AccentNeutral, () => HomeTrackerMenu.BuildUpdateAsync(_host, link, _status));
-                AddAction("Keep HOME's", "download", UiTokens.AccentNeutral, () => HomeTrackerMenu.UpdateGameAsync(_host, link, _status));
+                AddAction("Keep the game's", "update", () => HomeTrackerMenu.BuildUpdateAsync(_host, link, _status));
+                AddAction("Keep HOME's", "download", () => HomeTrackerMenu.UpdateGameAsync(_host, link, _status));
+                AddAction("Compare", "info", () => HomeTrackerMenu.CompareAsync(_host, entry, link));
                 break;
         }
-        AddAction("Compare", "info", UiTokens.AccentNeutral, () => HomeTrackerMenu.CompareAsync(_host, entry, link));
-        AddAction("More…", "storage", UiTokens.AccentNeutral, () => HomeTrackerMenu.EntryAsync(_host, entry, _status));
+        AddAction("More…", "storage", () => HomeTrackerMenu.EntryAsync(_host, entry, _status));
+        FinishActions();
     }
 
-    private static View Column(string title, IReadOnlyList<HomeChange> changes, string none)
+    /// <summary>Stops listing the game copy's changes (neither copy is touched) until it changes again.</summary>
+    private async Task DiscardAsync(string name, HomeLink link)
     {
-        var stack = new VerticalStackLayout { Spacing = 4 };
-        stack.Children.Add(Line(title, 14, UiTokens.Bright, pixel: true));
-        if (changes.Count == 0) stack.Children.Add(Line(none, 13, UiTokens.InkSoft));
-        foreach (var change in changes) stack.Children.Add(Line("· " + change.Text, 13, UiTokens.Ink0));
-        return stack;
+        if (!await PadMenu.ConfirmAsync(_host, "Discard these changes?",
+                $"{name} won't be listed as changed in {link.GameLabel} any more. Nothing in your save or in HOME is changed: " +
+                "if it's played again, or HOME's copy changes, it shows up here again.", "Discard"))
+            return;
+        _status(await _service.DiscardChangesAsync(link)
+            ? $"{name}'s changes in {link.GameLabel} are discarded."
+            : $"{name} couldn't be found in {link.GameLabel}, so nothing was discarded.");
     }
 
-    private void AddAction(string label, string icon, Color accent, Func<Task> run)
+    private void AddAction(string label, string icon, Func<Task> run)
     {
-        var primary = _actions.Count == 0;
-        _actions.Add((label, run));
-        var button = Kit.Capsule(label, accent, primary, icon);
+        var button = Kit.Capsule(label, UiTokens.AccentNeutral, _actions.Count == 0, icon);
         button.Clicked += (_, _) => _ = RunAsync(run);
-        _detail.Children.Add(button);
+        // The frame lights up while the pad is on this button.
+        var frame = new Border
+        {
+            Padding = 2,
+            StrokeThickness = 2,
+            Stroke = Colors.Transparent,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = UiTokens.ControlRadius + 2 },
+            Content = button,
+        };
+        _actions.Add((frame, run));
+        _detail.Children.Add(frame);
+    }
+
+    private void FinishActions()
+    {
+        _action = Math.Clamp(_action, 0, Math.Max(0, _actions.Count - 1));
+        if (_actions.Count == 0) _inPanel = false;
+        LightAction();
+    }
+
+    private void EnterPanel()
+    {
+        if (_actions.Count == 0) return;
+        _inPanel = true;
+        _action = 0;
+        LightAction();
+        _canvas.InvalidateSurface();
+    }
+
+    private void LeavePanel()
+    {
+        _inPanel = false;
+        LightAction();
+        _canvas.InvalidateSurface();
+    }
+
+    private void MoveAction(int direction)
+    {
+        if (_actions.Count == 0) return;
+        _action = Math.Clamp(_action + direction, 0, _actions.Count - 1);
+        LightAction();
+    }
+
+    private void LightAction()
+    {
+        for (var i = 0; i < _actions.Count; i++)
+            _actions[i].Frame.Stroke = _inPanel && i == _action ? UiTokens.Bright : Colors.Transparent;
+        if (_inPanel && _action < _actions.Count)
+            _ = _detailScroll.ScrollToAsync(_actions[_action].Frame, ScrollToPosition.MakeVisible, false);
     }
 
     /// <summary>Runs an action over this screen, then reads the lists again.</summary>
@@ -386,16 +585,32 @@ public sealed class HomeChangesScreen : IPadHandler
     public bool OnPadButton(PadButton button)
     {
         if (_busy) return true;
+        if (_inPanel)
+        {
+            switch (button)
+            {
+                case PadButton.Up: MoveAction(-1); return true;
+                case PadButton.Down: MoveAction(1); return true;
+                case PadButton.A when _actions.Count > 0: _ = RunAsync(_actions[_action].Run); return true;
+                case PadButton.B or PadButton.Left: LeavePanel(); return true;
+                case PadButton.Right: return true;
+            }
+        }
         switch (button)
         {
-            case PadButton.L or PadButton.ZL: StepTab(-1); return true;
-            case PadButton.R or PadButton.ZR: StepTab(1); return true;
+            case PadButton.L: StepTab(-1); return true;
+            case PadButton.R: StepTab(1); return true;
+            case PadButton.ZL: StepGame(-1); return true;
+            case PadButton.ZR: StepGame(1); return true;
             case PadButton.Left: Select(_selected - 1); return true;
-            case PadButton.Right: Select(_selected + 1); return true;
+            case PadButton.Right:
+                // Past the end of a row, right goes into the panel.
+                if (_selected % _columns == _columns - 1 || _selected == _cards.Count - 1) EnterPanel();
+                else Select(_selected + 1);
+                return true;
             case PadButton.Up: Select(_selected - _columns); return true;
             case PadButton.Down: Select(_selected + _columns); return true;
-            case PadButton.A when _actions.Count > 0: _ = RunAsync(_actions[0].Run); return true;
-            case PadButton.Y when _actions.Count > 0: _ = RunAsync(_actions[^1].Run); return true;
+            case PadButton.A: EnterPanel(); return true;
             case PadButton.B: _closed.TrySetResult(); return true;
             default: return true; // modal while open
         }

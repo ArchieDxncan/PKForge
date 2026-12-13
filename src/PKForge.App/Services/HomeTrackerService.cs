@@ -349,6 +349,12 @@ public sealed class HomeTrackerService(
         {
             changes = HomeTracking.Changes(home, slot.Data, slot.Format, link.Baseline, link.HomeAtLink);
             homeChanges = HomeTracking.HomeChanges(home, slot.Data, slot.Format, link.HomeAtLink, link.Baseline);
+            // Changes the player discarded stay hidden while neither copy has moved on since.
+            if (link.Discarded is { } discarded)
+            {
+                if (entry is not null && discarded == HomeTracker.DiscardKey(entry.Hash, slot.Data)) changes = [];
+                else current = current with { Discarded = null };
+            }
             // A link from before HOME's own changes were followed starts following them now.
             current = current with { HomeAtLink = current.HomeAtLink ?? HomeTracking.HomeBaselineOf(home) };
         }
@@ -618,6 +624,19 @@ public sealed class HomeTrackerService(
                 HomeAtLink: HomeTracking.HomeBaselineOf(home)));
         _ = RefreshAsync(entry.Tracker);
         return added;
+    }
+
+    /// <summary>
+    /// Stops listing what the game copy did that HOME lacks, without touching either copy: it shows
+    /// again once the Pokémon is played again or HOME's copy changes. False when the copy can't be read.
+    /// </summary>
+    public async Task<bool> DiscardChangesAsync(HomeLink link, CancellationToken cancellationToken = default)
+    {
+        var entry = store.Entries().FirstOrDefault(e => e.Tracker == link.Tracker);
+        if (entry is null || await FindCopyAsync(link, cancellationToken).ConfigureAwait(false) is not { } slot) return false;
+        store.SaveLink(link with { Discarded = HomeTracker.DiscardKey(entry.Hash, slot.Data) });
+        await RefreshAsync(link.Tracker, cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     public void Confirm(HomeLink link)

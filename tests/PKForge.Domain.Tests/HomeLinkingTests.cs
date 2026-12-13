@@ -92,4 +92,14 @@ public sealed class HomeLinkingTests
         links = Resolve([Link(1, "crystal", "pidgeotto", HomeMatchKind.Manual)], [], [("crystal", "pidgeotto")]);
         Assert.Single(links);
     }
+
+    [Fact]
+    public void Discarded_changes_stay_discarded_when_the_link_follows_its_Pokemon()
+    {
+        var key = HomeTracker.DiscardKey("hash", [1, 2, 3]);
+        var links = Resolve([Link(1, "emerald", "a") with { Discarded = key }], [Link(1, "bank", "b", HomeMatchKind.Followed, 5)], [("bank", "b")]);
+        Assert.Equal(key, Assert.Single(links).Discarded);
+        Assert.NotEqual(key, HomeTracker.DiscardKey("hash", [1, 2, 4]));
+        Assert.NotEqual(key, HomeTracker.DiscardKey("other", [1, 2, 3]));
+    }
 }
