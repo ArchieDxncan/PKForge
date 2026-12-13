@@ -49,10 +49,10 @@ public static class HomeTrackerMenu
                     Detail: "Changed in game, newer in HOME, both changed, not in HOME yet."));
             if (TransferBankView.Waiting(service) is var waiting and > 0)
                 options.Add(new($"Transfer Bank ({waiting})", IconPath: "bank", Detail: "Their updated copies, by the game each goes back through."));
+            options.Add(new("Read HOME from the Switch…", IconPath: "download", Detail: "Needs sys-botbase, with HOME open."));
             options.Add(service.DumpFolderName is { } folder
                 ? new($"Import dumps ({folder})", IconPath: "import")
                 : new("Link the HOME-Live-Plugin dump folder…", IconPath: "folder"));
-            options.Add(new("Read HOME from the Switch…", IconPath: "download", Detail: "Needs sys-botbase, with HOME open."));
             if (service.DumpFolderName is not null) options.Add(new("Unlink the dump folder", IconPath: "unlink"));
             options.Add(new("How it works", IconPath: "info"));
 
