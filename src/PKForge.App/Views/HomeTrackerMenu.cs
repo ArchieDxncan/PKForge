@@ -28,7 +28,7 @@ public static class HomeTrackerMenu
             var message = entries.Count == 0
                 ? "Link a HOME-Live-Plugin dump folder, or read HOME from a Switch running sys-botbase."
                 : $"{entries.Count} Pokémon in HOME\n{linked} Pokémon in Bank & Saves";
-            var items = Items(host, status, browse: entries.Count > 0);
+            var items = Items(host, status, browse: entries.Count > 0, homeCount: entries.Count);
             var picked = await PadMenu.PickAsync(host, "HOME Live Plugin", message, [.. items.Select(i => i.Option)]);
             if (picked is not { } index) return;
             if (await items[index].Run()) return;
@@ -39,7 +39,7 @@ public static class HomeTrackerMenu
     /// The HOME menu's entries, in order: each list only while it has Pokémon. Run answers true
     /// when the menu closes behind what it opened (a box screen of its own).
     /// </summary>
-    private static List<(PadOption Option, Func<Task<bool>> Run)> Items(Grid host, Action<string> status, bool browse)
+    private static List<(PadOption Option, Func<Task<bool>> Run)> Items(Grid host, Action<string> status, bool browse, int homeCount = 0)
     {
         var service = Service;
         var statuses = service.Statuses;
@@ -53,17 +53,17 @@ public static class HomeTrackerMenu
         };
 
         if (browse)
-            Add(new("Browse HOME", IconPath: "storage"), async () =>
+            Add(new($"Browse HOME ({homeCount})", IconPath: "storage"), async () =>
             {
                 // HOME's boxes open as their own screen, the Bank's: this menu closes behind it.
                 await host.Navigation.PushAsync(StorageScreens.HomePage(IPlatformApplication.Current!.Services));
                 return true;
             });
-        if (TransferBankView.Waiting(service) > 0) Add(new("Transfer Bank", IconPath: "bank"), () => OpenTransferBankAsync(host));
-        if (service.NotInHome.Count > 0) Add(new("Not in HOME", IconPath: "ball"), List(HomeChangesTab.NotInHome));
-        if (Count(HomeLinkState.Diverged) > 0) Add(new("Conflicts", IconPath: "warning"), List(HomeChangesTab.BothChanged));
-        if (Count(HomeLinkState.HomeAhead) > 0) Add(new("Changes", IconPath: "arrow-down", Detail: "From HOME"), List(HomeChangesTab.NewerInHome));
-        if (Count(HomeLinkState.ChangedInGame) > 0) Add(new("Changes", IconPath: "arrow-up", Detail: "From Bank & Saves"), List(HomeChangesTab.ChangedInGame));
+        if (TransferBankView.Waiting(service) is var waiting and > 0) Add(new($"Transfer Bank ({waiting})", IconPath: "bank"), () => OpenTransferBankAsync(host));
+        if (service.NotInHome.Count is var missing and > 0) Add(new($"Not in HOME ({missing})", IconPath: "ball"), List(HomeChangesTab.NotInHome));
+        if (Count(HomeLinkState.Diverged) is var both and > 0) Add(new($"Conflicts ({both})", IconPath: "warning"), List(HomeChangesTab.BothChanged));
+        if (Count(HomeLinkState.HomeAhead) is var fromHome and > 0) Add(new($"Changes ({fromHome})", IconPath: "arrow-down", Detail: "From HOME"), List(HomeChangesTab.NewerInHome));
+        if (Count(HomeLinkState.ChangedInGame) is var fromGames and > 0) Add(new($"Changes ({fromGames})", IconPath: "update", Detail: "From Bank & Saves"), List(HomeChangesTab.ChangedInGame));
         Add(new("Read HOME from the Switch", IconPath: "download", Detail: "Requires CFW Switch with sys-botbase"), async () =>
         {
             await ReadSwitchAsync(host, status);
