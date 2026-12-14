@@ -24,101 +24,117 @@ public static class HomeTrackerMenu
             var service = Service;
             // HOME as it is now: Pokémon that left it are kept only for their links.
             var entries = service.Store.Entries().Where(e => e.InLatestImport).ToList();
-            var statuses = service.Statuses;
-            var changed = statuses.Count(s => s.State == HomeLinkState.ChangedInGame);
-            var homeNewer = statuses.Count(s => s.State == HomeLinkState.HomeAhead);
-            var both = statuses.Count(s => s.State == HomeLinkState.Diverged);
-            var linkedCount = statuses.Select(s => s.Link.Tracker).Distinct().Count();
-            var lastRead = entries.Count > 0 ? entries.Max(e => e.LastSeenUtc).ToLocalTime().ToString("MMM d, HH:mm") : null;
+            var linked = service.Statuses.Select(s => s.Link.Tracker).Distinct().Count();
             var message = entries.Count == 0
                 ? "Link a HOME-Live-Plugin dump folder, or read HOME from a Switch running sys-botbase."
-                : $"{entries.Count} Pokémon · read {lastRead} · {linkedCount} in your games" +
-                  (changed + homeNewer + both > 0
-                      ? $"\n{changed + homeNewer + both} need a look."
-                      : "");
+                : $"{entries.Count} Pokémon in HOME\n{linked} Pokémon in Bank & Saves";
+            var items = Items(host, status, browse: entries.Count > 0);
+            var picked = await PadMenu.PickAsync(host, "HOME Live Plugin", message, [.. items.Select(i => i.Option)]);
+            if (picked is not { } index) return;
+            if (await items[index].Run()) return;
+        }
+    }
 
-            var options = new List<PadOption>();
-            if (entries.Count > 0)
-            {
-                options.Add(new($"Browse HOME ({entries.Count})", IconPath: "storage"));
-                options.Add(new("Check games now", IconPath: "refresh"));
-            }
-            var missing = service.NotInHome.Count;
-            if (changed + homeNewer + both + missing > 0)
-                options.Add(new($"Changes ({changed + homeNewer + both + missing})", IconPath: "update",
-                    Detail: "Changed in game, newer in HOME, both changed, not in HOME yet."));
-            if (TransferBankView.Waiting(service) is var waiting and > 0)
-                options.Add(new($"Transfer Bank ({waiting})", IconPath: "bank", Detail: "Their updated copies, by the game each goes back through."));
-            options.Add(new("Read HOME from the Switch…", IconPath: "download", Detail: "Needs sys-botbase, with HOME open."));
-            options.Add(service.DumpFolderName is { } folder
-                ? new($"Import dumps ({folder})", IconPath: "import")
-                : new("Link the HOME-Live-Plugin dump folder…", IconPath: "folder"));
-            if (service.DumpFolderName is not null) options.Add(new("Unlink the dump folder", IconPath: "unlink"));
-            options.Add(new("How it works", IconPath: "info"));
+    /// <summary>
+    /// The HOME menu's entries, in order: each list only while it has Pokémon. Run answers true
+    /// when the menu closes behind what it opened (a box screen of its own).
+    /// </summary>
+    private static List<(PadOption Option, Func<Task<bool>> Run)> Items(Grid host, Action<string> status, bool browse)
+    {
+        var service = Service;
+        var statuses = service.Statuses;
+        int Count(HomeLinkState state) => statuses.Count(s => s.State == state);
+        var items = new List<(PadOption, Func<Task<bool>>)>();
+        void Add(PadOption option, Func<Task<bool>> run) => items.Add((option, run));
+        Func<Task<bool>> List(HomeChangesTab tab) => async () =>
+        {
+            await HomeChangesScreen.ShowAsync(host, tab, status);
+            return false;
+        };
 
-            var choice = await PadMenu.ShowAsync(host, "HOME Live Plugin", message, [.. options]);
-            if (choice is null) return;
-            if (choice.StartsWith("Changes", StringComparison.Ordinal)) await ChangesAsync(host, status);
-            else if (choice.StartsWith("Transfer Bank", StringComparison.Ordinal))
-            {
-                if (await OpenTransferBankAsync(host)) return;
-            }
-            else if (choice.StartsWith("Browse HOME", StringComparison.Ordinal))
+        if (browse)
+            Add(new("Browse HOME", IconPath: "storage"), async () =>
             {
                 // HOME's boxes open as their own screen, the Bank's: this menu closes behind it.
                 await host.Navigation.PushAsync(StorageScreens.HomePage(IPlatformApplication.Current!.Services));
-                return;
-            }
-            else if (choice == "Check games now") await CheckAsync(host, status);
-            else if (choice.StartsWith("Import dumps", StringComparison.Ordinal)) await ImportAsync(host, status);
-            else if (choice == "Link the HOME-Live-Plugin dump folder…")
+                return true;
+            });
+        if (TransferBankView.Waiting(service) > 0) Add(new("Transfer Bank", IconPath: "bank"), () => OpenTransferBankAsync(host));
+        if (service.NotInHome.Count > 0) Add(new("Not in HOME", IconPath: "ball"), List(HomeChangesTab.NotInHome));
+        if (Count(HomeLinkState.Diverged) > 0) Add(new("Conflicts", IconPath: "warning"), List(HomeChangesTab.BothChanged));
+        if (Count(HomeLinkState.HomeAhead) > 0) Add(new("Changes", IconPath: "arrow-down", Detail: "From HOME"), List(HomeChangesTab.NewerInHome));
+        if (Count(HomeLinkState.ChangedInGame) > 0) Add(new("Changes", IconPath: "arrow-up", Detail: "From Bank & Saves"), List(HomeChangesTab.ChangedInGame));
+        Add(new("Read HOME from the Switch", IconPath: "download", Detail: "Requires CFW Switch with sys-botbase"), async () =>
+        {
+            await ReadSwitchAsync(host, status);
+            return false;
+        });
+        Add(new("Link HOME-Live-Plugin dump", IconPath: "folder"), async () =>
+        {
+            await DumpAsync(host, status);
+            return false;
+        });
+        if (browse)
+            Add(new("Check games now", IconPath: "refresh"), async () =>
             {
-                if (await service.LinkDumpFolderAsync()) await ImportAsync(host, status);
-            }
-            else if (choice == "Read HOME from the Switch…") await ReadSwitchAsync(host, status);
-            else if (choice == "Unlink the dump folder") service.UnlinkDumpFolder();
-            else if (choice == "How it works") await PadMenu.ShowAsync(host, "HOME Live Plugin", Explanation, "OK");
+                await CheckAsync(host, status);
+                return false;
+            });
+        Add(new("How it works", IconPath: "info"), async () =>
+        {
+            await PadMenu.ShowAsync(host, "HOME Live Plugin", Explanation, "OK");
+            return false;
+        });
+        return items;
+    }
+
+    /// <summary>The dump folder: link one, or, once one is linked, import from it, pick another or unlink it.</summary>
+    private static async Task DumpAsync(Grid host, Action<string> status)
+    {
+        var service = Service;
+        if (service.DumpFolderName is not { } folder)
+        {
+            if (await service.LinkDumpFolderAsync()) await ImportAsync(host, status);
+            return;
         }
+        var choice = await PadMenu.ShowAsync(host, "HOME-Live-Plugin dump", $"Linked: {folder}",
+            new PadOption("Import dumps", IconPath: "import"),
+            new PadOption("Link another folder…", IconPath: "folder"),
+            new PadOption("Unlink the dump folder", IconPath: "unlink"));
+        if (choice == "Import dumps") await ImportAsync(host, status);
+        else if (choice == "Link another folder…")
+        {
+            if (await service.LinkDumpFolderAsync()) await ImportAsync(host, status);
+        }
+        else if (choice == "Unlink the dump folder") service.UnlinkDumpFolder();
     }
 
     private const string Explanation =
         "PKForge keeps a copy of your HOME to compare with your games. It never writes to HOME.\n\n" +
         "A HOME Pokémon you copy into a game stays linked to it, and HOME Pokémon already in your games are found on their own. Gen 1–2 matches are yours to confirm.\n\n" +
-        "Changed in game: the game's copy has moved on. Newer in HOME: HOME's has, and the game's copy can be updated from it. Changed on both sides: you pick which to keep.\n\n" +
+        "Changes from HOME: HOME's copy has moved on, and the game's copy can be updated from it. Changes from Bank & Saves: the game's copy has moved on. Conflicts: both have, and you pick which to keep. Not in HOME: Pokémon in your games HOME doesn't have.\n\n" +
         "For a Switch game, PKForge can also build an updated copy to deposit into HOME. It isn't an official transfer, so HOME may refuse it.\n\n" +
-        "Transfer Bank: every Changed in game Pokémon's updated copy at once, in the Switch game it goes back to HOME through (the game it was played in when that is one). Z-A only takes Pokémon HOME holds as Z-A ones, Let's Go only Let's Go ones.";
-
-    // ── Lists ────────────────────────────────────────────────────────────────
+        "Transfer Bank: every updated copy for HOME at once, in the Switch game it goes back to HOME through (the game it was played in when that is one). Z-A only takes Pokémon HOME holds as Z-A ones, Let's Go only Let's Go ones.";
 
     // ── Entry points for HOME's box screens (PairedBoxPage, and the classic BankPage.ForHome) ──
 
-    /// <summary>The HOME box screen's X: every HOME tool and list in one menu.</summary>
+    /// <summary>The HOME box screen's X: the HOME menu's entries, but for Browse HOME (it is open).</summary>
     internal static async Task ToolsAsync(Grid host, Action<string> status)
     {
-        var service = Service;
-        var statuses = service.Statuses;
-        var options = new List<PadOption>
-        {
-            new("Check games now", IconPath: "refresh"),
-            new("Changes", IconPath: "update", Detail: $"{HomeTracker.NeedingAttention(statuses) + service.NotInHome.Count} to look at."),
-            new("Transfer Bank", IconPath: "bank", Detail: $"{TransferBankView.Waiting(Service)} updated copies to send to HOME."),
-            new("Read HOME from the Switch…", IconPath: "download"),
-            service.DumpFolderName is { } folder ? new($"Import dumps ({folder})", IconPath: "import") : new("Link the HOME-Live-Plugin dump folder…", IconPath: "folder"),
-            new("How it works", IconPath: "info"),
-        };
-        var choice = await PadMenu.ShowAsync(host, "HOME Live Plugin", null, [.. options]);
-        if (choice is null) return;
-        if (choice == "Changes") await ChangesAsync(host, status);
-        else if (choice == "Transfer Bank") await OpenTransferBankAsync(host);
-        else if (choice == "Check games now") await CheckAsync(host, status);
-        else if (choice == "Read HOME from the Switch…") await ReadSwitchAsync(host, status);
-        else if (choice.StartsWith("Import dumps", StringComparison.Ordinal) || choice == "Link the HOME-Live-Plugin dump folder…") await ImportOrLinkAsync(host, status);
-        else if (choice == "How it works") await PadMenu.ShowAsync(host, "HOME Live Plugin", Explanation, "OK");
+        var items = Items(host, status, browse: false);
+        if (Service.Store.Entries().Any(e => e.InLatestImport))
+            items.Insert(items.FindIndex(i => i.Option.Label == "How it works"), (new PadOption("Check games now", IconPath: "refresh"), async () =>
+            {
+                await CheckAsync(host, status);
+                return false;
+            }));
+        if (await PadMenu.PickAsync(host, "HOME Live Plugin", null, [.. items.Select(i => i.Option)]) is { } index)
+            await items[index].Run();
     }
 
-    /// <summary>The changes screen, on the first list with Pokémon in it.</summary>
-    internal static Task ChangesAsync(Grid host, Action<string> status) =>
-        HomeChangesScreen.ShowAsync(host, HomeChangesTab.ChangedInGame, status);
+    /// <summary>A change list, on its own screen.</summary>
+    internal static Task ChangesAsync(Grid host, HomeChangesTab tab, Action<string> status) =>
+        HomeChangesScreen.ShowAsync(host, tab, status);
 
     internal static async Task ImportOrLinkAsync(Grid host, Action<string> status)
     {

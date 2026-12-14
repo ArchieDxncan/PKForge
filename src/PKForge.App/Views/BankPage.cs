@@ -139,7 +139,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         {
             // HOME's own tools: where to go, and the ways HOME is read and checked.
             tools.Add(Tool("Boxes", () => _ = JumpToHomeBoxAsync()), 0, 0);
-            tools.Add(Tool("Changes", () => _ = RunHomeAsync(HomeTrackerMenu.ChangesAsync)), 1, 0);
+            tools.Add(Tool("Menu", () => _ = RunHomeAsync(HomeTrackerMenu.ToolsAsync)), 1, 0);
             tools.Add(Tool("Check games", () => _ = RunHomeAsync(HomeTrackerMenu.CheckAsync)), 2, 0);
             tools.Add(Tool("Read HOME", () => _ = RunHomeAsync(HomeTrackerMenu.ReadSwitchAsync)), 3, 0);
             tools.Add(Tool("Dumps", () => _ = RunHomeAsync(HomeTrackerMenu.ImportOrLinkAsync)), 4, 0);

@@ -26,6 +26,7 @@ public sealed class PadMenu : IPadHandler, IPadSoundChooser
     static PadMenu() => ColorTheme.Changed += () => { lock (Icons) Icons.Clear(); };
 
     private readonly TaskCompletionSource<string?> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int? _picked;
     private readonly PadOption[] _options;
     private readonly PadMenuLine[] _lines;
     private readonly string _title;
@@ -56,6 +57,14 @@ public sealed class PadMenu : IPadHandler, IPadSoundChooser
     /// again after a toggle keeps the player's place.</summary>
     public static Task<string?> ShowAtAsync(Grid host, string title, string? message, int start, params PadOption[] options) =>
         new PadMenu(host, title, message, options, start)._result.Task;
+
+    /// <summary>The rich menu answering with the chosen option's position, or null: for menus where
+    /// two options share a label.</summary>
+    public static async Task<int?> PickAsync(Grid host, string title, string? message, params PadOption[] options)
+    {
+        var menu = new PadMenu(host, title, message, options);
+        return await menu._result.Task is null ? null : menu._picked;
+    }
 
     /// <summary>Two-option confirm box; true when the user picks <paramref name="confirmLabel"/>.</summary>
     public static async Task<bool> ConfirmAsync(Grid host, string title, string? message, string confirmLabel = "OK")
@@ -233,7 +242,9 @@ public sealed class PadMenu : IPadHandler, IPadSoundChooser
 
     private void Choose()
     {
-        if (_options.Length > 0) Close(_options[_index].Label);
+        if (_options.Length == 0) return;
+        _picked = _index;
+        Close(_options[_index].Label);
     }
 
     private void Close(string? result)

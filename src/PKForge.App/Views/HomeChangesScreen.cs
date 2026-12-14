@@ -12,9 +12,9 @@ namespace PKForge.App.Views;
 public enum HomeChangesTab { ChangedInGame, NewerInHome, BothChanged, NotInHome }
 
 /// <summary>
-/// HOME's changes as one screen: a tab per list, a chip per game in it, that game's Pokémon as
-/// cards, and the chosen one's changes beside them with what can be done about it. L/R pick the
-/// list, ZL/ZR the game, the d-pad a card; A (or a tap) goes into the panel on the right
+/// One of HOME's change lists as a screen: the games in it, that game's Pokémon as cards, and the
+/// chosen one's changes beside them with what can be done about it. L/R (or ZL/ZR) pick the game,
+/// the d-pad a card; A (or a tap) goes into the panel on the right
 /// (up/down its buttons, A presses one, B or left comes back), B closes.
 /// </summary>
 public sealed class HomeChangesScreen : IPadHandler
@@ -28,13 +28,14 @@ public sealed class HomeChangesScreen : IPadHandler
     /// <summary>One card: a link in a state, or a game Pokémon not in HOME.</summary>
     private sealed record Card(string Name, int Species, int Form, bool Shiny, int Level, string Game, HomeLinkStatus? Status, HomeMissing? Missing, HomeEntryInfo? Entry);
 
-    private static readonly (HomeChangesTab Tab, string Label)[] Tabs =
-    [
-        (HomeChangesTab.ChangedInGame, "Changed in game"),
-        (HomeChangesTab.NewerInHome, "Newer in HOME"),
-        (HomeChangesTab.BothChanged, "Both changed"),
-        (HomeChangesTab.NotInHome, "Not in HOME yet"),
-    ];
+    /// <summary>Each list's own title, as the HOME menu names it.</summary>
+    internal static string TitleOf(HomeChangesTab tab) => tab switch
+    {
+        HomeChangesTab.ChangedInGame => "Changes from Bank & Saves",
+        HomeChangesTab.NewerInHome => "Changes from HOME",
+        HomeChangesTab.BothChanged => "Conflicts",
+        _ => "Not in HOME",
+    };
 
     private readonly Grid _host;
     private readonly Action<string> _status;
@@ -43,7 +44,6 @@ public sealed class HomeChangesScreen : IPadHandler
     private readonly SKCanvasView _canvas = new() { EnableTouchEvents = true };
     private readonly ScrollView _scroll;
     private readonly ScrollView _detailScroll;
-    private readonly HorizontalStackLayout _tabBar = new() { Spacing = 6 };
     private readonly VerticalStackLayout _gameList = new() { Spacing = 2 };
     private readonly VerticalStackLayout _detailHead = new() { Spacing = 2 };
     private readonly VerticalStackLayout _detail = new() { Spacing = 4 };
@@ -63,7 +63,7 @@ public sealed class HomeChangesScreen : IPadHandler
     private int _action;
     private bool _busy;
 
-    /// <summary>Opens on <paramref name="tab"/> (the first one with Pokémon when it has none) until B.</summary>
+    /// <summary>Opens one list, <paramref name="tab"/>, until B.</summary>
     public static async Task ShowAsync(Grid host, HomeChangesTab tab, Action<string> status)
     {
         var screen = new HomeChangesScreen(host, tab, status);
@@ -113,21 +113,19 @@ public sealed class HomeChangesScreen : IPadHandler
         };
         Grid.SetColumn(cards, 1);
         Grid.SetColumn(detail, 2);
-        var tabs = new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = _tabBar };
         var footer = DsChrome.Footer(
-            ("LR", "List", () => OnPadButton(PadButton.R)),
-            ("ZL ZR", "Game", () => OnPadButton(PadButton.ZR)),
+            ("LR", "Game", () => OnPadButton(PadButton.R)),
             ("A", "Choose", () => OnPadButton(PadButton.A)),
             ("B", "Back", () => OnPadButton(PadButton.B)));
         var screen = new Grid
         {
             Padding = new Thickness(14, 12, 14, 0),
             RowSpacing = 8,
-            RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)],
-            Children = { Kit.HeaderBar("HOME changes"), Below(tabs, 1), Below(body, 2), Below(footer, 3) },
+            RowDefinitions = [new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)],
+            Children = { Kit.HeaderBar(TitleOf(tab)), Below(body, 1), Below(footer, 2) },
         };
         _overlay = Kit.AttachOverlay(host, new Grid { Children = { DsChrome.GridBackground(), screen } });
-        _tab = Load(tab).Count > 0 ? tab : Tabs.Select(t => t.Tab).FirstOrDefault(t => Load(t).Count > 0, tab);
+        _tab = tab;
         Reload();
     }
 
@@ -191,24 +189,8 @@ public sealed class HomeChangesScreen : IPadHandler
         _canvas.InvalidateSurface();
     }
 
-    private static Border Chip(string text, bool active, Action tapped)
-    {
-        var chip = Kit.Tab(text, active);
-        var tap = new TapGestureRecognizer();
-        tap.Tapped += (_, _) => tapped();
-        chip.GestureRecognizers.Add(tap);
-        return chip;
-    }
-
     private void BuildBars()
     {
-        _tabBar.Children.Clear();
-        foreach (var (tab, label) in Tabs)
-        {
-            var count = tab == _tab ? _all.Count : Load(tab).Count;
-            if (count == 0 && tab != _tab) continue;
-            _tabBar.Children.Add(Chip($"{label} ({count})", tab == _tab, () => SwitchTo(tab)));
-        }
         _gameList.Children.Clear();
         var games = Games();
         for (var i = 0; i < games.Count; i++)
@@ -235,14 +217,6 @@ public sealed class HomeChangesScreen : IPadHandler
         if (games.Count == 0) _gameList.Children.Add(Kit.Caption("None"));
     }
 
-    private void SwitchTo(HomeChangesTab tab)
-    {
-        if (_busy || tab == _tab) return;
-        _tab = tab;
-        _game = null;
-        ResetCursor();
-    }
-
     private void PickGame(string game)
     {
         if (_busy || game == _game) return;
@@ -257,13 +231,6 @@ public sealed class HomeChangesScreen : IPadHandler
         _inPanel = false;
         Reload();
         _ = _scroll.ScrollToAsync(0, 0, false);
-    }
-
-    /// <summary>The tabs with Pokémon (and the open one), for L/R.</summary>
-    private void StepTab(int direction)
-    {
-        var shown = Tabs.Select(t => t.Tab).Where(t => t == _tab || Load(t).Count > 0).ToList();
-        SwitchTo(shown[(shown.IndexOf(_tab) + direction + shown.Count) % shown.Count]);
     }
 
     private void StepGame(int direction)
@@ -653,10 +620,8 @@ public sealed class HomeChangesScreen : IPadHandler
         }
         switch (button)
         {
-            case PadButton.L: StepTab(-1); return true;
-            case PadButton.R: StepTab(1); return true;
-            case PadButton.ZL: StepGame(-1); return true;
-            case PadButton.ZR: StepGame(1); return true;
+            case PadButton.L or PadButton.ZL: StepGame(-1); return true;
+            case PadButton.R or PadButton.ZR: StepGame(1); return true;
             case PadButton.Left: Select(_selected - 1); return true;
             case PadButton.Right:
                 // Past the end of a row, right goes into the panel.
