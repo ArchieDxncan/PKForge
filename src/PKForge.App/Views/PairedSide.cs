@@ -98,23 +98,23 @@ internal sealed class HomeSide(HomeBankView home, IGameDataService data, ISaveEn
     public override void Refresh() => home.Reload();
 }
 
-/// <summary>The Transfer Bank, read only: <see cref="TransferBankView"/>'s boxes, one game's per box.</summary>
+/// <summary>Read-only boxes beside the Bank: the Transfer Bank (<see cref="TransferBankView"/>) or Not in HOME (<see cref="NotInHomeView"/>), one game's per box.</summary>
 internal sealed class TransferSide(IBankService source, IGameDataService data, ISaveEngine engine, IMonSummaryService summaries)
     : BankSide(source, data, engine, summaries)
 {
     /// <summary>What the boxes hold: the Transfer Bank's updated copies, or the Pokémon not in HOME.</summary>
-    public IBankService Source => source;
-    public TransferBankView? Updates => source as TransferBankView;
-    public NotInHomeView? Missing => source as NotInHomeView;
+    public IBankService Source => Bank;
+    public TransferBankView? Updates => Bank as TransferBankView;
+    public NotInHomeView? Missing => Bank as NotInHomeView;
     public override PairedSideKind Kind => PairedSideKind.Transfer;
-    public override string Title => source is NotInHomeView ? "Not in HOME" : "Transfer Bank";
-    public override string BoxName(int box) => source switch
+    public override string Title => Bank is NotInHomeView ? "Not in HOME" : "Transfer Bank";
+    public override string BoxName(int box) => Bank switch
     {
         TransferBankView updates => updates.BoxName(box),
         NotInHomeView missing => missing.BoxName(box),
         _ => $"Box {box + 1}",
     };
-    public override string CountText => source is NotInHomeView ? $"{source.Count} not in HOME" : $"{source.Count} to send to HOME";
+    public override string CountText => Bank is NotInHomeView ? $"{Bank.Count} not in HOME" : $"{Bank.Count} to send to HOME";
     public override bool ReadOnly => true;
 }
 
