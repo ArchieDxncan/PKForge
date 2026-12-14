@@ -87,8 +87,13 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             services.GetRequiredService<IGameDataService>(), services.GetRequiredService<ISaveEngine>(), services.GetRequiredService<IMonSummaryService>()));
 
     /// <summary>The Transfer Bank (built already: the HOME menu builds it behind its loading screen) beside the Bank.</summary>
-    public static PairedBoxPage ForTransferBank(IServiceProvider services, TransferBankView transfer) =>
-        new(services, new TransferSide(transfer, services.GetRequiredService<IGameDataService>(),
+    public static PairedBoxPage ForTransferBank(IServiceProvider services, TransferBankView transfer) => ForReadOnly(services, transfer);
+
+    /// <summary>The Bank beside the Pokémon not in HOME, by game.</summary>
+    public static PairedBoxPage ForNotInHome(IServiceProvider services, NotInHomeView missing) => ForReadOnly(services, missing);
+
+    private static PairedBoxPage ForReadOnly(IServiceProvider services, IBankService source) =>
+        new(services, new TransferSide(source, services.GetRequiredService<IGameDataService>(),
             services.GetRequiredService<ISaveEngine>(), services.GetRequiredService<IMonSummaryService>()));
 
     /// <summary>The document of the game last opened here.</summary>
@@ -788,7 +793,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                 for (var i = 0; i < held.Slots.Count; i++)
                     if (transfer.Entry(held.Box, held.Slots[i]) is { } entry)
                         said = CopyTransferToBank(transfer, entry, toBox, landing[i]);
-                return held.Slots.Count == 1 ? said : $"{held.Slots.Count} copies put in the Bank (the Transfer Bank keeps them).";
+                return held.Slots.Count == 1 ? said : $"{held.Slots.Count} copies put in the Bank ({transfer.Title} keeps them).";
             }
             case PairedRoute.HomeToBank:
             {
@@ -814,13 +819,16 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         }
     }
 
-    /// <summary>A Transfer Bank copy into a Bank slot: the copy is new data, so Hardcore mode's no-duplicates rule applies.</summary>
+    /// <summary>A copy from the Transfer Bank or Not in HOME into a Bank slot: the copy is new data,
+    /// so Hardcore mode's no-duplicates rule applies.</summary>
     private string CopyTransferToBank(TransferSide transfer, BankEntry entry, int toBox, int toSlot)
     {
         if (HardcoreMode.Blocks(SaveAction.Duplicate, out var reason)) return reason;
-        var added = _bank.Bank.Add(transfer.View.GetData(entry.Id), entry.Info);
+        var added = _bank.Bank.Add(transfer.Source.GetData(entry.Id), entry.Info);
         if (added.Box != toBox || added.Slot != toSlot) _bank.Bank.Move(added.Id, toBox, toSlot);
-        return $"{entry.Info.Nickname} copied to the Bank (the Transfer Bank keeps it).";
+        return transfer.Missing is not null
+            ? $"{entry.Info.Nickname} copied to the Bank (its game keeps it)."
+            : $"{entry.Info.Nickname} copied to the Bank (the Transfer Bank keeps it).";
     }
 
     /// <summary>Game → Bank (<paramref name="source"/> in grid slots): the Bank holds the copies
@@ -942,7 +950,13 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         };
         if (side.Kind == PairedSideKind.Game) options.Add(new("Edit…", IconPath: "editor", Detail: "In the game's full editor."));
         var transferEntry = side is TransferSide transferSide ? transferSide.Entry(box, slot) : null;
-        if (transferEntry is not null)
+        if (transferEntry is not null && side is TransferSide { Missing: not null })
+        {
+            options.Add(new("Copy it to the Bank", IconPath: "bank", Detail: "Its game keeps it."));
+            options.Add(new("Export the .pk file", IconPath: "export", Detail: "Share it as a file."));
+            options.Add(new("Hide it", IconPath: "hide", Detail: "It isn't meant for HOME: it leaves this list."));
+        }
+        else if (transferEntry is not null)
         {
             options.Add(new("Send to a game…", IconPath: "send", Detail: "Into a save of its game, to deposit into HOME."));
             options.Add(new("Copy it to the Bank", IconPath: "bank", Detail: "The Transfer Bank keeps it."));
@@ -1000,11 +1014,16 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             case "HOME actions…" when side is HomeSide home && home.View.TrackerOf(home.Entry(box, slot)!.Id) is { } tracker:
                 await HomeTrackerMenu.OpenTrackerAsync(_hostGrid, tracker, Say);
                 break;
-            case "HOME actions…" when side is TransferSide transferHome && transferEntry is not null && transferHome.View.TrackerOf(transferEntry.Id) is { } transferTracker:
+            case "HOME actions…" when side is TransferSide { Updates: { } transferHome } && transferEntry is not null && transferHome.TrackerOf(transferEntry.Id) is { } transferTracker:
                 await HomeTrackerMenu.OpenTrackerAsync(_hostGrid, transferTracker, Say);
                 break;
-            case "Send to a game…" when side is TransferSide sending && transferEntry is not null && sending.View.ItemOf(transferEntry.Id) is { } item:
-                if (await HomeTrackerMenu.SendTransferAsync(_hostGrid, item, Say)) sending.View.Drop(item.Tracker);
+            case "Send to a game…" when side is TransferSide { Updates: { } sending } && transferEntry is not null && sending.ItemOf(transferEntry.Id) is { } item:
+                if (await HomeTrackerMenu.SendTransferAsync(_hostGrid, item, Say)) sending.Drop(item.Tracker);
+                break;
+            case "Hide it" when side is TransferSide { Missing: { } hiding } && transferEntry is not null && hiding.MissingOf(transferEntry.Id) is { } leaving:
+                _services.GetRequiredService<HomeTrackerService>().LeaveOut(leaving);
+                hiding.Drop(transferEntry.Id);
+                Say($"{transferEntry.Info.Nickname} is off the Not in HOME list.");
                 break;
             case "Copy it to the Bank" when side is TransferSide copying && transferEntry is not null:
             {
@@ -1015,7 +1034,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                 break;
             }
             case "Export the .pk file" when side is TransferSide exporting && transferEntry is not null:
-                await ShareFileAsync(exporting.View.GetData(transferEntry.Id),
+                await ShareFileAsync(exporting.Source.GetData(transferEntry.Id),
                     $"{transferEntry.Info.Species:000} - {transferEntry.Info.Nickname}{BankEntryFiles.ExtensionFor(transferEntry.Info)}");
                 break;
             case "Release":

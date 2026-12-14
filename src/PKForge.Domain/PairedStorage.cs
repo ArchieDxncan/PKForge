@@ -236,7 +236,7 @@ public static class PairedStorage
     public static string? Refusal(PairedSideKind from, PairedSideKind to) => (from, to) switch
     {
         (_, PairedSideKind.Home) => "HOME is read only: nothing can be put into it from here.",
-        (_, PairedSideKind.Transfer) => "The Transfer Bank is read only: it fills itself from what changed in your games.",
+        (_, PairedSideKind.Transfer) => "These boxes are read only: they fill themselves from HOME's last check.",
         (_, PairedSideKind.Empty) or (PairedSideKind.Empty, _) => "Choose a game for that side first.",
         _ => Route(from, to) == PairedRoute.Refused ? "That cannot be moved there." : null,
     };

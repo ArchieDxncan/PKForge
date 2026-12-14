@@ -684,10 +684,15 @@ public sealed class HomeTrackerService(
     /// (the Bank read in place), so many links cost no more than the saves behind them. A copy not in
     /// its save any more is left out.
     /// </summary>
+    public Task<IReadOnlyDictionary<(string Document, string Soul), HomeGameSlot>> ReadCopiesAsync(
+        IEnumerable<HomeLink> links, IProgress<HomeProgress>? progress = null, CancellationToken cancellationToken = default) =>
+        ReadCopiesAsync(links.Select(l => (l.DocumentId, l.Soul)), progress, cancellationToken);
+
+    /// <summary>The Pokémon with these identities in these saves (or the Bank), each save opened once.</summary>
     public async Task<IReadOnlyDictionary<(string Document, string Soul), HomeGameSlot>> ReadCopiesAsync(
-        IEnumerable<HomeLink> links, IProgress<HomeProgress>? progress = null, CancellationToken cancellationToken = default)
+        IEnumerable<(string DocumentId, string Soul)> pokemon, IProgress<HomeProgress>? progress = null, CancellationToken cancellationToken = default)
     {
-        var wanted = links.Select(l => (l.DocumentId, l.Soul)).ToHashSet();
+        var wanted = pokemon.ToHashSet();
         var documents = wanted.Select(w => w.DocumentId).ToHashSet();
         var found = new Dictionary<(string, string), HomeGameSlot>();
         var games = Games().Where(s => documents.Contains(s.DocumentId)).ToList();
@@ -707,7 +712,7 @@ public sealed class HomeTrackerService(
             }
             catch (Exception error) when (error is not OperationCanceledException)
             {
-                AppLog.Warn("home", $"{save.GameLabel} could not be read for the Transfer Bank: {error.Message}");
+                AppLog.Warn("home", $"{save.GameLabel} could not be read for HOME's boxes: {error.Message}");
             }
         }
         if (documents.Contains(HomeLink.BankDocument))

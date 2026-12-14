@@ -59,8 +59,8 @@ public static class HomeTrackerMenu
                 await host.Navigation.PushAsync(StorageScreens.HomePage(IPlatformApplication.Current!.Services));
                 return true;
             });
-        if (TransferBankView.Waiting(service) is var waiting and > 0) Add(new($"Transfer Bank ({waiting})", IconPath: "bank"), () => OpenTransferBankAsync(host));
-        if (service.NotInHome.Count is var missing and > 0) Add(new($"Not in HOME ({missing})", IconPath: "ball"), List(HomeChangesTab.NotInHome));
+        if (TransferBankView.Waiting(service) is var waiting and > 0) Add(new($"Transfer Bank ({waiting})", IconPath: "bank", Detail: "Updated HOME Pokémon ready to reimport"), () => OpenTransferBankAsync(host));
+        if (service.NotInHome.Count is var missing and > 0) Add(new($"Not in HOME ({missing})", IconPath: "ball"), () => OpenNotInHomeAsync(host));
         if (Count(HomeLinkState.Diverged) is var both and > 0) Add(new($"Conflicts ({both})", IconPath: "warning"), List(HomeChangesTab.BothChanged));
         if (Count(HomeLinkState.HomeAhead) is var fromHome and > 0) Add(new($"Changes ({fromHome})", IconPath: "arrow-down", Detail: "From HOME"), List(HomeChangesTab.NewerInHome));
         if (Count(HomeLinkState.ChangedInGame) is var fromGames and > 0) Add(new($"Changes ({fromGames})", IconPath: "update", Detail: "From Bank & Saves"), List(HomeChangesTab.ChangedInGame));
@@ -354,6 +354,26 @@ public static class HomeTrackerMenu
     }
 
     /// <summary>Builds the Transfer Bank behind a loading screen and opens it beside the Bank. True when it opened.</summary>
+    /// <summary>Not in HOME's boxes, beside the Bank: read from the saves first. True when they opened.</summary>
+    internal static async Task<bool> OpenNotInHomeAsync(Grid host)
+    {
+        var services = IPlatformApplication.Current!.Services;
+        var view = new NotInHomeView(Service, services.GetRequiredService<ISaveEngine>());
+        var overlay = LoadingOverlay.Show(host, "Finding the Pokémon not in HOME");
+        try { await view.ReloadAsync(Reporting(overlay), overlay.Cancellation.Token); }
+        catch (OperationCanceledException) { return false; }
+        finally { overlay.Close(); }
+        if (view.Count == 0)
+        {
+            await PadMenu.ShowAsync(host, "Not in HOME", view.Gone > 0
+                ? "They have moved since HOME was last checked: check your games again."
+                : "Every Pokémon in your games is in HOME.", "OK");
+            return false;
+        }
+        await host.Navigation.PushAsync(PairedBoxPage.ForNotInHome(services, view));
+        return true;
+    }
+
     internal static async Task<bool> OpenTransferBankAsync(Grid host)
     {
         var services = IPlatformApplication.Current!.Services;
