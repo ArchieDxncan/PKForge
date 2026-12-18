@@ -1219,6 +1219,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                 options.Add(new("Copy to the PokeLDN bank", IconPath: "copy", Detail: "To offer it in a trade. The Bank keeps it."));
             if (bankEntry is not null && Pokeldn.Available && !_bank.Bank.LockedBoxes.Contains(bankEntry.Box))
                 options.Add(new("Trade…", IconPath: "trade", Detail: "With a Switch game. What comes back takes its slot."));
+            if (session is not null && TradeFlow.GameOfSave(session) is { } saveGame)
+                options.Add(new("Trade…", IconPath: "trade",
+                    Detail: $"With {saveGame.Game.Name} on your Switch, through pokeldn. What comes back takes its slot."));
             options.Add(new("More options…", IconPath: session is not null ? "game" : "bank",
                 Detail: session is not null ? "The game's box screen, on this Pokémon's full menu." : "The Bank's own screen, on this Pokémon's full menu."));
         }
@@ -1253,6 +1256,11 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             case "Trade…" when bankEntry is not null:
                 if (await TradeFlow.FromBankAsync(_hostGrid, _bank.Bank, [bankEntry]) is { } tradedOverLan)
                     Say(tradedOverLan);
+                break;
+            case "Trade…" when session is not null:
+                if (await TradeFlow.FromSaveSlotAsync(_hostGrid, Game, session,
+                        _services.GetService<ISaveSessionService>()?.Current?.Document.DocumentId, gameBox, gameSlot, name) is { } tradedFromSave)
+                    Say(tradedFromSave);
                 break;
             case "Send to a game…" when side is TransferSide { Updates: { } sending } && transferEntry is not null && sending.ItemOf(transferEntry.Id) is { } item:
                 if (await HomeTrackerMenu.SendTransferAsync(_hostGrid, item, Say)) sending.Drop(item.Tracker);

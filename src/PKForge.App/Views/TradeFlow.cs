@@ -1,4 +1,5 @@
 using PKForge.App.Services;
+using PKForge.App.ViewModels;
 using PKForge.Domain;
 using PKForge.Engine;
 using PKForge.Engine.Home;
@@ -78,6 +79,49 @@ internal static class TradeFlow
                 var got = await File.ReadAllBytesAsync(path);
                 return await settle(got, Path.GetExtension(path).TrimStart('.').ToUpperInvariant());
             });
+
+    /// <summary>The Switch game an open save trades as through pokeldn (Windows, with pokeldn downloaded), or null.</summary>
+    internal static (TradeGame Game, bool LeafGreen)? GameOfSave(ISaveEngineSession? session) =>
+        Pokeldn.Available && session is not null ? TradeGames.ForSave(session.Snapshot.Format, session.GameNames) : null;
+
+    /// <summary>
+    /// Trades a save's Pokémon (<paramref name="box"/>, <paramref name="slot"/>) with the same game on the Switch: what
+    /// comes back takes its slot, in one safe write; when it can't go in the save, it goes into the Bank and the slot
+    /// empties. A locked Pokémon stays. Returns the status line, or null when nothing was tried.
+    /// </summary>
+    internal static async Task<string?> FromSaveSlotAsync(Grid host, BoxBrowserViewModel save, ISaveEngineSession session, string? documentId,
+        int box, int slot, string nickname)
+    {
+        if (GameOfSave(session) is not { } trading) return null;
+        if (HardcoreMode.Blocks(SaveAction.Move, out var blocked)) return blocked;
+        var services = IPlatformApplication.Current?.Services;
+        if (services?.GetService<IBankService>() is not { } bank || services.GetService<ISaveEngine>() is not { } engine) return null;
+        if (documentId is not null && services.GetService<ProtectionStore>() is { } protection
+            && !protection.CanRelease(documentId, box, slot, session.GetRngInfo(box, slot).Pid))
+            return $"{nickname} is locked. Unlock it first.";
+        var game = trading.Game;
+        var export = session.ExportSlot(box, slot);
+        return await FromSaveAsync(host, bank, nickname, save.ConnectedName, export.Data, export.Format, game, trading.LeafGreen,
+            async (got, format) =>
+            {
+                var name = engine.TryDescribeEntity(got, $"{game.Name} (trade)", format) is { } info ? info.Nickname : "what came over";
+                string? refusal = null;
+                var placed = await save.RunMutationAsync(s =>
+                    TransferService.TryImport(s, box, slot, got, out refusal, format)
+                        ? new GenerationOutcome(true, $"Traded {nickname} for {name}.")
+                        : new GenerationOutcome(false, refusal ?? $"{name} can't go in this save."),
+                    slot, changeDescription: $"Trade {nickname} for {name} ({BoxBrowserViewModel.SlotLabel(box, slot)})", action: SaveAction.Move);
+                if (placed) return $"Traded {nickname} for {name}: it took {nickname}'s slot.";
+                // It can't go in the slot: it is kept in the Bank, and the traded Pokémon still leaves the save.
+                if (engine.TryDescribeEntity(got, $"{game.Name} (trade)", format) is { } banked) bank.Add(got, banked);
+                await save.RunMutationAsync(s =>
+                {
+                    s.ReleaseSlot(box, slot);
+                    return new GenerationOutcome(true, $"Traded {nickname}.");
+                }, slot, changeDescription: $"Trade {nickname} away ({BoxBrowserViewModel.SlotLabel(box, slot)})", action: SaveAction.Move);
+                return $"Traded {nickname} for {name}. It couldn't go in this save ({refusal}), so it is in the Bank.";
+            });
+    }
 
     private static async Task<string?> RunAsync(Grid host, IBankService bank, IReadOnlyList<Outgoing> outgoing,
         (TransferBankView View, HomeTrackerService Tracking)? fromTransfer, IReadOnlyList<TradeGame> wired,

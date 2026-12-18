@@ -3816,8 +3816,8 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             case "Copy to another game…":
                 await SendSlotToAnotherGameAsync(slot, nickname, copyInsteadOfMove: true);
                 return;
-            case "Trade…" when tradeGame is { } trading:
-                await TradeSlotAsync(slot, nickname, trading.Game, trading.LeafGreen);
+            case "Trade…" when tradeGame is not null:
+                await TradeSlotAsync(slot, nickname);
                 return;
             case "Legalize all illegal":
             {
@@ -4333,53 +4333,13 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     }
 
     /// <summary>The Switch game this save trades as through pokeldn (Windows, with pokeldn downloaded), or null.</summary>
-    private (PKForge.Engine.TradeGame Game, bool LeafGreen)? TradeGameOfSave() =>
-        Pokeldn.Available && _sessionsFor() is { } session
-            ? PKForge.Engine.TradeGames.ForSave(session.Snapshot.Format, session.GameNames)
-            : null;
+    private (PKForge.Engine.TradeGame Game, bool LeafGreen)? TradeGameOfSave() => TradeFlow.GameOfSave(_sessionsFor());
 
-    /// <summary>
-    /// Trades this slot's Pokémon with the same game on the Switch (TradeFlow): what comes back takes its slot, in
-    /// one safe write. When it can't go in the slot, it goes into the Bank and the slot empties.
-    /// </summary>
-    private async Task TradeSlotAsync(int slot, string nickname, PKForge.Engine.TradeGame game, bool leafGreen)
+    /// <summary>Trades this slot's Pokémon with the same game on the Switch: what comes back takes its slot.</summary>
+    private async Task TradeSlotAsync(int slot, string nickname)
     {
-        if (HardcoreMode.Blocks(SaveAction.Move, out var blocked))
-        {
-            _viewModel.Status = blocked;
-            return;
-        }
-        var session = _sessionsFor();
-        var services = IPlatformApplication.Current?.Services;
-        if (session is null || services?.GetService<IBankService>() is not { } bank || services.GetService<ISaveEngine>() is not { } engine) return;
-        var box = _viewModel.BoxIndex;
-        if (DocumentId is { } docId && !Protection.CanRelease(docId, box, slot, session.GetRngInfo(box, slot).Pid))
-        {
-            _viewModel.Status = $"{nickname} is locked. Unlock it first.";
-            return;
-        }
-        var export = session.ExportSlot(box, slot);
-        var source = _viewModel.ConnectedName;
-        var status = await TradeFlow.FromSaveAsync(_hostGrid, bank, nickname, source, export.Data, export.Format, game, leafGreen,
-            async (got, format) =>
-            {
-                var name = engine.TryDescribeEntity(got, $"{game.Name} (trade)", format) is { } info ? info.Nickname : "what came over";
-                string? refusal = null;
-                var placed = await _viewModel.RunMutationAsync(s =>
-                    TransferService.TryImport(s, box, slot, got, out refusal, format)
-                        ? new GenerationOutcome(true, $"Traded {nickname} for {name}.")
-                        : new GenerationOutcome(false, refusal ?? $"{name} can't go in this save."),
-                    slot, changeDescription: $"Trade {nickname} for {name} ({BoxBrowserViewModel.SlotLabel(box, slot)})", action: SaveAction.Move);
-                if (placed) return $"Traded {nickname} for {name}: it took {nickname}'s slot.";
-                // It can't go in the slot: it is kept in the Bank, and the traded Pokémon still leaves the save.
-                if (engine.TryDescribeEntity(got, $"{game.Name} (trade)", format) is { } banked) bank.Add(got, banked);
-                await _viewModel.RunMutationAsync(s =>
-                {
-                    s.ReleaseSlot(box, slot);
-                    return new GenerationOutcome(true, $"Traded {nickname}.");
-                }, slot, changeDescription: $"Trade {nickname} away ({BoxBrowserViewModel.SlotLabel(box, slot)})", action: SaveAction.Move);
-                return $"Traded {nickname} for {name}. It couldn't go in this save ({refusal}), so it is in the Bank.";
-            });
+        if (_sessionsFor() is not { } session) return;
+        var status = await TradeFlow.FromSaveSlotAsync(_hostGrid, _viewModel, session, DocumentId, _viewModel.BoxIndex, slot, nickname);
         if (status is null) return;
         _viewModel.Status = status;
         _canvas.InvalidateSurface();
