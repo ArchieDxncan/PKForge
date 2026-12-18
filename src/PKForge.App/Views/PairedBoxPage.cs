@@ -92,26 +92,30 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     /// <summary>The Bank beside the Pokémon not in HOME, by game.</summary>
     public static PairedBoxPage ForNotInHome(IServiceProvider services, NotInHomeView missing) => ForReadOnly(services, missing);
 
-    /// <summary>The Bank beside the PokeLDN bank (pokeldn's Received folder); with <paramref name="trade"/>, a trade
-    /// with the Switch runs while the page is open, and the PokeLDN bank's Pokémon can be offered in it.</summary>
+    /// <summary>The Bank beside the PokeLDN bank (pokeldn's Received folder). With <paramref name="trade"/>, the trade
+    /// screen instead: the PokeLDN bank alone, with the trade in the side panel beside it; a Pokémon picked there and
+    /// offered opens the trade (<see cref="OnlineTradePanel"/>).</summary>
     public static PairedBoxPage ForPokeldnBank(IServiceProvider services, PokeldnBankView received, OnlineTradeSession? trade)
     {
-        var page = ForReadOnly(services, received);
-        if (trade is not null)
-        {
-            page._trade = trade;
-            page._tradePanel = new OnlineTradePanel(page._hostGrid, trade, received, page.Say, page.RefreshRight);
-        }
+        if (trade is null) return ForReadOnly(services, received);
+        var left = new TransferSide(received, services.GetRequiredService<IGameDataService>(),
+            services.GetRequiredService<ISaveEngine>(), services.GetRequiredService<IMonSummaryService>());
+        var page = new PairedBoxPage(services, new EmptySide(), bankView: true, left: left);
+        page._trade = trade;
+        var panel = new OnlineTradePanel(page._hostGrid, trade, received, page.Say, page.RefreshRight);
+        panel.Changed += () => MainThread.BeginInvokeOnMainThread(() => page._panel?.InvalidateSurface());
+        page._tradePanel = panel;
         return page;
     }
 
     private OnlineTradeSession? _trade;
     private OnlineTradePanel? _tradePanel;
 
-    /// <summary>The right side read again (the PokeLDN bank after a trade) and shown.</summary>
+    /// <summary>The PokeLDN bank read again after a trade, and shown.</summary>
     private void RefreshRight() => MainThread.BeginInvokeOnMainThread(() =>
     {
         _right.Refresh();
+        _bank.Refresh();
         ClampBoxes();
         Repaint();
     });
@@ -123,12 +127,13 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     /// <summary>The document of the game last opened here.</summary>
     internal static string? LastGame { get; private set; }
 
-    private PairedBoxPage(IServiceProvider services, PairedSide right, bool bankView = false)
+    /// <param name="left">The left side when it is not the Bank (the PokeLDN bank, on the trade screen).</param>
+    private PairedBoxPage(IServiceProvider services, PairedSide right, bool bankView = false, BankSide? left = null)
     {
         _bankView = bankView;
         _services = services;
         _sprites = services.GetRequiredService<ISpriteService>();
-        _bank = new BankSide(services.GetRequiredService<IBankService>(), services.GetRequiredService<IGameDataService>(),
+        _bank = left ?? new BankSide(services.GetRequiredService<IBankService>(), services.GetRequiredService<IGameDataService>(),
             services.GetRequiredService<ISaveEngine>(), services.GetRequiredService<IMonSummaryService>());
         _right = right;
         if (right.Kind == PairedSideKind.Empty) _cursor = new PairedSpot(PairedSpot.Left, 0);
@@ -249,6 +254,11 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
 
     private void PaintPanel(object? sender, SKPaintSurfaceEventArgs args)
     {
+        if (_tradePanel is not null)
+        {
+            _tradePanel.PaintSummary(args.Surface.Canvas, args.Info, PanelEntry, _bank.Bank);
+            return;
+        }
         if (_monPanel is null) return;
         var box = _bank.Box;
         _monPanel.Paint(args.Surface.Canvas, args.Info, PanelEntry, _bank.BoxName(box), _bank.Slots(box).Count(s => s.Species is not null));
@@ -1003,7 +1013,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         {
             if (_trade is { Ended: null })
                 options.Insert(0, new("Offer for trade", IconPath: "trade", Detail: "The Switch sees it; the trade goes ahead once you both press Trade."));
-            options.Add(new("Copy it to the Bank", IconPath: "bank", Detail: "The PokeLDN bank keeps it."));
+            if (_trade is null) options.Add(new("Copy it to the Bank", IconPath: "bank", Detail: "The PokeLDN bank keeps it."));
             options.Add(new("Export the .pk file", IconPath: "export", Detail: "Share it as a file."));
         }
         else if (transferEntry is not null && side is TransferSide { Missing: not null })
@@ -1336,7 +1346,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     {
         switch (Side(index))
         {
-            case HomeSide: return false;
+            case HomeSide or TransferSide: return false;
             case BankSide: return true;
             case GameSide { Session: { } session } game:
                 if (game.Box < 0) return false; // the party has no name to change
@@ -1448,6 +1458,11 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
 
     private async Task QuitMenuAsync()
     {
+        if (_trade is { } trade)
+        {
+            await TradeQuitMenuAsync(trade);
+            return;
+        }
         var options = new List<PadOption> { new("Change game…", IconPath: "game", Detail: "Put another game, or HOME, on the right.") };
         if (_right.Kind == PairedSideKind.Game) options.Add(new("Game tools…", IconPath: "editor", Detail: "The game's own screen: editor, bag, trainer, save data."));
         options.Add(new("Bank tools…", IconPath: "bank", Detail: "Search, living dex, boxes, archives, Item Bank."));
@@ -1458,6 +1473,24 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             case "Change game…": await ChangeGameAsync(); break;
             case "Game tools…": await Navigation.PushAsync(_services.GetRequiredService<BoxBrowserPage>()); break;
             case "Bank tools…": await Navigation.PushAsync(_services.GetRequiredService<BankPage>()); break;
+            case "Leave":
+                SoundEffects.Play(SoundCue.StorageLeave);
+                await Navigation.PopAsync();
+                break;
+        }
+    }
+
+    /// <summary>The trade screen's menu: end the trade, or leave (which ends it too).</summary>
+    private async Task TradeQuitMenuAsync(OnlineTradeSession trade)
+    {
+        var options = new List<PadOption>();
+        if (trade.Ended is null) options.Add(new("End trade", IconPath: "trade", Detail: "pokeldn stops and the Switch is told the trade is over."));
+        options.Add(new("Leave", IconPath: "back", Detail: trade.Ended is null ? "The trade ends too." : null));
+        switch (await PadMenu.ShowAsync(_hostGrid, "Link Trade", null, [.. options]))
+        {
+            case "End trade":
+                await trade.StopAsync();
+                break;
             case "Leave":
                 SoundEffects.Play(SoundCue.StorageLeave);
                 await Navigation.PopAsync();

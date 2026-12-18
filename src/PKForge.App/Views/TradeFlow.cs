@@ -88,6 +88,10 @@ internal static class TradeFlow
         var received = Path.Combine(folder, "received.pk8");
         var traded = 0;
         PokeldnStatus? last = null;
+        // The joiner can cut the link in the trade's last steps (Dropped): the Switch may have finished it anyway, with
+        // the Pokémon it last showed.
+        string? lastShown = null;
+        var dropped = false;
         var shown = await Task.Run(() => Shown(engine, outgoing, offers));
         var overlay = TradeScreen.Show(host, link == PokeldnLink.Lan ? $"{Game} LAN trade" : $"{Game} trade", lanRole, link, shown);
         int exit;
@@ -100,6 +104,8 @@ internal static class TradeFlow
                 AppLog.Info("pokeldn", line);
                 if (PokeldnTrade.Read(line) is not { } status) return;
                 last = status;
+                if (status.Stage == PokeldnStage.Shown) lastShown = status.Path;
+                dropped = status.Stage == PokeldnStage.Dropped || (dropped && status.Stage != PokeldnStage.Traded);
                 if (status.Stage == PokeldnStage.Traded)
                     traded = Math.Max(traded + (status.Trade is null ? 1 : 0), status.Trade ?? 0);
                 overlay.Update(status, traded);
@@ -110,6 +116,17 @@ internal static class TradeFlow
             overlay.Close();
             AppLog.Error("pokeldn", "pokeldn could not run", error);
             return $"pokeldn could not run: {error.Message}";
+        }
+        if (dropped && lastShown is not null && traded < offers.Count && !overlay.Cancellation.IsCancellationRequested
+            && File.Exists(lastShown)
+            && await PadMenu.ConfirmAsync(host, "Did the trade finish?",
+                "The link dropped in the trade's last steps. Look at your Switch: if it says the trade is complete, PKForge counts it too.",
+                "It finished"))
+        {
+            File.Copy(lastShown, PokeldnTrade.ReceivedPath(received, traded + 1), overwrite: true);
+            traded++;
+            AppLog.Info("pokeldn", $"Trade {traded} counted after the link dropped: the Switch finished it");
+            await overlay.UpdateNowAsync(new PokeldnStatus(PokeldnStage.Traded, "Trade done."), traded);
         }
         // pokeldn ends as soon as the Switch leaves: the last trade's scene plays out (and the screen stays a moment)
         // before it closes.

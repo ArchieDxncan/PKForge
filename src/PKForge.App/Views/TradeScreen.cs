@@ -10,7 +10,7 @@ namespace PKForge.App.Views;
 
 /// <summary>
 /// The screen while a trade runs: the Pokémon PKForge is offering on the left and the one the Switch put
-/// up on the right, each in the Bank's summary panel (<see cref="BankMonPanel"/>). Under them, what to do on
+/// up on the right, each on a card with its sprite, nickname, level and original trainer (<see cref="TradeCard"/>). Under them, what to do on
 /// the Switch now, the queue (ticked as trades finish) and Cancel, which says Finish once a trade is done.
 /// The right side fills in the moment pokeldn saves what the Switch shows, before anyone confirms; it
 /// changes if the Switch picks another. Between them the link: whether the Switch is linked and trading. When a
@@ -36,11 +36,14 @@ internal sealed class TradeScreen
     private int _traded;
     private readonly List<BankEntry?> _received = [];
 
-    private readonly SKCanvasView _left = new() { InputTransparent = true, HeightRequest = 300 };
-    private readonly SKCanvasView _right = new() { InputTransparent = true, HeightRequest = 300 };
+    private readonly SKCanvasView _left = new() { InputTransparent = true, HeightRequest = CardHeight };
+    private readonly SKCanvasView _right = new() { InputTransparent = true, HeightRequest = CardHeight };
     private readonly SKCanvasView _queue = new() { InputTransparent = true, HeightRequest = 52 };
-    private readonly BankMonPanel _leftPanel;
-    private readonly BankMonPanel _rightPanel;
+    private readonly TradeCard _leftPanel;
+    private readonly TradeCard _rightPanel;
+
+    /// <summary>A trade card's height: a sprite and three lines.</summary>
+    internal const double CardHeight = 170;
     private readonly Label _leftCaption = Caption();
     private readonly Label _rightCaption = Caption();
     private readonly Image _link = PksmIcons.Icon("trade", 40, PksmIcons.Dark);
@@ -54,17 +57,17 @@ internal sealed class TradeScreen
 
     public CancellationTokenSource Cancellation { get; } = new();
 
-    private TradeScreen(Grid host, string title, PokeldnRole role, PokeldnLink link, IReadOnlyList<Mon> offers, ISpriteService sprites, IGameDataService data)
+    private TradeScreen(Grid host, string title, PokeldnRole role, PokeldnLink link, IReadOnlyList<Mon> offers, ISpriteService sprites)
     {
         _host = host;
         _role = role;
         _sprites = sprites;
         _steps = PokeldnTrade.Steps(role, link);
         _offers = [.. offers.Select(o => _bank.Put(o))];
-        _leftPanel = new BankMonPanel(_bank, sprites, data, _left.InvalidateSurface);
-        _rightPanel = new BankMonPanel(_bank, sprites, data, _right.InvalidateSurface);
-        _left.PaintSurface += PaintGuard.Wrap("TradeScreen.Left", (_, e) => PaintSide(e, _leftPanel, Offer, "Nothing left to offer."));
-        _right.PaintSurface += PaintGuard.Wrap("TradeScreen.Right", (_, e) => PaintSide(e, _rightPanel, _shown,
+        _leftPanel = new TradeCard(sprites, () => MainThread.BeginInvokeOnMainThread(_left.InvalidateSurface));
+        _rightPanel = new TradeCard(sprites, () => MainThread.BeginInvokeOnMainThread(_right.InvalidateSurface));
+        _left.PaintSurface += PaintGuard.Wrap("TradeScreen.Left", (_, e) => _leftPanel.Paint(e.Surface.Canvas, e.Info, Offer, _bank, "Nothing left to offer."));
+        _right.PaintSurface += PaintGuard.Wrap("TradeScreen.Right", (_, e) => _rightPanel.Paint(e.Surface.Canvas, e.Info, _shown, _bank,
             _traded > 0 && _traded >= _offers.Length ? "All traded." : "Waiting for your Switch to choose…"));
         _queue.PaintSurface += PaintGuard.Wrap("TradeScreen.Queue", PaintQueue);
 
@@ -112,13 +115,16 @@ internal sealed class TradeScreen
     public static TradeScreen Show(Grid host, string title, PokeldnRole role, PokeldnLink link, IReadOnlyList<Mon> offers)
     {
         var services = IPlatformApplication.Current!.Services;
-        return new TradeScreen(host, title, role, link, offers, services.GetRequiredService<ISpriteService>(), services.GetRequiredService<IGameDataService>());
+        return new TradeScreen(host, title, role, link, offers, services.GetRequiredService<ISpriteService>());
     }
 
     private BankEntry? Offer => _traded < _offers.Length ? _offers[_traded] : null;
 
     /// <summary>What pokeldn just said, with the trades finished so far. Any thread.</summary>
     public void Update(PokeldnStatus status, int traded) => MainThread.BeginInvokeOnMainThread(() => _ = UpdateAsync(status, traded));
+
+    /// <summary>As <see cref="Update"/>, done when the screen has caught up (the trade scene included).</summary>
+    public Task UpdateNowAsync(PokeldnStatus status, int traded) => MainThread.InvokeOnMainThreadAsync(() => UpdateAsync(status, traded));
 
     private async Task UpdateAsync(PokeldnStatus status, int traded)
     {
@@ -129,6 +135,7 @@ internal sealed class TradeScreen
             PokeldnStage.Waiting => _role == PokeldnRole.Host ? _steps[2] : _steps[1],
             PokeldnStage.Connected or PokeldnStage.Shown => _steps[3],
             PokeldnStage.Failed => "Stop, check the Switch is searching from Link Trade, then try again.",
+            PokeldnStage.Dropped => "If the Switch says the trade is complete, PKForge asks next and keeps it.",
             _ => "",
         };
         Link(status.Stage);
@@ -201,8 +208,6 @@ internal sealed class TradeScreen
 
     private void Load()
     {
-        _leftPanel.Request(Offer, _left.InvalidateSurface);
-        _rightPanel.Request(_shown, _right.InvalidateSurface);
         _left.InvalidateSurface();
         _right.InvalidateSurface();
         _queue.InvalidateSurface();
@@ -222,24 +227,6 @@ internal sealed class TradeScreen
             null => whose,
         };
         _rightCaption.TextColor = _shownLegal == false ? UiTokens.Bad : UiTokens.InkSoft;
-    }
-
-    private static void PaintSide(SKPaintSurfaceEventArgs e, BankMonPanel panel, BankEntry? entry, string empty)
-    {
-        if (entry is not null)
-        {
-            panel.Paint(e.Surface.Canvas, e.Info, entry, "", 0);
-            return;
-        }
-        var canvas = e.Surface.Canvas;
-        canvas.Clear(SKColors.Transparent);
-        var unit = e.Info.Width / EditorPaint.DesignWidth;
-        StoragePaint.WellPanel(canvas, new SKRect(0, 0, e.Info.Width, e.Info.Height), unit);
-        canvas.Save();
-        canvas.Scale(unit);
-        SummaryInk.Draw(canvas, empty, EditorPaint.DesignWidth / 2, SummaryInk.Center(e.Info.Height / unit / 2, 30), 30,
-            EditorPaint.ExpInk, align: SKTextAlign.Center);
-        canvas.Restore();
     }
 
     /// <summary>The queue: each offer's sprite, the one on offer lit, the traded ones faded and ticked with what came

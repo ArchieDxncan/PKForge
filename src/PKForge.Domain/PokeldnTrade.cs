@@ -9,7 +9,9 @@ public enum PokeldnRole { Host, Join }
 public enum PokeldnLink { Lan, Wireless }
 
 /// <summary>What one pokeldn log line says about the trade.</summary>
-public enum PokeldnStage { Waiting, Connected, Shown, Trading, Traded, Failed }
+/// <remarks><see cref="Dropped"/>: the joiner cut the link because the trade's last steps stalled (pokeldn's
+/// <c>--abort-on-stall</c>); the Switch may still have finished the trade.</remarks>
+public enum PokeldnStage { Waiting, Connected, Shown, Trading, Traded, Failed, Dropped }
 
 /// <summary>One log line read: the stage, a short sentence for the trade screen, and what else the line gives:
 /// the trade number (<see cref="PokeldnStage.Trading"/>, <see cref="PokeldnStage.Traded"/>), the file of the
@@ -91,6 +93,7 @@ public static class PokeldnTrade
             args.AddRange(["--run", "bin/swsh_host.py"]);
             if (lan) args.Add("--lan");
             args.AddRange(["--player-name", PlayerName, "--trainer-name", PlayerName, "--received", received, "--seconds", seconds]);
+            if (!lan) args.AddRange(["--channel", WirelessChannel]);
         }
         else
         {
@@ -128,12 +131,18 @@ public static class PokeldnTrade
         args.AddRange(["--player-name", PlayerName, "--trainer-name", PlayerName, "--received", received,
             "--seconds", OnlineSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture), "--online", "--online-code", room]);
         if (code.Length > 0) args.AddRange(["--code", code]);
-        if (!lan) args.AddRange(["--keys", keys!]);
+        if (!lan) args.AddRange(["--channel", WirelessChannel, "--keys", keys!]);
         return args;
     }
 
     /// <summary>How long a trade PKForge plays stays open: an hour.</summary>
     public const int OnlineSeconds = 3600;
+
+    /// <summary>
+    /// The Wi-Fi channel a local wireless host advertises on: 6, as pokeldn's own Trade (Host) does. Without one the
+    /// network stays on whatever channel the adapter was on, where the Switch's search may never look.
+    /// </summary>
+    public const string WirelessChannel = "6";
 
     /// <summary>A Link Code as pokeldn takes it: 8 digits, spaces and dashes dropped; empty for none; null when it
     /// isn't one.</summary>
@@ -199,6 +208,8 @@ public static class PokeldnTrade
             return new(PokeldnStage.Failed, "Your Switch's trade session is full.");
         if (text.StartsWith("[rx]", StringComparison.Ordinal) && text.Contains("saved to ", StringComparison.Ordinal))
             return new(PokeldnStage.Traded, "Trade done.");
+        if (text.StartsWith("[tx] *** THE LADDER STALLED", StringComparison.Ordinal))
+            return new(PokeldnStage.Dropped, "The link dropped at the end of the trade. Check your Switch.");
 
         return null;
     }

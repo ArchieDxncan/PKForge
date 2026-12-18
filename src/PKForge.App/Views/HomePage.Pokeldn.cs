@@ -102,10 +102,10 @@ public sealed partial class HomePage
             await PadMenu.ShowAsync(_hostGrid, "The trade couldn't start", Domain.ErrorText.Plain(error), "OK");
             return false;
         }
+        // The PokeLDN bank opens once the Switch has linked: until then there is no one to offer to.
+        if (!await OnlineTradePanel.WaitForSwitchAsync(_hostGrid, session)) return false;
         await OpenPokeldnBankAsync(session);
-        _viewModel.Status = code.Length == 8
-            ? $"Trade open: on the Switch, Link Trade with code {code[..4]} {code[4..]}. Then offer from the PokeLDN bank."
-            : "Trade open: on the Switch, Link Trade with no code. Then offer from the PokeLDN bank.";
+        _viewModel.Status = "Linked: pick a Pokémon in the PokeLDN bank and choose Offer for trade.";
         return true;
     }
 

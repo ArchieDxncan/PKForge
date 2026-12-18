@@ -40,6 +40,7 @@ public sealed class PokeldnTradeTests
         Assert.Equal(["--run", "bin/swsh_host.py", "--player-name"], args.Take(3));
         Assert.DoesNotContain("--lan", args);
         Assert.Equal("C:\\keys\\prod.keys", After(args, "--keys"));
+        Assert.Equal("6", After(args, "--channel"));
         Assert.Equal("a.pk8", After(args, "--offer-file"));
     }
 
@@ -50,6 +51,7 @@ public sealed class PokeldnTradeTests
 
         Assert.DoesNotContain("--lan", args);
         Assert.DoesNotContain("--scans", args);
+        Assert.DoesNotContain("--channel", args);
         Assert.Equal("trade", After(args, "--preset"));
         Assert.Equal("prod.keys", After(args, "--keys"));
     }
@@ -92,6 +94,7 @@ public sealed class PokeldnTradeTests
     [InlineData("[cx] lan: session 0x1234abcd host 192.168.1.31:49152", PokeldnStage.Connected, null)]
     [InlineData("[cx] no LAN session answered at auto - is the console in LAN mode (Options, ...)", PokeldnStage.Failed, null)]
     [InlineData("[rx]     saved to C:\\x\\swsh-1.pk8", PokeldnStage.Traded, null)]
+    [InlineData("[tx] *** THE LADDER STALLED FOR 15.0 s - ABORTING SO THE CONSOLE SEES A DROPPED LINK, NOT A FAILED TRADE *** last step at t=41.20, 6 distinct steps", PokeldnStage.Dropped, null)]
     [InlineData("[sw] advertising comm id 0x0100abf008968000 scene 1 on channel 6", PokeldnStage.Waiting, null)]
     [InlineData("[cx] saw comm_id=0x0100abf008968000 ch=6 scene=1", PokeldnStage.Waiting, null)]
     [InlineData("[cx] target ssid=00112233 ch=6 scene=1 app_version=7", PokeldnStage.Connected, null)]
@@ -153,6 +156,7 @@ public sealed class PokeldnOnlineHostTests
         Assert.Equal("12345678", args[args.ToList().IndexOf("--code") + 1]);
         Assert.DoesNotContain("--offer-file", args);
         Assert.DoesNotContain("--keys", args);
+        Assert.DoesNotContain("--channel", args);
     }
 
     [Fact]
@@ -162,6 +166,7 @@ public sealed class PokeldnOnlineHostTests
         Assert.DoesNotContain("--code", args);
         Assert.DoesNotContain("--lan", args);
         Assert.Equal("prod.keys", args[args.ToList().IndexOf("--keys") + 1]);
+        Assert.Equal("6", args[args.ToList().IndexOf("--channel") + 1]);
         Assert.Throws<ArgumentException>(() => PokeldnTrade.OnlineHost(PokeldnLink.Wireless, "", "room", "got.pk8"));
     }
 
