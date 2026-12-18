@@ -160,12 +160,15 @@ internal static class TradeFlow
                     if (status.Stage == PokeldnStage.Shown) lastShown = status.Path;
                     if (status.Stage == PokeldnStage.Dropped) dropped = true;
                 }
-                var now = Math.Max(Math.Max(traded, ReceivedFiles(received).Count), status is { Stage: PokeldnStage.Traded, Trade: { } n } ? n : 0);
+                var files = ReceivedFiles(received);
+                var now = Math.Max(Math.Max(traded, files.Count), status is { Stage: PokeldnStage.Traded, Trade: { } n } ? n : 0);
                 if (now > traded)
                 {
                     traded = now;
                     dropped = false;
-                    overlay.Update(status is { Stage: PokeldnStage.Traded } ? status : new PokeldnStatus(PokeldnStage.Traded, $"Trade {now} done.", now), now);
+                    // The received file goes with it: the trade scene shows it when what the Switch showed wasn't read.
+                    var text = status is { Stage: PokeldnStage.Traded } ? status.Text : $"Trade {now} done.";
+                    overlay.Update(new PokeldnStatus(PokeldnStage.Traded, text, now, Path: files.Count >= now ? files[now - 1] : null), now);
                 }
                 else if (status is not null) overlay.Update(status, traded);
             }
@@ -218,7 +221,7 @@ internal static class TradeFlow
             int counted;
             lock (gate) counted = ++traded;
             AppLog.Info("pokeldn", $"Trade {counted} counted after the link dropped: the Switch finished it");
-            await overlay.UpdateNowAsync(new PokeldnStatus(PokeldnStage.Traded, "Trade done."), counted);
+            await overlay.UpdateNowAsync(new PokeldnStatus(PokeldnStage.Traded, "Trade done.", counted, Path: lastShown), counted);
         }
         // pokeldn ends as soon as the Switch leaves: the last trade's scene plays out (and the screen stays a moment)
         // before it closes.

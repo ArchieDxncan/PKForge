@@ -17,11 +17,25 @@ internal static class TradeOverlay
     public sealed record Side(BankEntry Entry, byte[] Data);
 
     /// <summary>Plays the scene over <paramref name="host"/>; completes when it ends, or at once when it does not play.</summary>
-    public static Task PlayAsync(Grid host, Side sent, Side got, string line, ISpriteService sprites) => StageOverlay.PlayAsync(host, async () =>
+    public static Task PlayAsync(Grid host, Side sent, Side got, string line, ISpriteService sprites)
     {
-        var sentFront = await EvolutionOverlay.FrontAsync(sprites, sent.Entry.Info.Look);
-        var gotFront = await EvolutionOverlay.FrontAsync(sprites, got.Entry.Info.Look);
-        if (sentFront is null || gotFront is null || host.Handler is null) return null;
+        if (!MotionSetting.Decorative)
+        {
+            AppLog.Info("trade", "No trade scene: Animations isn't on Full.");
+            return Task.CompletedTask;
+        }
+        return StageOverlay.PlayAsync(host, () => MakeAsync(host, sent, got, line, sprites));
+    }
+
+    private static async Task<StageOverlay.Scene?> MakeAsync(Grid host, Side sent, Side got, string line, ISpriteService sprites)
+    {
+        var sentFront = await FrontAsync(sprites, sent.Entry.Info.Look);
+        var gotFront = await FrontAsync(sprites, got.Entry.Info.Look);
+        if (sentFront is null || gotFront is null || host.Handler is null)
+        {
+            AppLog.Warn("trade", $"No trade scene: {(host.Handler is null ? "the page has gone" : $"no sprite for {(sentFront is null ? sent : got).Entry.Info.Nickname}")}.");
+            return null;
+        }
         var sentBall = await BallAsync(sprites, sent);
         var gotBall = await BallAsync(sprites, got);
         var from = new EvolutionMon(sentFront);
@@ -37,7 +51,18 @@ internal static class TradeOverlay
                 sentBall?.Dispose();
                 gotBall?.Dispose();
             });
-    });
+    }
+
+    /// <summary>The summary screen's sprite, as the evolution scene takes it; when neither it nor the box sprite is
+    /// loaded yet, the box sprite is loaded and waited for (a Pokémon that just came over has never been drawn).</summary>
+    private static async Task<SKBitmap?> FrontAsync(ISpriteService sprites, SpriteLook look)
+    {
+        if (await EvolutionOverlay.FrontAsync(sprites, look) is { } front) return front;
+        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sprites.Warm(look, () => loaded.TrySetResult());
+        await Task.WhenAny(loaded.Task, Task.Delay(3000));
+        return sprites.GetSprite(look);
+    }
 
     /// <summary>The ball the Pokémon is in, as art; null (a drawn ball) when unknown or not loaded in time.</summary>
     private static async Task<SKImage?> BallAsync(ISpriteService sprites, Side side)

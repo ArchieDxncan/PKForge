@@ -347,7 +347,12 @@ internal sealed class OnlineTradePanel
                 await PadMenu.ShowAsync(_host, "It couldn't be kept", $"{Domain.ErrorText.Plain(error)} pokeldn's own copy is in its trades folder.", "OK");
             }
             Close();
-            if (sent is not null && got is not null)
+            // What came over is the record itself: it stands in when the Switch's offer was not read in time.
+            if (got is null && _engine.TryDescribeEntity(record, _session.Trainer ?? "Your Switch", "PK8") is { } info)
+                got = _bank.Put(new TradeScreen.Mon(record, info));
+            if (sent is null || got is null)
+                AppLog.Warn("trade", $"No trade scene: {(sent is null ? "what was sent" : "what came over")} isn't known.");
+            else
                 await TradeOverlay.PlayAsync(_host, new TradeOverlay.Side(sent, _bank.GetData(sent.Id)), new TradeOverlay.Side(got, _bank.GetData(got.Id)),
                     $"{got.Info.Nickname} came over from {_session.Trainer ?? "your Switch"}!", _sprites);
             // What came over takes the sent Pokémon's slot.

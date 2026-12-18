@@ -144,12 +144,22 @@ internal sealed class TradeScreen
         };
         Link(status.Stage);
         if (status.Stage == PokeldnStage.Shown && status.Path is { } path) await ShowAsync(path);
-        if (traded > _traded) await TradedAsync(traded);
+        if (traded > _traded) await TradedAsync(traded, status.Stage == PokeldnStage.Traded ? status.Path : null);
         Captions();
     }
 
     /// <summary>The Pokémon the Switch put up, read from pokeldn's file (its extension is its format), and whether PKHeX deems it legal.</summary>
     private async Task ShowAsync(string path)
+    {
+        var read = await ReadAsync(path);
+        if (read is null) return;
+        _shown = _bank.Put(read.Value.Mon);
+        _shownLegal = read.Value.Legal;
+        Load();
+    }
+
+    /// <summary>A Pokémon record pokeldn wrote, read off the main thread with its legality; null when unreadable.</summary>
+    private async Task<(Mon Mon, bool? Legal)?> ReadAsync(string path)
     {
         var read = await Task.Run(() =>
         {
@@ -171,10 +181,7 @@ internal sealed class TradeScreen
                 return null;
             }
         });
-        if (read is null) return;
-        _shown = _bank.Put(read.Mon);
-        _shownLegal = read.Legal;
-        Load();
+        return read is null ? null : (read.Mon, read.Legal);
     }
 
     /// <summary>The link between the two sides: dark until the Switch links, then lit, white while trading.</summary>
@@ -194,18 +201,27 @@ internal sealed class TradeScreen
     }
 
     /// <summary>A trade finished: the next offer and an empty right side load at once (pokeldn may already be on the
-    /// next), what came over joins the queue beside what went, and the trade scene plays.</summary>
-    private async Task TradedAsync(int traded)
+    /// next), what came over joins the queue beside what went, and the trade scene plays. <paramref name="received"/> is
+    /// pokeldn's file of what came over: it stands in when what the Switch showed was not read in time.</summary>
+    private async Task TradedAsync(int traded, string? received)
     {
         var sent = Offer;
         var got = _shown;
+        var lastTraded = _traded;
+        _traded = traded;
+        if (got is null && received is not null && await ReadAsync(received) is { } came) got = _bank.Put(came.Mon);
+        _traded = lastTraded;
         while (_received.Count < traded) _received.Add(_received.Count == _traded ? got : null);
         _traded = traded;
         _shown = null;
         _shownLegal = null;
         _stop.Text = "Finish";
         Load();
-        if (sent is null || got is null) return;
+        if (sent is null || got is null)
+        {
+            AppLog.Warn("trade", $"No trade scene: {(sent is null ? "what was sent" : "what came over")} isn't known.");
+            return;
+        }
         var line = $"{got.Info.Nickname} came over from {_trainer ?? "your Switch"}!";
         await TradeOverlay.PlayAsync(_host, new TradeOverlay.Side(sent, _bank.GetData(sent.Id)), new TradeOverlay.Side(got, _bank.GetData(got.Id)),
             line, _sprites);
