@@ -342,6 +342,15 @@ internal static class TradeFlow
         return (session.ExportSlot(0, 0).Data, null);
     }
 
+    /// <summary>Whether a Pokémon as stored could be traded to <paramref name="game"/>: its game reaches it and PKHeX finds
+    /// it legal there (FireRed/LeafGreen checked as FireRed). What the trade screens cross out.</summary>
+    internal static bool LegalIn(ISaveEngine engine, ILegalityService legality, byte[] data, string? format, TradeGame game)
+    {
+        if (!TradeGames.For(data, format).Contains(game)) return false;
+        using var session = OpenBlank(engine, game, leafGreen: false);
+        return TransferService.TryImport(session, 0, 0, data, out _, format) && legality.Analyze(session, 0, 0).Valid;
+    }
+
     /// <summary>A blank save of <paramref name="game"/> to check an offer in: the game itself, else its generation's.</summary>
     private static ISaveEngineSession OpenBlank(ISaveEngine engine, TradeGame game, bool leafGreen) =>
         engine is SaveEngine full

@@ -98,7 +98,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     public static PairedBoxPage ForPokeldnBank(IServiceProvider services, PokeldnBankView received, OnlineTradeSession? trade)
     {
         if (trade is null) return ForReadOnly(services, received);
-        received.Game = TradeGames.SwordShield;
+        received.AttachTransfer(services.GetRequiredService<HomeTrackerService>(), services.GetRequiredService<ISaveEngine>());
         var left = new TransferSide(received, services.GetRequiredService<IGameDataService>(),
             services.GetRequiredService<ISaveEngine>(), services.GetRequiredService<IMonSummaryService>());
         var page = new PairedBoxPage(services, new EmptySide(), bankView: true, left: left);
@@ -119,7 +119,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     /// </summary>
     public static PairedBoxPage ForPokeldnPick(IServiceProvider services, PokeldnBankView received, TradeGame game)
     {
-        received.Game = game;
+        received.AttachTransfer(services.GetRequiredService<HomeTrackerService>(), services.GetRequiredService<ISaveEngine>());
         var left = new TransferSide(received, services.GetRequiredService<IGameDataService>(),
             services.GetRequiredService<ISaveEngine>(), services.GetRequiredService<IMonSummaryService>());
         var page = new PairedBoxPage(services, new EmptySide(), bankView: true, left: left)
@@ -1983,6 +1983,11 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                         && !(held is { } lifted && lifted.Side == index && lifted.Box == side.Box && lifted.Slots.Contains(i)))
                         StoragePaint.HomeSyncBadge(canvas, layout.Cell(i), state, layout.Unit, slots[i].IsShiny);
         }
+        // ⛔ in a trade, on the Pokémon that wouldn't be legal in the game the trade is with.
+        if (ReferenceEquals(side, _bank) && TradingWith is { } tradeGame)
+            for (var i = 0; i < slots.Length; i++)
+                if (slots[i].Species is not null && NotLegalIn(tradeGame, side.Box, i))
+                    PaintNoEntry(canvas, layout.Cell(i), layout.Unit);
         // ⛔ on the Bank's Pokémon the game on the right cannot take.
         if (side.Kind == PairedSideKind.Bank && _right.Kind == PairedSideKind.Game)
             for (var i = 0; i < slots.Length; i++)
@@ -2087,6 +2092,50 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             snapshot, _right.Title, entry.Info.Format) is not null;
         _cannotGo[entry.Id] = refused;
         return refused;
+    }
+
+    /// <summary>The game a trade on this page is with: the pick page's, or Sword/Shield for the live trade; null otherwise.</summary>
+    private TradeGame? TradingWith => _pickGame ?? (_trade is not null ? TradeGames.SwordShield : null);
+
+    private readonly Dictionary<Guid, bool> _notLegal = [];
+    private readonly HashSet<Guid> _checkingLegal = [];
+    private static readonly SemaphoreSlim LegalGate = new(1, 1);
+
+    /// <summary>Whether the Pokémon in a slot wouldn't be legal in <paramref name="game"/>: known once checked, in the
+    /// background one at a time; false until then.</summary>
+    private bool NotLegalIn(TradeGame game, int box, int slot)
+    {
+        if (_bank.Entry(box, slot) is not { } entry) return false;
+        if (_notLegal.TryGetValue(entry.Id, out var known)) return known;
+        if (_checkingLegal.Add(entry.Id)) _ = CheckLegalAsync(entry, game);
+        return false;
+    }
+
+    private async Task CheckLegalAsync(BankEntry entry, TradeGame game)
+    {
+        byte[] data;
+        try { data = _bank.Bank.GetData(entry.Id); }
+        catch (KeyNotFoundException) { _checkingLegal.Remove(entry.Id); return; }
+        var engine = _services.GetRequiredService<ISaveEngine>();
+        var legality = _services.GetRequiredService<ILegalityService>();
+        await LegalGate.WaitAsync();
+        bool legal;
+        try
+        {
+            legal = await Task.Run(() =>
+            {
+                try { return TradeFlow.LegalIn(engine, legality, data, entry.Info.Format, game); }
+                catch (Exception error) when (error is InvalidOperationException or ArgumentException or IOException)
+                {
+                    AppLog.Warn("trade", $"{entry.Info.Nickname} couldn't be checked for {game.Name}: {error.Message}");
+                    return true;
+                }
+            });
+        }
+        finally { LegalGate.Release(); }
+        _notLegal[entry.Id] = !legal;
+        _checkingLegal.Remove(entry.Id);
+        if (!legal) MainThread.BeginInvokeOnMainThread(Repaint);
     }
 
     private static void PaintNoEntry(SKCanvas canvas, SKRect cell, float u)
