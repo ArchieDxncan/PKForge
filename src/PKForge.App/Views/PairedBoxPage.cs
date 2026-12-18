@@ -830,6 +830,33 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                 if (added.Box != toBox || added.Slot != toSlot) _bank.Bank.Move(added.Id, toBox, toSlot);
                 return $"{info.Nickname} copied from HOME (HOME keeps its own).";
             }
+            case PairedRoute.WithinPokeldn when from is TransferSide { Received: { } within } ldn:
+            {
+                var moving = ldn.Entry(held.Box, fromSlot)!;
+                if (within.PathOf(moving.Id) is null) return "The Transfer Bank's Pokémon stay in their own boxes.";
+                if (toBox >= within.OwnBoxCount) return "Those are the Transfer Bank's boxes.";
+                if (ldn.Entry(toBox, toSlot) is { } there)
+                {
+                    if (within.PathOf(there.Id) is null) return "That slot is the Transfer Bank's.";
+                    within.Place([(moving.Id, toBox, toSlot), (there.Id, held.Box, fromSlot)]);
+                }
+                else within.Move(moving.Id, toBox, toSlot);
+                return null;
+            }
+            case PairedRoute.BankToPokeldn when to is TransferSide { Received: { } into }:
+            {
+                if (target is not null) return "Put it on an empty slot: the Bank and the PokeLDN bank don't swap.";
+                if (toBox >= into.OwnBoxCount) return "Those are the Transfer Bank's boxes.";
+                return MoveToPokeldn(into, _bank.Entry(held.Box, fromSlot)!, toBox, toSlot);
+            }
+            case PairedRoute.PokeldnToBank when from is TransferSide { Received: { } outOf } ldn:
+            {
+                if (target is not null) return "Put it on an empty Bank slot: the Bank and the PokeLDN bank don't swap.";
+                var entry = ldn.Entry(held.Box, fromSlot)!;
+                // The Transfer Bank's, in a trade: a copy, as from the Transfer Bank.
+                if (outOf.PathOf(entry.Id) is null) return CopyTransferToBank(ldn, entry, toBox, toSlot);
+                return MoveFromPokeldn(outOf, entry, toBox, toSlot);
+            }
             case PairedRoute.TransferToBank:
             {
                 if (target is not null) return "Put the copy in an empty Bank slot.";
@@ -896,6 +923,31 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             case PairedRoute.BankToGame:
                 return await SendToGameAsync([.. held.Slots.Select(s => _bank.Entry(held.Box, s)!)],
                     toParty ? PartyAppend(held.Slots.Count) : targets);
+            case PairedRoute.WithinPokeldn when from is TransferSide { Received: { } within } ldn:
+            {
+                var moving = held.Slots.Select(s => ldn.Entry(held.Box, s)!).ToList();
+                if (moving.Any(e => within.PathOf(e.Id) is null)) return "The Transfer Bank's Pokémon stay in their own boxes.";
+                if (toBox >= within.OwnBoxCount) return "Those are the Transfer Bank's boxes.";
+                within.Place([.. moving.Select((e, i) => (e.Id, toBox, landing[i]))]);
+                return $"Moved {held.Slots.Count} Pokémon.";
+            }
+            case PairedRoute.BankToPokeldn or PairedRoute.PokeldnToBank:
+            {
+                // One at a time: each is written before the next, and one that can't go stops the rest.
+                var entries = held.Slots.Select(s => ((BankSide)from).Entry(held.Box, s)).ToList();
+                for (var i = 0; i < entries.Count; i++)
+                {
+                    if (entries[i] is not { } entry) continue;
+                    string? said;
+                    if (to is TransferSide { Received: { } into })
+                        said = toBox >= into.OwnBoxCount ? "Those are the Transfer Bank's boxes." : MoveToPokeldn(into, entry, toBox, landing[i]);
+                    else if (from is TransferSide { Received: { } outOf } ldn)
+                        said = outOf.PathOf(entry.Id) is null ? CopyTransferToBank(ldn, entry, toBox, landing[i]) : MoveFromPokeldn(outOf, entry, toBox, landing[i]);
+                    else said = null;
+                    if (said is not null && !said.Contains("copied", StringComparison.Ordinal)) return said;
+                }
+                return $"Moved {held.Slots.Count} Pokémon.";
+            }
             case PairedRoute.TransferToBank when _right is TransferSide transfer:
             {
                 var said = "";
@@ -926,6 +978,36 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             default:
                 return PairedStorage.Refusal(from.Kind, to.Kind);
         }
+    }
+
+    /// <summary>A Bank Pokémon moved into the PokeLDN bank: its file written there, then it leaves the Bank. Null when it moved.</summary>
+    private string? MoveToPokeldn(PokeldnBankView into, BankEntry entry, int toBox, int toSlot)
+    {
+        if (_bank.Bank.LockedBoxes.Contains(entry.Box)) return "That Bank box is locked.";
+        try
+        {
+            var added = into.Add(_bank.Bank.GetData(entry.Id), entry.Info);
+            into.Move(added.Id, toBox, toSlot);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return $"{entry.Info.Nickname} couldn't go to the PokeLDN bank: {error.Message}";
+        }
+        _bank.Bank.Remove(entry.Id);
+        return null;
+    }
+
+    /// <summary>A PokeLDN bank Pokémon moved into the Bank: it joins the Bank, then its file is deleted. Null when it moved.</summary>
+    private string? MoveFromPokeldn(PokeldnBankView outOf, BankEntry entry, int toBox, int toSlot)
+    {
+        var added = _bank.Bank.Add(outOf.GetData(entry.Id), entry.Info);
+        if (added.Box != toBox || added.Slot != toSlot) _bank.Bank.Move(added.Id, toBox, toSlot);
+        try { outOf.Remove(entry.Id); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return $"{entry.Info.Nickname} is in the Bank, but its file couldn't be deleted from the PokeLDN bank: {error.Message}";
+        }
+        return null;
     }
 
     /// <summary>A copy from the Transfer Bank or Not in HOME into a Bank slot: the copy is new data,

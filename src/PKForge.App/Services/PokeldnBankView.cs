@@ -7,7 +7,8 @@ namespace PKForge.App.Services;
 
 /// <summary>
 /// The PokeLDN bank, as the Bank screen reads a bank: every Pokémon file in pokeldn's Received folder
-/// (<see cref="Pokeldn.ReceivedFolder"/>), filling the boxes in order, oldest first, as a bank does; in a trade, the
+/// (<see cref="Pokeldn.ReceivedFolder"/>), each where it was put (<see cref="LayoutFile"/>), new ones in the first free
+/// slots, oldest first; one empty box past the last used. Pokémon move in and out of it as a bank's do. In a trade, the
 /// Transfer Bank's boxes after them (<see cref="AttachTransfer"/>), so going left from the first box reaches them. Read only
 /// here: trades fill the folder, and a Pokémon traded away from it leaves it, what came over taking its slot (<see cref="SwapInAsync"/>).
 /// </summary>
@@ -79,14 +80,12 @@ public sealed class PokeldnBankView : IBankService
             await ReloadAsync().ConfigureAwait(false);
             return;
         }
-        if (receivedPath is not null && PathOf(sent) is { } sentPath)
-        {
-            try { File.SetLastWriteTimeUtc(receivedPath, File.GetLastWriteTimeUtc(sentPath)); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        // What came over takes the sent Pokémon's place.
+        if (receivedPath is not null && _entries.FirstOrDefault(e => e.Id == sent) is { } at)
+            SaveLayout(new Dictionary<string, (int, int)>(CurrentPlaces(), StringComparer.OrdinalIgnoreCase)
             {
-                AppLog.Warn("pokeldn", $"What came over keeps its own place in the PokeLDN bank: {error.Message}");
-            }
-        }
+                [Path.GetFileName(receivedPath)] = (at.Box, at.Slot),
+            });
         await TakeOutAsync(sent).ConfigureAwait(false);
     }
 
@@ -130,13 +129,62 @@ public sealed class PokeldnBankView : IBankService
     /// <summary>Copies a Pokémon in to trade it: its file in the folder, named after it, in its own format.</summary>
     public async Task DepositAsync(byte[] data, BankEntryInfo info)
     {
+        await File.WriteAllBytesAsync(NewPath(info), data).ConfigureAwait(false);
+        await ReloadAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>A free file name in the folder for a Pokémon: named after it, in its own format.</summary>
+    private string NewPath(BankEntryInfo info)
+    {
         Directory.CreateDirectory(Folder);
         var name = PkFileExport.FileNameFor(info.Species, info.Nickname, BankEntryFiles.ExtensionFor(info));
         var path = Path.Combine(Folder, name);
         for (var n = 2; File.Exists(path); n++) path = Path.Combine(Folder, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
-        await File.WriteAllBytesAsync(path, data).ConfigureAwait(false);
-        await ReloadAsync().ConfigureAwait(false);
+        return path;
     }
+
+    /// <summary>Where the PokeLDN bank's Pokémon were put: file name to box and slot. PKForge's own, out of pokeldn's folder.</summary>
+    public static string LayoutFile => Path.Combine(FileSystem.AppDataDirectory, "pokeldn", "bank-layout.json");
+
+    private static Dictionary<string, (int Box, int Slot)> LoadLayout()
+    {
+        try
+        {
+            if (!File.Exists(LayoutFile)) return new(StringComparer.OrdinalIgnoreCase);
+            var saved = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int[]>>(File.ReadAllText(LayoutFile)) ?? [];
+            return saved.Where(p => p.Value is { Length: 2 }).ToDictionary(p => p.Key, p => (p.Value[0], p.Value[1]), StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            AppLog.Warn("pokeldn", $"The PokeLDN bank's layout could not be read: {error.Message}");
+            return new(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private static void SaveLayout(IReadOnlyDictionary<string, (int Box, int Slot)> places)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(LayoutFile)!);
+            File.WriteAllText(LayoutFile, System.Text.Json.JsonSerializer.Serialize(places.ToDictionary(p => p.Key, p => new[] { p.Value.Box, p.Value.Slot })));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Warn("pokeldn", $"The PokeLDN bank's layout could not be saved: {error.Message}");
+        }
+    }
+
+    /// <summary>Where each of the PokeLDN bank's own Pokémon is now, by file name.</summary>
+    private Dictionary<string, (int Box, int Slot)> CurrentPlaces()
+    {
+        var places = new Dictionary<string, (int, int)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in _entries)
+            if (PathOf(entry.Id) is { } path) places[Path.GetFileName(path)] = (entry.Box, entry.Slot);
+        return places;
+    }
+
+    /// <summary>How many boxes are the PokeLDN bank's own (the Transfer Bank's, in a trade, come after them).</summary>
+    public int OwnBoxCount { get; private set; } = 1;
 
     private List<(string Path, byte[] Data, BankEntryInfo Info, string Game)> Read()
     {
@@ -172,21 +220,39 @@ public sealed class PokeldnBankView : IBankService
         var items = new Dictionary<Guid, (string, byte[])>();
         var entries = new List<BankEntry>();
         var names = new List<string>();
+        // Each where it was put; the rest, oldest first, in the first free slots.
+        var saved = LoadLayout();
+        var places = new (int Box, int Slot)?[found.Count];
+        var taken = new HashSet<(int, int)>();
+        for (var i = 0; i < found.Count; i++)
+            if (saved.TryGetValue(Path.GetFileName(found[i].Path), out var place) && place.Box >= 0 && place.Slot is >= 0 and < IBankService.SlotsPerBox
+                && taken.Add(place))
+                places[i] = place;
+        var next = 0;
+        for (var i = 0; i < found.Count; i++)
+        {
+            if (places[i] is not null) continue;
+            while (taken.Contains((next / IBankService.SlotsPerBox, next % IBankService.SlotsPerBox))) next++;
+            places[i] = (next / IBankService.SlotsPerBox, next % IBankService.SlotsPerBox);
+            taken.Add(places[i]!.Value);
+        }
         for (var i = 0; i < found.Count; i++)
         {
             var id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes("POKELDN|" + found[i].Path)).AsSpan(0, 16));
             items[id] = (found[i].Path, found[i].Data);
-            entries.Add(new BankEntry(id, i / IBankService.SlotsPerBox, i % IBankService.SlotsPerBox, found[i].Info,
+            entries.Add(new BankEntry(id, places[i]!.Value.Box, places[i]!.Value.Slot, found[i].Info,
                 new DateTimeOffset(File.GetLastWriteTimeUtc(found[i].Path))));
         }
-        for (var b = 0; b < (found.Count + IBankService.SlotsPerBox - 1) / IBankService.SlotsPerBox; b++) names.Add($"Box {b + 1}");
+        // Every box up to the last used, and an empty one past it to move into (not in a trade).
+        var used = places.Length == 0 ? 0 : places.Max(p => p!.Value.Box) + 1;
+        var ownBoxes = Math.Max(1, _transfer is null ? used + 1 : used);
+        for (var b = 0; b < ownBoxes; b++) names.Add($"Box {b + 1}");
         lock (_items)
         {
             _items.Clear();
             foreach (var (id, item) in items) _items[id] = item;
         }
-        if (names.Count == 0) names.Add("Box 1");
-        var ownBoxes = names.Count;
+        OwnBoxCount = ownBoxes;
         if (_transfer is { Count: > 0 } transfer)
         {
             foreach (var entry in transfer.GetAll()) entries.Add(entry with { Box = entry.Box + ownBoxes });
@@ -219,17 +285,51 @@ public sealed class PokeldnBankView : IBankService
     public int UpdateInfo(IReadOnlyList<(Guid Id, BankEntryInfo Info)> updates) => 0;
     public int CompleteMigration(int version, IReadOnlyList<(Guid Id, BankEntryInfo Expected, BankEntryInfo Info)> updates) => 0;
 
-    private static InvalidOperationException ReadOnly() => new("The PokeLDN bank is read only: trades fill it.");
+    private static InvalidOperationException ReadOnly() => new("The PokeLDN bank can't do that.");
 
-    public BankEntry Add(byte[] data, BankEntryInfo info) => throw ReadOnly();
+    /// <summary>A Pokémon moved in: its file written to the folder, in the first free slot.</summary>
+    public BankEntry Add(byte[] data, BankEntryInfo info)
+    {
+        var path = NewPath(info);
+        File.WriteAllBytes(path, data);
+        Lay(Read());
+        Changed?.Invoke();
+        return _entries.First(e => PathOf(e.Id) == path);
+    }
+
+    public void Move(Guid id, int box, int slot) => Place([(id, box, slot)]);
+
+    /// <summary>A Pokémon moved out: its file deleted from the folder.</summary>
+    public void Remove(Guid id)
+    {
+        if (PathOf(id) is not { } path) throw ReadOnly();
+        File.Delete(path);
+        Lay(Read());
+        Changed?.Invoke();
+    }
+
+    /// <summary>Puts the PokeLDN bank's own Pokémon where asked (the Transfer Bank's stay); the rest keep their places.</summary>
+    public int Place(IReadOnlyList<(Guid Id, int Box, int Slot)> placements)
+    {
+        var places = CurrentPlaces();
+        var placed = 0;
+        foreach (var (id, box, slot) in placements)
+            if (PathOf(id) is { } path && box >= 0 && box < OwnBoxCount && slot is >= 0 and < IBankService.SlotsPerBox)
+            {
+                places[Path.GetFileName(path)] = (box, slot);
+                placed++;
+            }
+        SaveLayout(places);
+        Lay(_found);
+        Changed?.Invoke();
+        return placed;
+    }
+
     public IReadOnlyList<BankEntry> AddMany(IReadOnlyList<BankDeposit> deposits) => throw ReadOnly();
-    public void Move(Guid id, int box, int slot) => throw ReadOnly();
-    public void Remove(Guid id) => throw ReadOnly();
     public int RemoveMany(IReadOnlyList<Guid> ids) => throw ReadOnly();
     public void Replace(Guid id, byte[] data, BankEntryInfo info) => throw ReadOnly();
     public void AddBox() => throw ReadOnly();
     public void RemapBoxes(BankBoxRemap remap) => throw ReadOnly();
-    public int Place(IReadOnlyList<(Guid Id, int Box, int Slot)> placements) => throw ReadOnly();
     public void SetBoxLocked(int box, bool locked) => throw ReadOnly();
     public void SetBoxGroups(IReadOnlyList<BankBoxGroup> groups) => throw ReadOnly();
 }

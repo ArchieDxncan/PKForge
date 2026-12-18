@@ -13,6 +13,8 @@ public enum PairedSideKind
     Transfer,
     /// <summary>Nothing chosen yet: the side asks for a game.</summary>
     Empty,
+    /// <summary>The PokeLDN bank (pokeldn's Received folder): moved to and from the Bank as a bank is.</summary>
+    Pokeldn,
 }
 
 /// <summary>HOME's three cursor modes, switched with ZL/ZR (the tabs in the top bar, left to right).</summary>
@@ -37,6 +39,12 @@ public enum PairedRoute
     HomeToBank,
     /// <summary>The Transfer Bank to the Bank: a copy of the updated copy.</summary>
     TransferToBank,
+    /// <summary>Within the PokeLDN bank: it moves to another slot.</summary>
+    WithinPokeldn,
+    /// <summary>The Bank to the PokeLDN bank: it moves, leaving the Bank.</summary>
+    BankToPokeldn,
+    /// <summary>The PokeLDN bank to the Bank: it moves, leaving the PokeLDN bank.</summary>
+    PokeldnToBank,
     /// <summary>Not allowed: into HOME, or to an empty side.</summary>
     Refused,
 }
@@ -229,6 +237,9 @@ public static class PairedStorage
         (PairedSideKind.Bank, PairedSideKind.Game) => PairedRoute.BankToGame,
         (PairedSideKind.Home, PairedSideKind.Bank) => PairedRoute.HomeToBank,
         (PairedSideKind.Transfer, PairedSideKind.Bank) => PairedRoute.TransferToBank,
+        (PairedSideKind.Pokeldn, PairedSideKind.Pokeldn) => PairedRoute.WithinPokeldn,
+        (PairedSideKind.Bank, PairedSideKind.Pokeldn) => PairedRoute.BankToPokeldn,
+        (PairedSideKind.Pokeldn, PairedSideKind.Bank) => PairedRoute.PokeldnToBank,
         _ => PairedRoute.Refused,
     };
 
@@ -238,6 +249,7 @@ public static class PairedStorage
         (_, PairedSideKind.Home) => "HOME is read only: nothing can be put into it from here.",
         (_, PairedSideKind.Transfer) => "These boxes are read only: they fill themselves from HOME's last check.",
         (_, PairedSideKind.Empty) or (PairedSideKind.Empty, _) => "Choose a game for that side first.",
+        (_, PairedSideKind.Pokeldn) when from != PairedSideKind.Bank && from != PairedSideKind.Pokeldn => "Only the Bank's Pokémon go into the PokeLDN bank.",
         _ => Route(from, to) == PairedRoute.Refused ? "That cannot be moved there." : null,
     };
 }

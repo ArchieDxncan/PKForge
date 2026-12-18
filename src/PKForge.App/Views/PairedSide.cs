@@ -108,7 +108,7 @@ internal sealed class TransferSide(IBankService source, IGameDataService data, I
     public NotInHomeView? Missing => Bank as NotInHomeView;
     /// <summary>The PokeLDN bank: pokeldn's Received folder.</summary>
     public PokeldnBankView? Received => Bank as PokeldnBankView;
-    public override PairedSideKind Kind => PairedSideKind.Transfer;
+    public override PairedSideKind Kind => Bank is PokeldnBankView ? PairedSideKind.Pokeldn : PairedSideKind.Transfer;
     public override string Title => Bank switch
     {
         NotInHomeView => "Not in HOME",
