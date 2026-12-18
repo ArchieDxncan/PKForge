@@ -36,8 +36,8 @@ internal sealed class TradeScreen
     private int _traded;
     private readonly List<BankEntry?> _received = [];
 
-    private readonly SKCanvasView _left = new() { InputTransparent = true, HeightRequest = 340 };
-    private readonly SKCanvasView _right = new() { InputTransparent = true, HeightRequest = 340 };
+    private readonly SKCanvasView _left = new() { InputTransparent = true, HeightRequest = 300 };
+    private readonly SKCanvasView _right = new() { InputTransparent = true, HeightRequest = 300 };
     private readonly SKCanvasView _queue = new() { InputTransparent = true, HeightRequest = 52 };
     private readonly BankMonPanel _leftPanel;
     private readonly BankMonPanel _rightPanel;
@@ -99,7 +99,7 @@ internal sealed class TradeScreen
         var content = new VerticalStackLayout
         {
             Spacing = 10,
-            Children = { Kit.HeaderBar(title), sides, _status, _hint, _queue, _stop },
+            Children = { Kit.HeaderBar(title), sides, MessageBox(_status, _hint), _queue, _stop },
         };
         var window = Kit.OverlayWindow(host, content, preferredMaxWidth: 980, padding: 16, scroll: true);
         window.WidthRequest = window.MaximumWidthRequest;
@@ -282,6 +282,30 @@ internal sealed class TradeScreen
                 else _sprites.Warm(came.Info.Look, _queue.InvalidateSurface);
             }
         }
+    }
+
+    /// <summary>What is happening and what to do, in one box under the two sides, as the games' text box: it wraps,
+    /// so a long line is never cut off.</summary>
+    internal static View MessageBox(params Label[] lines)
+    {
+        foreach (var line in lines)
+        {
+            line.LineBreakMode = LineBreakMode.WordWrap;
+            line.MaxLines = 3;
+            line.HorizontalOptions = LayoutOptions.Fill;
+        }
+        var stack = new VerticalStackLayout { Spacing = 4 };
+        foreach (var line in lines) stack.Children.Add(line);
+        return new Border
+        {
+            Background = UiTokens.Well,
+            Stroke = UiTokens.InkSoft,
+            StrokeThickness = 1,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 8 },
+            Padding = new Thickness(14, 10),
+            HorizontalOptions = LayoutOptions.Fill,
+            Content = stack,
+        };
     }
 
     private static Label Caption() => new()

@@ -28,8 +28,8 @@ internal sealed class OnlineTradePanel
     private readonly TradeScreen.ScreenBank _bank = new();
     private readonly BankMonPanel _leftPanel;
     private readonly BankMonPanel _rightPanel;
-    private readonly SKCanvasView _left = new() { InputTransparent = true, HeightRequest = 340 };
-    private readonly SKCanvasView _right = new() { InputTransparent = true, HeightRequest = 340 };
+    private readonly SKCanvasView _left = new() { InputTransparent = true, HeightRequest = 300 };
+    private readonly SKCanvasView _right = new() { InputTransparent = true, HeightRequest = 300 };
     private readonly Label _leftCaption = Caption();
     private readonly Label _rightCaption = Caption();
     private readonly Label _status;
@@ -106,7 +106,7 @@ internal sealed class OnlineTradePanel
         sides.Add(_rightCaption, 1, 1);
         var buttons = new HorizontalStackLayout { Spacing = 10, HorizontalOptions = LayoutOptions.Center, Children = { _trade, _change, _end } };
         var title = _session.LinkCode.Length > 0 ? $"Trade · Link Code {_session.LinkCode[..4]} {_session.LinkCode[4..]}" : "Trade";
-        var content = new VerticalStackLayout { Spacing = 10, Children = { Kit.HeaderBar(title), sides, _status, buttons } };
+        var content = new VerticalStackLayout { Spacing = 10, Children = { Kit.HeaderBar(title), sides, TradeScreen.MessageBox(_status), buttons } };
         var window = Kit.OverlayWindow(_host, content, preferredMaxWidth: 980, padding: 16, scroll: true);
         window.WidthRequest = window.MaximumWidthRequest;
         _overlay = Kit.AttachOverlay(_host, window, ChangeOffer);

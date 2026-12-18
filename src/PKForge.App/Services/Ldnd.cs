@@ -55,7 +55,17 @@ public static class Ldnd
     /// Makes sure ldnd's pipe is open: starts ldnd.exe when it isn't and waits for the pipe, up to
     /// <see cref="LdndSetup.StartWait"/>. Returns null when ready, else why not, in a sentence.
     /// </summary>
+    /// <summary>Who sees ldnd's lines as they come: the start screen, only while it waits.</summary>
+    private static volatile Action<string>? _watching;
+
     public static async Task<string?> EnsureReadyAsync(Action<string>? onLine, CancellationToken token)
+    {
+        _watching = onLine;
+        try { return await WaitReadyAsync(token).ConfigureAwait(false); }
+        finally { _watching = null; }
+    }
+
+    private static async Task<string?> WaitReadyAsync(CancellationToken token)
     {
         if (!OperatingSystem.IsWindows()) return "The USB Wi-Fi adapter works on Windows only.";
         if (Ready) return null;
@@ -63,7 +73,7 @@ public static class Ldnd
         if (setup.Problems() is { Count: > 0 } problems) return string.Join(" ", problems);
         if (!Running)
         {
-            if (Start(setup, onLine) is { } failed) return failed;
+            if (Start(setup) is { } failed) return failed;
         }
         var until = DateTime.UtcNow + LdndSetup.StartWait;
         while (DateTime.UtcNow < until)
@@ -83,7 +93,7 @@ public static class Ldnd
         return last is null ? what : $"{what} It said: {last.Trim()}";
     }
 
-    private static string? Start(LdndSetup setup, Action<string>? onLine)
+    private static string? Start(LdndSetup setup)
     {
         lock (Gate)
         {
@@ -109,10 +119,13 @@ public static class Ldnd
                     while (Lines.Count > KeptLines) Lines.Dequeue();
                 }
                 AppLog.Info("ldnd", text);
-                onLine?.Invoke(text);
+                _watching?.Invoke(text);
             }
-            process.OutputDataReceived += (_, e) => Line(e.Data);
-            process.ErrorDataReceived += (_, e) => Line(e.Data);
+            // Emptied at once: ldnd blocked on a full pipe stops the radio.
+            var pump = new LinePump("ldnd", Line);
+            process.OutputDataReceived += (_, e) => pump.Add(e.Data);
+            process.ErrorDataReceived += (_, e) => pump.Add(e.Data);
+            process.Exited += (_, _) => pump.Complete();
             try
             {
                 if (!process.Start())

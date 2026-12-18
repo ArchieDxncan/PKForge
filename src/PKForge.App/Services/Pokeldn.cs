@@ -260,14 +260,19 @@ public static class Pokeldn
         foreach (var (name, value) in environment ?? new Dictionary<string, string>()) start.Environment[name] = value;
 
         using var process = new Process { StartInfo = start, EnableRaisingEvents = true };
-        process.OutputDataReceived += (_, e) => { if (e.Data is not null) onLine(e.Data); };
-        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) onLine(e.Data); };
+        // The pipes are emptied at once: pokeldn blocked on a full pipe stops answering the Switch.
+        var pump = new LinePump("pokeldn", onLine);
+        process.OutputDataReceived += (_, e) => pump.Add(e.Data);
+        process.ErrorDataReceived += (_, e) => pump.Add(e.Data);
         if (!process.Start()) throw new InvalidOperationException("pokeldn did not start.");
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
 
         using (token.Register(() => Stop(process)))
             await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+        // Every line is handled before the caller reads what the run said.
+        pump.Complete();
+        await pump.Drained.ConfigureAwait(false);
         return process.ExitCode;
     }
 
