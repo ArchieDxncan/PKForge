@@ -46,7 +46,7 @@ internal static class TradeFlow
     /// <summary>Trades the Transfer Bank's updated copy of one HOME Pokémon; returns the status line, or null.</summary>
     public static Task<string?> FromTransferAsync(Grid host, IBankService bank, TransferBankView view, HomeTrackerService tracking,
         TransferBankItem item) =>
-        RunAsync(host, bank, [new Outgoing(item.Copy.Nickname, $"{item.GameName}, updated for HOME", () => (item.Copy.Data, item.Copy.Format), _ =>
+        RunAsync(host, bank, [new Outgoing(item.Copy.Nickname, $"{item.GameName}, updated for HOME", () => (item.Copy.Data, item.Copy.Format), toGame =>
         {
             if (tracking.Entity(item.Tracker) is not { } home) return (null, null, "PKForge's copy of this HOME Pokémon could not be read.");
             var copy = TransferBankBuilder.ForSwordShield(home, item.Copy, out _, out var refusal);

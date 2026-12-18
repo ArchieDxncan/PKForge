@@ -78,8 +78,8 @@ public sealed partial class HomePage
         var which = await PadMenu.PickAsync(_hostGrid, "Start a Trade", "Which game is the Switch playing?",
             [.. games.Select(g => new PadOption(g.Name, IconPath: "game",
                 Detail: g == global::PKForge.Engine.TradeGames.SwordShield ? "Over LAN: pick and offer once the Switch has linked." : "Over local wireless: pick first, then PKForge joins the Switch."))]);
-        if (which is not { } picked) return false;
-        if (games[picked] != global::PKForge.Engine.TradeGames.SwordShield) return await PickToTradeAsync(games[picked]);
+        if (which is not { } gameIndex) return false;
+        if (games[gameIndex] != global::PKForge.Engine.TradeGames.SwordShield) return await PickToTradeAsync(games[gameIndex]);
         if (!await PadMenu.ConfirmAsync(_hostGrid, "Start a Trade",
                 "Start a Trade runs over LAN: turn on LAN mode on the Switch (Options, then L, R and the Left Stick together) and keep it on the same network as this PC. "
                 + "Over local wireless PKForge can only join a trade, and Start a Trade needs to host.", "Continue"))
