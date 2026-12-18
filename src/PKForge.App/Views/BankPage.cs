@@ -1079,6 +1079,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         var held = IsLocked(entry.Box); // a locked box keeps it: nothing that takes it out or moves it
         if (!held) options.Add(new PadOption("Send to game…", IconPath: "send", Detail: "It leaves the bank."));
         if (Allowed(SaveAction.Duplicate)) options.Add(new PadOption("Copy to game…", IconPath: "copy", Detail: "The original stays in the bank."));
+        if (!held && Services.Pokeldn.Available) options.Add(new PadOption("Trade over LAN…", IconPath: "eden", Detail: "With Sword/Shield, through pokeldn. It leaves the bank."));
         if (!held) options.Add(new PadOption("Move (carry)", IconPath: "move"));
         options.Add(new PadOption("Export .pk file", IconPath: "export"));
         options.Add(new PadOption("Save .pk file to a folder", IconPath: "folder"));
@@ -1141,6 +1142,9 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             case "Copy to game…":
                 if (await DeniedAsync(SaveAction.Duplicate)) return;
                 await SendToGamePickerAsync(entry, keepOriginal: true);
+                return;
+            case "Trade over LAN…":
+                await TradeOverLanAsync([entry]);
                 return;
             case "Move (carry)":
                 _carryId = entry.Id;
@@ -1218,6 +1222,8 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             options.Add(new PadOption("Export as a PKSM bank", IconPath: "export"));
             if (targets.ConnectedLabel is not null || targets.Detected.Length > 0)
                 options.Add(new PadOption("Send to a game…", IconPath: "send", Detail: selection.Count == 1 ? "It leaves the bank." : "They leave the bank."));
+            if (Services.Pokeldn.Available && selection.Count <= 6)
+                options.Add(new PadOption("Trade over LAN…", IconPath: "eden", Detail: "With Sword/Shield, through pokeldn, one per trade."));
             options.Add(new PadOption("Release from bank…", IconPath: "release", Detail: "Can't be undone."));
         }
         if (_anchor is not null && _anchor != (_boxIndex, _selectedSlot))
@@ -1292,6 +1298,9 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 return;
             case "Send to a game…":
                 await SendSelectionToGameAsync(selection);
+                return;
+            case "Trade over LAN…":
+                await TradeOverLanAsync(selection);
                 return;
             case "Release from bank…":
                 await ReleaseSelectionAsync(selection);
@@ -2048,6 +2057,18 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
 
     /// <summary>Withdraw into ANY detected game: pick the destination, the transfer service
     /// converts the format, backs up, and writes. No need to connect the save first.</summary>
+    /// <summary>Trades the Pokémon to Sword/Shield over LAN through pokeldn (LanTradeFlow); a locked box keeps its own.</summary>
+    private async Task TradeOverLanAsync(IReadOnlyList<BankEntry> entries)
+    {
+        var status = await LanTradeFlow.FromBankAsync(_hostGrid, _bank, entries.Where(e => !IsLocked(e.Box)).ToList());
+        if (status is null) return;
+        _boxViewModel.Status = status;
+        RefreshBoxEntries();
+        UpdatePageLabel();
+        UpdatePreview();
+        RepaintGrid();
+    }
+
     private async Task SendToGamePickerAsync(BankEntry entry, bool keepOriginal = false)
     {
         // A send leaves the bank (a move); keeping the original is a copy, which Hardcore refuses

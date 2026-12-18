@@ -779,6 +779,18 @@ public sealed class HomeTrackerService(
         return outcome;
     }
 
+    /// <summary>
+    /// Marks a Changed in game Pokémon's updated copy as sent some other way than a save (a LAN trade into
+    /// Sword/Shield), as <see cref="SendUpdateAsync"/> does once its save is written: it now waits for HOME.
+    /// </summary>
+    public async Task MarkUpdateSentAsync(ulong tracker, CancellationToken cancellationToken = default)
+    {
+        if (Statuses.FirstOrDefault(s => s.Link.Tracker == tracker && s.State == HomeLinkState.ChangedInGame)?.Link is not { } link) return;
+        if (store.Entries().FirstOrDefault(e => e.Tracker == tracker) is not { } entry) return;
+        store.SaveLink(link with { UpdateHash = entry.Hash });
+        await RefreshAsync(tracker, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>What updating the game copy from HOME would bring and leave out, without writing anything.</summary>
     public async Task<(HomeGameCopy? Copy, HomeGameSlot? Game, IReadOnlyList<string> Applied, IReadOnlyList<string> LeftOut, string? Refusal)>
         PreviewGameUpdateAsync(HomeLink link, CancellationToken cancellationToken = default)

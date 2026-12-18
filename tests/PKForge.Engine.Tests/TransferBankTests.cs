@@ -152,4 +152,58 @@ public sealed class TransferBankTests
         Assert.Equal((byte)Ball.Great, back.Ball);
         Assert.Equal(played.Version, back.Version);
     }
+
+    [Fact]
+    public void A_Scarlet_update_remade_for_Sword_keeps_HOME_s_tracker_and_what_it_did()
+    {
+        var sent = Made(GameVersion.SL, Species.Pikachu);
+        sent.CurrentLevel = 20;
+        var home = InHome(sent);
+        var played = sent.Clone();
+        played.CurrentLevel = 35;
+        var item = TransferBankBuilder.Build(home, Bytes(played), "PK9", out var refusal);
+        Assert.True(item is not null, refusal);
+
+        var sword = TransferBankBuilder.ForGame(home, item!.Copy, typeof(PK8), "Sword/Shield", out _, out refusal);
+
+        Assert.True(sword is not null, refusal);
+        Assert.Equal("PK8", sword!.Format);
+        var copy = EntityBytes.Parse(sword.Data, sword.Format)!;
+        Assert.Equal(35, copy.CurrentLevel);
+        Assert.Equal(home.Tracker, ((IHomeTrack)copy).Tracker);
+        Assert.Equal(sent.EncryptionConstant, copy.EncryptionConstant);
+        Assert.True(TradeIdentity.Same(sword.Data, sword.Format, item.Copy.Data, item.Copy.Format));
+    }
+
+    [Fact]
+    public void A_Z_A_update_can_t_be_remade_for_Sword()
+    {
+        var za = Made(GameVersion.ZA, Species.Pikachu);
+        var home = InHome(za);
+        var item = TransferBankBuilder.Build(home, Bytes(za), "PA9", out var refusal);
+        Assert.True(item is not null, refusal);
+
+        Assert.Null(TransferBankBuilder.ForGame(home, item!.Copy, typeof(PK8), "Sword/Shield", out _, out refusal));
+        Assert.Contains("Sword/Shield", refusal);
+    }
+
+    [Fact]
+    public void Trade_identity_follows_the_HOME_tracker_then_the_Pokemon_s_own_identity()
+    {
+        var mon = Made(GameVersion.SW, Species.Pikachu);
+        var other = mon.Clone();
+        ((IHomeTrack)mon).Tracker = 0x11;
+        ((IHomeTrack)other).Tracker = 0x11;
+        other.CurrentLevel = 50; // played since: still the same Pokémon
+        Assert.True(TradeIdentity.Same(Bytes(mon), "PK8", Bytes(other), "PK8"));
+
+        ((IHomeTrack)other).Tracker = 0x22;
+        Assert.False(TradeIdentity.Same(Bytes(mon), "PK8", Bytes(other), "PK8"));
+
+        ((IHomeTrack)mon).Tracker = 0;
+        ((IHomeTrack)other).Tracker = 0;
+        Assert.True(TradeIdentity.Same(Bytes(mon), "PK8", Bytes(other), "PK8"));
+        other.PID ^= 1;
+        Assert.False(TradeIdentity.Same(Bytes(mon), "PK8", Bytes(other), "PK8"));
+    }
 }

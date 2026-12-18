@@ -67,4 +67,33 @@ public static class TransferBankBuilder
         var made = HomeTracking.CopyOf(copy);
         return new TransferBankItem(home.Tracker, SummaryGames.NameOf(made.Format), made, notes);
     }
+
+    /// <summary>
+    /// An updated copy (<paramref name="copy"/>, in the game it goes back through) remade for another Switch
+    /// game: HOME's own copy for <paramref name="targetType"/> with the update laid on top, as the Transfer Bank
+    /// builds its own. A LAN trade into Sword/Shield takes it this way. The copy itself when it is already that
+    /// game's; null, with a reason, when HOME can't send it there.
+    /// </summary>
+    /// <summary><see cref="ForGame"/> for Sword/Shield, which a LAN trade goes to.</summary>
+    public static HomeGameCopy? ForSwordShield(HomeEntity home, HomeGameCopy copy, out IReadOnlyList<string> notes, out string? refusal) =>
+        ForGame(home, copy, typeof(PK8), "Sword/Shield", out notes, out refusal);
+
+    public static HomeGameCopy? ForGame(HomeEntity home, HomeGameCopy copy, Type targetType, string gameName,
+        out IReadOnlyList<string> notes, out string? refusal)
+    {
+        notes = [];
+        refusal = null;
+        if (EntityBytes.Parse(copy.Data, copy.Format) is not { Species: > 0 } updated)
+        {
+            refusal = "The updated copy could not be read.";
+            return null;
+        }
+        if (updated.GetType() == targetType) return copy;
+        if (!TransferFormat.Allowed(home).Contains(targetType))
+        {
+            refusal = $"HOME can't send {PokemonHistoryService.Name(home.Pokemon.Species)} to {gameName}.";
+            return null;
+        }
+        return HomeUpdateBuilder.Build(home, updated, targetType, out notes, out refusal) is { } built ? HomeTracking.CopyOf(built) : null;
+    }
 }
