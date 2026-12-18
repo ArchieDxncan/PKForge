@@ -98,6 +98,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     public static PairedBoxPage ForPokeldnBank(IServiceProvider services, PokeldnBankView received, OnlineTradeSession? trade)
     {
         if (trade is null) return ForReadOnly(services, received);
+        received.AttachTransfer(services.GetRequiredService<HomeTrackerService>(), services.GetRequiredService<ISaveEngine>());
         var left = new TransferSide(received, services.GetRequiredService<IGameDataService>(),
             services.GetRequiredService<ISaveEngine>(), services.GetRequiredService<IMonSummaryService>());
         var page = new PairedBoxPage(services, new EmptySide(), bankView: true, left: left);
@@ -118,6 +119,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     /// </summary>
     public static PairedBoxPage ForPokeldnPick(IServiceProvider services, PokeldnBankView received, TradeGame game)
     {
+        received.AttachTransfer(services.GetRequiredService<HomeTrackerService>(), services.GetRequiredService<ISaveEngine>());
         var left = new TransferSide(received, services.GetRequiredService<IGameDataService>(),
             services.GetRequiredService<ISaveEngine>(), services.GetRequiredService<IMonSummaryService>());
         var page = new PairedBoxPage(services, new EmptySide(), bankView: true, left: left)
@@ -147,7 +149,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         const float text = 30;
         EditorPaint.PaintSection(canvas, new SKRect(0, 28, width, 92), $"Trade with {game.Name}", face, 1);
         var y = 92f;
-        foreach (var line in SummaryInk.Wrap("Pick the Pokémon to trade, then choose Trade it. PKForge then joins your Switch over local wireless.",
+        foreach (var line in SummaryInk.Wrap("Pick the Pokémon to trade, then choose Trade it. PKForge then links with your Switch.",
                      text, width - 64))
         {
             y += SummaryInk.Leading(text);
@@ -165,7 +167,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     {
         if (_pickGame is not { } game || _pickView is not { } view) return;
         if (!await PadMenu.ConfirmAsync(_hostGrid, $"Trade {entry.Info.Nickname}?",
-                $"PKForge joins {game.Name} over local wireless and offers {entry.Info.Nickname}. What comes back takes its place here.", "Trade it"))
+                $"PKForge links with {game.Name} and offers {entry.Info.Nickname}. What comes back takes its place here.", "Trade it"))
             return;
         var said = await TradeFlow.FromPokeldnBankAsync(_hostGrid, view, entry, game);
         RefreshRight();
@@ -1080,7 +1082,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             if (_trade is { Ended: null })
                 options.Insert(0, new("Offer for trade", IconPath: "trade", Detail: "The Switch sees it; the trade goes ahead once you both press Trade."));
             if (_pickGame is { } pickGame)
-                options.Insert(0, new("Trade it", IconPath: "trade", Detail: $"PKForge joins {pickGame.Name} and offers it."));
+                options.Insert(0, new("Trade it", IconPath: "trade", Detail: $"PKForge links with {pickGame.Name} and offers it."));
             if (_trade is null && _pickGame is null) options.Add(new("Copy it to the Bank", IconPath: "bank", Detail: "The PokeLDN bank keeps it."));
             options.Add(new("Export the .pk file", IconPath: "export", Detail: "Share it as a file."));
         }
@@ -1105,7 +1107,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             options.Add(new("Send to Poképark", IconPath: "park", Detail: "It comes to live in the park. HOME is not changed."));
         }
         if (!side.ReadOnly) options.Add(new("Release", IconPath: "release"));
-        // The PokeLDN bank's Pokémon (files in pokeldn's Received folder) can go.
+        // The PokeLDN bank's own Pokémon (files in pokeldn's Received folder) can go; the Transfer Bank's beside them can't.
         if (side is TransferSide { Received: { } releasing } && transferEntry is not null && releasing.PathOf(transferEntry.Id) is not null)
             options.Add(new("Release", IconPath: "release", Detail: "Its file is deleted. Can't be undone."));
 

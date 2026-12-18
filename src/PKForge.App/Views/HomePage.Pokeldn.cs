@@ -26,7 +26,7 @@ public sealed partial class HomePage
             var options = new[]
             {
                 new PadOption("Start a Trade", IconPath: "trade",
-                    Detail: "Trade from the PokeLDN bank with any Switch game pokeldn knows: Sword/Shield live over LAN, the others over local wireless."),
+                    Detail: "Trade from the PokeLDN bank with any Switch game pokeldn knows: pick a Pokémon, then PKForge links with the Switch."),
                 new PadOption("PokeLDN Bank", IconPath: "bank", Detail: "The Pokémon you trade with: what your trades brought, and what you added from the Bank."),
                 installed is null
                     ? new PadOption("Download pokeldn", IconPath: "download", Detail: "Needed for every trade and Switch save.")
@@ -66,57 +66,16 @@ public sealed partial class HomePage
 
     // ---- Trades PKForge plays itself ----
 
-    private const string LinkCodeKey = TradeFlow.LinkCodeKey;
-
-    /// <summary>Start a Trade: the Link Code, then pokeldn hosts over LAN and the PokeLDN bank opens once the Switch links.
-    /// pokeldn's trade with PKForge always hosts, and hosting over local wireless is untested on Windows, so this is LAN
-    /// only for now. True when it started.</summary>
+    /// <summary>Start a Trade: which game, then the PokeLDN bank opens to pick from (<see cref="PickToTradeAsync"/>).
+    /// True when it opened.</summary>
     private async Task<bool> StartTradeAsync()
     {
-        if (await TradeFlow.ExeAsync(_hostGrid) is not { } exe) return false;
+        if (await TradeFlow.ExeAsync(_hostGrid) is null) return false;
         var games = global::PKForge.Engine.TradeGames.All;
         var which = await PadMenu.PickAsync(_hostGrid, "Start a Trade", "Which game is the Switch playing?",
             [.. games.Select(g => new PadOption(g.Name, IconPath: "game",
-                Detail: g == global::PKForge.Engine.TradeGames.SwordShield ? "Over LAN: pick and offer once the Switch has linked." : "Over local wireless: pick first, then PKForge joins the Switch."))]);
-        if (which is not { } gameIndex) return false;
-        if (games[gameIndex] != global::PKForge.Engine.TradeGames.SwordShield) return await PickToTradeAsync(games[gameIndex]);
-        if (!await PadMenu.ConfirmAsync(_hostGrid, "Start a Trade",
-                "Start a Trade runs over LAN: turn on LAN mode on the Switch (Options, then L, R and the Left Stick together) and keep it on the same network as this PC. "
-                + "Over local wireless PKForge can only join a trade, and Start a Trade needs to host.", "Continue"))
-            return false;
-        const PokeldnLink link = PokeldnLink.Lan;
-        var code = Preferences.Default.Get(LinkCodeKey, "");
-        while (true)
-        {
-            var shown = code.Length == 8 ? $"{code[..4]} {code[4..]}" : "None";
-            var choice = await PadMenu.PickAsync(_hostGrid, "Link Code",
-                "Your Switch searches with the same code from Y-Comm › Link Trade. With none, it finds this PC without one.",
-                new PadOption($"Start with code: {shown}", IconPath: "trade"),
-                new PadOption("Set the Link Code", IconPath: "rename", Detail: "8 digits; leave it empty for none."));
-            if (choice is not { } picked) return false;
-            if (picked == 0) break;
-            var typed = await TextPopup.ShowLineAsync(_hostGrid, "Link Code", "8 digits, as on the Switch", code, "Save", numeric: true);
-            if (typed is null) continue;
-            if (PokeldnTrade.LinkCode(typed) is { } valid)
-            {
-                code = valid;
-                Preferences.Default.Set(LinkCodeKey, code);
-            }
-            else await PadMenu.ShowAsync(_hostGrid, "Not a Link Code", "A Link Code is 8 digits.", "OK");
-        }
-        OnlineTradeSession session;
-        try { session = OnlineTradeSession.Start(exe, link, code, null); }
-        catch (Exception error) when (error is System.Net.Sockets.SocketException or IOException or ArgumentException or InvalidOperationException)
-        {
-            AppLog.Error("pokeldn", "The trade could not start", error);
-            await PadMenu.ShowAsync(_hostGrid, "The trade couldn't start", Domain.ErrorText.Plain(error), "OK");
-            return false;
-        }
-        // The PokeLDN bank opens once the Switch has linked: until then there is no one to offer to.
-        if (!await OnlineTradePanel.WaitForSwitchAsync(_hostGrid, session)) return false;
-        await OpenPokeldnBankAsync(session);
-        _viewModel.Status = "Linked: pick a Pokémon in the PokeLDN bank and choose Offer for trade.";
-        return true;
+                Detail: g == global::PKForge.Engine.TradeGames.SwordShield ? "Over LAN or local wireless: pick first, then PKForge links with the Switch." : "Over local wireless: pick first, then PKForge joins the Switch."))]);
+        return which is { } gameIndex && await PickToTradeAsync(games[gameIndex]);
     }
 
     /// <summary>
@@ -126,7 +85,8 @@ public sealed partial class HomePage
     /// </summary>
     private async Task<bool> PickToTradeAsync(global::PKForge.Engine.TradeGame game)
     {
-        if (TradeFlow.WirelessMissing() is { } missing)
+        // Sword/Shield can trade over LAN; the others need local wireless.
+        if (game != global::PKForge.Engine.TradeGames.SwordShield && TradeFlow.WirelessMissing() is { } missing)
         {
             await PadMenu.ShowAsync(_hostGrid, "Local wireless isn't set up",
                 $"{game.Name} trades over local wireless, through the USB Wi-Fi adapter. {missing}", "OK");
@@ -142,7 +102,7 @@ public sealed partial class HomePage
             return false;
         }
         await Navigation.PushAsync(PairedBoxPage.ForPokeldnPick(services, view, game));
-        _viewModel.Status = $"Pick a Pokémon in the PokeLDN bank and choose Trade it: PKForge then joins {game.Name}.";
+        _viewModel.Status = $"Pick a Pokémon in the PokeLDN bank and choose Trade it: PKForge then links with {game.Name}.";
         return true;
     }
 

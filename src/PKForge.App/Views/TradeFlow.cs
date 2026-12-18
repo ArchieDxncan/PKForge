@@ -120,7 +120,12 @@ internal static class TradeFlow
             if (role is not { } chosen) return null;
             lanRole = chosen == 0 ? PokeldnRole.Host : PokeldnRole.Join;
         }
-        var code = swordShield ? "" : Preferences.Default.Get(LinkCodeKey, "");
+        var code = "";
+        if (!swordShield)
+        {
+            if (await AskCodeAsync(host, game) is not { } chosenCode) return null;
+            code = chosenCode;
+        }
 
         var folder = Path.Combine(Pokeldn.TradesFolder, DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture));
         var (offers, refusal) = await Task.Run(() => Offers(engine, legality, outgoing, folder, game, leafGreen));
@@ -250,6 +255,32 @@ internal static class TradeFlow
                 .OrderBy(File.GetLastWriteTimeUtc).ThenBy(path => path, StringComparer.Ordinal)];
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return []; }
+    }
+
+    /// <summary>The Link Code the Switch searches with (kept for next time): "" for none; null when backed out.</summary>
+    private static async Task<string?> AskCodeAsync(Grid host, TradeGame game)
+    {
+        var code = Preferences.Default.Get(LinkCodeKey, "");
+        while (true)
+        {
+            var shown = code.Length == 8 ? $"{code[..4]} {code[4..]}" : "None";
+            var choice = await PadMenu.PickAsync(host, "Link Code",
+                $"{game.Name} searches with the same code from its Link Trade menu.",
+                new PadOption($"Use code: {shown}", IconPath: "trade"),
+                new PadOption("Set the Link Code", IconPath: "rename", Detail: "8 digits; leave it empty for none."));
+            if (choice is not { } picked) return null;
+            if (picked == 0) return code;
+            var typed = await TextPopup.ShowLineAsync(host, "Link Code", "8 digits, as on the Switch", code, "Save", numeric: true);
+            if (typed is null) continue;
+            if (typed.Length == 0) code = "";
+            else if (PokeldnTrade.LinkCode(typed) is { } valid) code = valid;
+            else
+            {
+                await PadMenu.ShowAsync(host, "Not a Link Code", "A Link Code is 8 digits.", new PadOption("OK"));
+                continue;
+            }
+            Preferences.Default.Set(LinkCodeKey, code);
+        }
     }
 
     /// <summary>The downloaded pokeldn.exe; when there is none, says where to download it.</summary>

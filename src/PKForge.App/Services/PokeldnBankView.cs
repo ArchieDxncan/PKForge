@@ -7,7 +7,8 @@ namespace PKForge.App.Services;
 
 /// <summary>
 /// The PokeLDN bank, as the Bank screen reads a bank: every Pokémon file in pokeldn's Received folder
-/// (<see cref="Pokeldn.ReceivedFolder"/>), filling the boxes in order, oldest first, as a bank does. Read only
+/// (<see cref="Pokeldn.ReceivedFolder"/>), filling the boxes in order, oldest first, as a bank does; in a trade, the
+/// Transfer Bank's boxes after them (<see cref="AttachTransfer"/>), so going left from the first box reaches them. Read only
 /// here: trades fill the folder, and a Pokémon traded away from it leaves it, what came over taking its slot (<see cref="SwapInAsync"/>).
 /// </summary>
 public sealed class PokeldnBankView : IBankService
@@ -16,10 +17,37 @@ public sealed class PokeldnBankView : IBankService
     private readonly Dictionary<Guid, (string Path, byte[] Data)> _items = [];
     private IReadOnlyList<BankEntry> _entries = [];
     private IReadOnlyList<string> _boxNames = ["PokeLDN"];
+    private IReadOnlyList<(string Path, byte[] Data, BankEntryInfo Info, string Game)> _found = [];
+    private TransferBankView? _transfer;
 
     public PokeldnBankView(ISaveEngine engine) => _engine = engine;
 
     public string Folder { get; } = Pokeldn.ReceivedFolder;
+
+    /// <summary>
+    /// For a trade: the Transfer Bank's updated HOME copies join as boxes after the PokeLDN bank's, read in the background.
+    /// One traded away stays in the Transfer Bank.
+    /// </summary>
+    public void AttachTransfer(HomeTrackerService tracking, ISaveEngine engine)
+    {
+        if (_transfer is not null || TransferBankView.Waiting(tracking) == 0) return;
+        _transfer = new TransferBankView(tracking, engine);
+        _transfer.Changed += () =>
+        {
+            Lay(_found);
+            Changed?.Invoke();
+        };
+        _ = LoadTransferAsync(_transfer);
+    }
+
+    private static async Task LoadTransferAsync(TransferBankView transfer)
+    {
+        try { await transfer.ReloadAsync().ConfigureAwait(false); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or OperationCanceledException)
+        {
+            AppLog.Warn("pokeldn", $"The Transfer Bank could not be read for the trade: {error.Message}");
+        }
+    }
 
     /// <summary>Where traded-away Pokémon's files go: kept, out of the bank.</summary>
     public static string TradedAwayFolder => Path.Combine(FileSystem.AppDataDirectory, "pokeldn", "traded away");
@@ -45,6 +73,12 @@ public sealed class PokeldnBankView : IBankService
     /// </summary>
     public async Task SwapInAsync(Guid sent, string? receivedPath)
     {
+        // A Transfer Bank Pokémon stays in the Transfer Bank: what came over joins the PokeLDN bank.
+        if (_transfer?.ItemOf(sent) is not null)
+        {
+            await ReloadAsync().ConfigureAwait(false);
+            return;
+        }
         if (receivedPath is not null && PathOf(sent) is { } sentPath)
         {
             try { File.SetLastWriteTimeUtc(receivedPath, File.GetLastWriteTimeUtc(sentPath)); }
@@ -130,9 +164,11 @@ public sealed class PokeldnBankView : IBankService
         return found;
     }
 
-    // The Pokémon fill the boxes in order, oldest first, as a bank does ("Box 1", "Box 2").
+    // The Pokémon fill the boxes in order, oldest first, as a bank does ("Box 1", "Box 2"); then the Transfer Bank's,
+    // when attached.
     private void Lay(IReadOnlyList<(string Path, byte[] Data, BankEntryInfo Info, string Game)> found)
     {
+        _found = found;
         var items = new Dictionary<Guid, (string, byte[])>();
         var entries = new List<BankEntry>();
         var names = new List<string>();
@@ -150,6 +186,12 @@ public sealed class PokeldnBankView : IBankService
             foreach (var (id, item) in items) _items[id] = item;
         }
         if (names.Count == 0) names.Add("Box 1");
+        var ownBoxes = names.Count;
+        if (_transfer is { Count: > 0 } transfer)
+        {
+            foreach (var entry in transfer.GetAll()) entries.Add(entry with { Box = entry.Box + ownBoxes });
+            for (var b = 0; b < transfer.BoxCount; b++) names.Add($"Transfer Bank · {transfer.BoxName(b)}");
+        }
         _entries = entries;
         _boxNames = names;
     }
@@ -164,6 +206,7 @@ public sealed class PokeldnBankView : IBankService
 
     public byte[] GetData(Guid id)
     {
+        if (_transfer?.ItemOf(id) is not null) return _transfer.GetData(id);
         lock (_items)
             return _items.TryGetValue(id, out var item) ? item.Data.ToArray()
                 : throw new KeyNotFoundException("That Pokémon is not in the PokeLDN bank any more.");
