@@ -103,7 +103,7 @@ internal static class TradeFlow
             }
             game = preset;
         }
-        else if (await PickGameAsync(host, outgoing, wired) is { } chosenGame) game = chosenGame;
+        else if (await PickGameAsync(host, engine, legality, outgoing, wired) is { } chosenGame) game = chosenGame;
         else return null;
         var swordShield = game == TradeGames.SwordShield;
         PokeldnLink link;
@@ -309,26 +309,54 @@ internal static class TradeFlow
     }
 
     /// <summary>
-    /// The game menu, oldest first: the games every Pokémon going out can go to (none older than its own game,
-    /// except those HOME links), of those PKForge trades with so far. Null when there's none, or none is picked.
+    /// The game menu, newest first: the games every Pokémon going out can legally go to (none older than its own
+    /// game, except those HOME links, and PKHeX finds it legal there), of those PKForge trades with. Null when
+    /// there's none, or none is picked.
     /// </summary>
-    private static async Task<TradeGame?> PickGameAsync(Grid host, IReadOnlyList<Outgoing> outgoing, IReadOnlyList<TradeGame> wired)
+    private static async Task<TradeGame?> PickGameAsync(Grid host, ISaveEngine engine, ILegalityService legality,
+        IReadOnlyList<Outgoing> outgoing, IReadOnlyList<TradeGame> wired)
     {
-        var games = await Task.Run(() => outgoing
-            .Select(o => { var (data, format) = o.Original(); return TradeGames.For(data, format); })
-            .Aggregate(wired.AsEnumerable(), (open, theirs) => open.Where(g => theirs.Contains(g)))
-            .ToList());
+        var checking = LoadingOverlay.Show(host, "Trade", "Checking which games it can go to…");
+        List<TradeGame> games;
+        try
+        {
+            games = await Task.Run(() => outgoing
+                .Select(o => { var (data, format) = o.Original(); return TradeGames.For(data, format); })
+                .Aggregate(wired.AsEnumerable(), (open, theirs) => open.Where(g => theirs.Contains(g)))
+                .Where(game => outgoing.All(o => LegalOffer(engine, legality, o, game)))
+                .OrderByDescending(game => game.Released)
+                .ToList());
+        }
+        finally { checking.Close(); }
         if (games.Count == 0)
         {
             var who = outgoing.Count == 1 ? outgoing[0].Nickname : "These Pokémon";
             await PadMenu.ShowAsync(host, "No game to trade with",
-                $"{who} can't go to a game PKForge trades with here: {string.Join(", ", wired.Select(g => g.Name))}. "
-                + "A game older than a Pokémon's own isn't offered, except the ones HOME links.", new PadOption("OK"));
+                $"{who} can't legally go to a game PKForge trades with here: {string.Join(", ", wired.Select(g => g.Name))}.",
+                new PadOption("OK"));
             return null;
         }
         var choice = await PadMenu.PickAsync(host, "Trade", "Which game?",
-            [.. games.Select(g => new PadOption(g.Name, IconPath: "game", Detail: $"Released {g.Released / 100}"))]);
+            [.. games.Select(g => new PadOption(g.Name, IconPath: "game"))]);
         return choice is { } picked ? games[picked] : null;
+    }
+
+    /// <summary>Whether one Pokémon's copy for <paramref name="game"/> goes into it and is legal there (as the offer
+    /// is checked when the trade starts; FireRed/LeafGreen as FireRed).</summary>
+    private static bool LegalOffer(ISaveEngine engine, ILegalityService legality, Outgoing outgoing, TradeGame game)
+    {
+        try
+        {
+            var (bytes, format, _) = outgoing.Make(game);
+            if (bytes is null) return false;
+            using var session = OpenBlank(engine, game, leafGreen: false);
+            return TransferService.TryImport(session, 0, 0, bytes, out _, format) && legality.Analyze(session, 0, 0).Valid;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            AppLog.Warn("pokeldn", $"Checking {outgoing.Nickname} for {game.Name} failed: {error.Message}");
+            return false;
+        }
     }
 
     /// <summary>How to reach Sword/Shield: its LAN mode, or local wireless through the adapter (which says what it
