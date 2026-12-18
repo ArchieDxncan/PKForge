@@ -27,7 +27,7 @@ public sealed partial class HomePage
             {
                 new PadOption("Start a Trade", IconPath: "trade",
                     Detail: "Trade from the PokeLDN bank with any Switch game pokeldn knows: Sword/Shield live over LAN, the others over local wireless."),
-                new PadOption("PokeLDN Bank", IconPath: "bank", Detail: "What your trades brought, from pokeldn's Received folder."),
+                new PadOption("PokeLDN Bank", IconPath: "bank", Detail: "The Pokémon you trade with: what your trades brought, and what you added from the Bank."),
                 installed is null
                     ? new PadOption("Download pokeldn", IconPath: "download", Detail: "Needed for every trade and Switch save.")
                     : new PadOption($"pokeldn {installed}", IconPath: "check", Detail: "Ready. Update or delete it."),
@@ -50,8 +50,8 @@ public sealed partial class HomePage
                     if (await StartTradeAsync()) return;
                     break;
                 case 1:
-                    await OpenPokeldnBankAsync(null);
-                    return;
+                    if (await ShowPokeldnListAsync()) return;
+                    break;
                 case 2:
                     if (installed is null) await DownloadPokeldnAsync();
                     else await ManagePokeldnAsync();
@@ -138,12 +138,82 @@ public sealed partial class HomePage
         if (view.Count == 0)
         {
             await PadMenu.ShowAsync(_hostGrid, "The PokeLDN bank is empty",
-                "Put Pokémon in it first: open PokeLDN Bank and choose Copy to the PokeLDN bank on a Bank Pokémon.", "OK");
+                "Put Pokémon in it first: open PokeLDN Bank and choose Add from the Bank.", "OK");
             return false;
         }
         await Navigation.PushAsync(PairedBoxPage.ForPokeldnPick(services, view, game));
         _viewModel.Status = $"Pick a Pokémon in the PokeLDN bank and choose Trade it: PKForge then joins {game.Name}.";
         return true;
+    }
+
+    /// <summary>
+    /// PokeLDN Bank, when no trade is on: its Pokémon as a plain list, each with its summary and Release, and Add from the
+    /// Bank first (the Bank beside it, to copy Pokémon in). The boxes show only in a trade. True when it left for another page.
+    /// </summary>
+    private async Task<bool> ShowPokeldnListAsync()
+    {
+        var services = IPlatformApplication.Current!.Services;
+        var view = new PokeldnBankView(services.GetRequiredService<ISaveEngine>());
+        var names = services.GetRequiredService<IGameDataService>().SpeciesNames;
+        while (true)
+        {
+            await view.ReloadAsync();
+            var entries = view.GetAll().OrderBy(e => e.Box).ThenBy(e => e.Slot).ToList();
+            var options = new List<PadOption> { new("Add from the Bank", IconPath: "copy", Detail: "The Bank beside it: copy Pokémon in to trade them.") };
+            foreach (var entry in entries)
+            {
+                var info = entry.Info;
+                var species = (uint)info.Species < (uint)names.Count ? names[info.Species] : $"#{info.Species}";
+                var game = info.SourceName.StartsWith("PokeLDN (", StringComparison.Ordinal) ? info.SourceName[9..^1] : info.SourceName;
+                options.Add(new PadOption(info.Nickname, Detail: $"{species} · Lv. {info.Level} · {game}"));
+            }
+            var picked = await PadMenu.PickAsync(_hostGrid, "PokeLDN Bank",
+                entries.Count == 0 ? "Empty. Add Pokémon from the Bank to trade them; what your trades bring lands here too."
+                    : $"{entries.Count} Pokémon. Start a Trade shows them in boxes for the game you trade with.",
+                [.. options]);
+            if (picked is not { } index) return false;
+            if (index == 0)
+            {
+                await Navigation.PushAsync(PairedBoxPage.ForPokeldnBank(services, view, null));
+                return true;
+            }
+            await PokeldnMonAsync(view, entries, index - 1);
+        }
+    }
+
+    /// <summary>One PokeLDN bank Pokémon from the list: its summary, or Release.</summary>
+    private async Task PokeldnMonAsync(PokeldnBankView view, IReadOnlyList<BankEntry> entries, int index)
+    {
+        var entry = entries[index];
+        var choice = await PadMenu.ShowAsync(_hostGrid, entry.Info.Nickname, null,
+            new PadOption("Check Summary", IconPath: "info"), new PadOption("Release", IconPath: "release"));
+        switch (choice)
+        {
+            case "Check Summary":
+            {
+                var services = IPlatformApplication.Current!.Services;
+                var engine = services.GetRequiredService<ISaveEngine>();
+                var summaries = services.GetRequiredService<IMonSummaryService>();
+                var deck = new SummaryDeck(entries.Count, _ => true, index,
+                    (i, legality) => SummaryLoaders.FromBank(view, engine, summaries, entries[i], legality), "PokeLDN Bank");
+                await MonSummaryScreen.ShowAsync(_hostGrid, services.GetRequiredService<ISpriteService>(), deck);
+                break;
+            }
+            case "Release":
+                if (!await PadMenu.ConfirmAsync(_hostGrid, $"Release {entry.Info.Nickname}?",
+                        "Its file is deleted from pokeldn's Received folder. This can't be undone.", "Release"))
+                    return;
+                try
+                {
+                    await view.ReleaseAsync(entry.Id);
+                    _viewModel.Status = $"{entry.Info.Nickname} was released.";
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    await PadMenu.ShowAsync(_hostGrid, "It couldn't be released", error.Message, "OK");
+                }
+                break;
+        }
     }
 
     /// <summary>The PokeLDN bank beside the Bank, with <paramref name="trade"/> running on it when given.</summary>

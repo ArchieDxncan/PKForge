@@ -7,7 +7,8 @@ namespace PKForge.App.Services;
 
 /// <summary>
 /// The PokeLDN bank, as the Bank screen reads a bank: every Pokémon file in pokeldn's Received folder
-/// (<see cref="Pokeldn.ReceivedFolder"/>), each game's in boxes of its own named after it, oldest first. Read only
+/// (<see cref="Pokeldn.ReceivedFolder"/>), oldest first: in a trade (<see cref="Game"/> set), the ones that can go to that
+/// game in boxes named "SWSH Compatible" and the rest after them; otherwise each game's in boxes named after it. Read only
 /// here: trades fill the folder, and a Pokémon traded away from it leaves it, what came over taking its slot (<see cref="SwapInAsync"/>).
 /// </summary>
 public sealed class PokeldnBankView : IBankService
@@ -16,10 +17,27 @@ public sealed class PokeldnBankView : IBankService
     private readonly Dictionary<Guid, (string Path, byte[] Data)> _items = [];
     private IReadOnlyList<BankEntry> _entries = [];
     private IReadOnlyList<string> _boxNames = ["PokeLDN"];
+    private IReadOnlyList<(string Path, byte[] Data, BankEntryInfo Info, string Game)> _found = [];
+    private TradeGame? _game;
 
     public PokeldnBankView(ISaveEngine engine) => _engine = engine;
 
     public string Folder { get; } = Pokeldn.ReceivedFolder;
+
+    /// <summary>The game a trade is with: its boxes come first, named "SWSH Compatible" and so on. Null: by each Pokémon's game.</summary>
+    public TradeGame? Game
+    {
+        get => _game;
+        set
+        {
+            _game = value;
+            Lay(_found);
+            if (Changed is { } changed) ThreadPool.QueueUserWorkItem(_ => changed());
+        }
+    }
+
+    /// <summary>The short name of <paramref name="game"/> on its boxes ("SWSH", "BDSP").</summary>
+    public static string Short(TradeGame game) => game.Key.ToUpperInvariant();
 
     /// <summary>Where traded-away Pokémon's files go: kept, out of the bank.</summary>
     public static string TradedAwayFolder => Path.Combine(FileSystem.AppDataDirectory, "pokeldn", "traded away");
@@ -74,6 +92,13 @@ public sealed class PokeldnBankView : IBankService
         await ReloadAsync().ConfigureAwait(false);
     }
 
+    /// <summary>Releases a Pokémon: its file is deleted from the Received folder, for good.</summary>
+    public async Task ReleaseAsync(Guid id)
+    {
+        if (PathOf(id) is { } path) await Task.Run(() => File.Delete(path)).ConfigureAwait(false);
+        await ReloadAsync().ConfigureAwait(false);
+    }
+
     /// <summary>Keeps a Pokémon that came over in a trade: a file in the folder, named as pokeldn names its own
     /// (<paramref name="game"/>, the TradeGames key, then the time).</summary>
     public string Keep(byte[] data, string extension, string game = "swsh")
@@ -123,14 +148,20 @@ public sealed class PokeldnBankView : IBankService
         return found;
     }
 
-    // Each game's Pokémon fill boxes of their own ("Sword/Shield 2" past the first), in release order.
+    // Each group's Pokémon fill boxes of their own ("Sword/Shield 2" past the first): in a trade, the ones that can go
+    // to its game then the rest; otherwise each game's, in release order.
     private void Lay(IReadOnlyList<(string Path, byte[] Data, BankEntryInfo Info, string Game)> found)
     {
+        _found = found;
         var items = new Dictionary<Guid, (string, byte[])>();
         var entries = new List<BankEntry>();
         var names = new List<string>();
         var order = TradeGames.All.Select(g => g.Name).ToList();
-        foreach (var game in found.GroupBy(f => f.Game).OrderBy(g => order.IndexOf(g.Key) is var i and >= 0 ? i : int.MaxValue))
+        IEnumerable<IGrouping<string, (string Path, byte[] Data, BankEntryInfo Info, string Game)>> groups = _game is { } trading
+            ? found.GroupBy(f => TradeGames.For(f.Data, f.Info.Format).Contains(trading) ? $"{Short(trading)} Compatible" : $"Not {Short(trading)} Compatible")
+                .OrderBy(g => g.Key.StartsWith("Not ", StringComparison.Ordinal))
+            : found.GroupBy(f => f.Game).OrderBy(g => order.IndexOf(g.Key) is var i and >= 0 ? i : int.MaxValue);
+        foreach (var game in groups)
         {
             var mons = game.ToList();
             for (var i = 0; i < mons.Count; i++)
@@ -149,7 +180,7 @@ public sealed class PokeldnBankView : IBankService
             foreach (var (id, item) in items) _items[id] = item;
         }
         _entries = entries;
-        _boxNames = names.Count > 0 ? names : ["PokeLDN"];
+        _boxNames = names.Count > 0 ? names : [_game is { } none ? $"{Short(none)} Compatible" : "PokeLDN"];
     }
 
     public event Action? Changed;
