@@ -9,8 +9,8 @@ namespace PKForge.App.Views;
 /// Trade: Pokémon go to a Switch game through pokeldn (<see cref="Pokeldn"/>), one per trade, and what the Switch
 /// sends back comes into the Bank. The game is picked from those the Pokémon can go to (<see cref="TradeGames"/>):
 /// Sword/Shield over its LAN mode or over local wireless (<see cref="PokeldnTrade"/>), every other game over local
-/// wireless through the USB Wi-Fi adapter (<see cref="PokeldnGames"/>, <see cref="Ldnd"/>). Over local wireless PKForge
-/// only joins the Switch's search; it hosts only over LAN.
+/// wireless through the USB Wi-Fi adapter (<see cref="PokeldnGames"/>, <see cref="Ldnd"/>). PKForge hosts or joins, as
+/// the player picks: some games link one way, some the other.
 /// <list type="bullet">
 /// <item>From the Bank: each is made as Send to game makes it (its HOME form for a Switch game). What comes back
 /// takes the traded Pokémon's slot, as in a real trade, and nothing is ever discarded.</item>
@@ -109,17 +109,13 @@ internal static class TradeFlow
             if (which is not { } version) return null;
             leafGreen = version == 1;
         }
-        // Over local wireless PKForge only joins: pokeldn's hosting through ldnd on Windows is untested with a Switch,
-        // and a Switch joining it was seen to link without the trade starting.
-        var lanRole = PokeldnRole.Join;
-        if (link == PokeldnLink.Lan)
-        {
-            var role = await PadMenu.PickAsync(host, $"{game.Name} trade", "Sword/Shield in LAN mode, on the same network as this PC.",
-                new PadOption("PKForge hosts", IconPath: "trade", Detail: "Your Switch joins it."),
-                new PadOption("PKForge joins", IconPath: "link", Detail: "Start once your Switch is searching."));
-            if (role is not { } chosen) return null;
-            lanRole = chosen == 0 ? PokeldnRole.Host : PokeldnRole.Join;
-        }
+        // Host or join, over LAN or local wireless: some games link one way, some the other.
+        var role = await PadMenu.PickAsync(host, $"{game.Name} trade",
+            link == PokeldnLink.Lan ? "Sword/Shield in LAN mode, on the same network as this PC." : "Over local wireless, through the USB Wi-Fi adapter.",
+            new PadOption("PKForge hosts", IconPath: "trade", Detail: "Your Switch joins it."),
+            new PadOption("PKForge joins", IconPath: "link", Detail: "Start once your Switch is searching."));
+        if (role is not { } chosen) return null;
+        var lanRole = chosen == 0 ? PokeldnRole.Host : PokeldnRole.Join;
         var code = "";
         if (!swordShield)
         {

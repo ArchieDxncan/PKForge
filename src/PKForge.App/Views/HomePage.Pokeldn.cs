@@ -74,14 +74,13 @@ public sealed partial class HomePage
         var games = global::PKForge.Engine.TradeGames.All;
         var which = await PadMenu.PickAsync(_hostGrid, "Start a Trade", "Which game is the Switch playing?",
             [.. games.Select(g => new PadOption(g.Name, IconPath: "game",
-                Detail: g == global::PKForge.Engine.TradeGames.SwordShield ? "Over LAN or local wireless: pick first, then PKForge links with the Switch." : "Over local wireless: pick first, then PKForge joins the Switch."))]);
+                Detail: g == global::PKForge.Engine.TradeGames.SwordShield ? "Over LAN or local wireless: pick first, then PKForge links with the Switch." : "Over local wireless: pick first, then PKForge links with the Switch."))]);
         return which is { } gameIndex && await PickToTradeAsync(games[gameIndex]);
     }
 
     /// <summary>
-    /// Start a Trade for a game other than Sword/Shield: pokeldn only joins those over local wireless, and a joiner takes
-    /// its offer when it starts, so the PokeLDN bank opens first; the Pokémon picked there is traded once PKForge joins
-    /// the Switch (<see cref="TradeFlow.FromPokeldnBankAsync"/>). True when the bank opened.
+    /// Start a Trade for any game: pokeldn's trades take their offer when they start, so the PokeLDN bank opens first;
+    /// the Pokémon picked there is traded once PKForge links with the Switch (<see cref="TradeFlow.FromPokeldnBankAsync"/>). True when the bank opened.
     /// </summary>
     private async Task<bool> PickToTradeAsync(global::PKForge.Engine.TradeGame game)
     {
