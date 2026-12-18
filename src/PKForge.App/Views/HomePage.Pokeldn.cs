@@ -27,7 +27,7 @@ public sealed partial class HomePage
             {
                 new PadOption("Start a Trade", IconPath: "trade",
                     Detail: "Trade from the PokeLDN bank with any Switch game pokeldn knows: pick a Pokémon, then PKForge links with the Switch."),
-                new PadOption("PokeLDN Bank", IconPath: "bank", Detail: "The Pokémon you trade with: what your trades brought, and what you added from the Bank."),
+                new PadOption("PokeLDN Bank", IconPath: "bank", Detail: "pokeldn's own Bank, the same Pokémon its Bank page shows: what you trade with."),
                 installed is null
                     ? new PadOption("Download pokeldn", IconPath: "download", Detail: "Needed for every trade and Switch save.")
                     : new PadOption($"pokeldn {installed}", IconPath: "check", Detail: "Ready. Update or delete it."),

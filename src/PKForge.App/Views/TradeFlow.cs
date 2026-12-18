@@ -369,6 +369,26 @@ internal static class TradeFlow
         return (session.ExportSlot(0, 0).Data, null);
     }
 
+    /// <summary>
+    /// A Bank Pokémon as pokeldn's Bank keeps it: as it is when it's one of the seven games' records; otherwise moved
+    /// through HOME into the first Switch game it can go to (Sword/Shield, Scarlet/Violet, Brilliant Diamond/Shining
+    /// Pearl, Legends Arceus), as HOME would. Null, with why, when it can go to none.
+    /// </summary>
+    internal static (byte[]? Data, string? Format, string? Refusal) ForPokeldnBank(ISaveEngine engine, BankEntry entry, byte[] data)
+    {
+        if (PokeldnBankRecord.Keeps(entry.Info.Format)) return (data, entry.Info.Format, null);
+        var reaches = TradeGames.For(data, entry.Info.Format);
+        string? refusal = null;
+        foreach (var game in new[] { TradeGames.SwordShield, TradeGames.ScarletViolet, TradeGames.BrilliantDiamond, TradeGames.LegendsArceus })
+        {
+            if (!reaches.Contains(game)) continue;
+            var (bytes, format) = BankHomeForms.ForGame(entry, data, TradeGames.Generation(game), game.Name);
+            using var session = OpenBlank(engine, game, leafGreen: false);
+            if (TransferService.TryImport(session, 0, 0, bytes, out refusal, format)) return (session.ExportSlot(0, 0).Data, game.Format, null);
+        }
+        return (null, null, refusal ?? $"{entry.Info.Nickname} can't go into pokeldn's Bank: HOME can't move it into a Switch game pokeldn trades with.");
+    }
+
     /// <summary>Whether a Pokémon as stored could be traded to <paramref name="game"/>: its game reaches it and PKHeX finds
     /// it legal there (FireRed/LeafGreen checked as FireRed). What the trade screens cross out.</summary>
     internal static bool LegalIn(ISaveEngine engine, ILegalityService legality, byte[] data, string? format, TradeGame game)
@@ -518,8 +538,8 @@ internal static class TradeFlow
             return $"Traded {outgoing[0].Nickname}." + Unread(unread, received);
         }
         string? kept = null;
-        try { kept = view.Keep(got.Data, Path.GetExtension(got.Path), game.Key); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        try { kept = view.Keep(got.Data, Path.GetExtension(got.Path), got.Path); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             AppLog.Error("pokeldn", "What came over could not be kept", error);
         }

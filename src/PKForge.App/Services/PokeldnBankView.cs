@@ -6,11 +6,12 @@ using PKForge.Engine;
 namespace PKForge.App.Services;
 
 /// <summary>
-/// The PokeLDN bank, as the Bank screen reads a bank: every Pokémon file in pokeldn's Received folder
-/// (<see cref="Pokeldn.ReceivedFolder"/>), each where it was put (<see cref="LayoutFile"/>), new ones in the first free
+/// The PokeLDN bank, as the Bank screen reads a bank: pokeldn's own Bank (<see cref="Pokeldn.BankFolder"/>), the same
+/// Pokémon pokeldn's Bank page shows: each record with pokeldn's .json beside it (<see cref="PokeldnBankRecord"/>);
+/// one PKForge puts there gets one too, so pokeldn sees it. Each where it was put (<see cref="LayoutFile"/>), new ones in the first free
 /// slots, oldest first; one empty box past the last used. Pokémon move in and out of it as a bank's do. In a trade, the
-/// Transfer Bank's boxes after them (<see cref="AttachTransfer"/>), so going left from the first box reaches them. Read only
-/// here: trades fill the folder, and a Pokémon traded away from it leaves it, what came over taking its slot (<see cref="SwapInAsync"/>).
+/// Transfer Bank's boxes after them (<see cref="AttachTransfer"/>), so going left from the first box reaches them. A Pokémon
+/// traded away from it leaves it, what came over taking its slot (<see cref="SwapInAsync"/>).
 /// </summary>
 public sealed class PokeldnBankView : IBankService
 {
@@ -23,7 +24,7 @@ public sealed class PokeldnBankView : IBankService
 
     public PokeldnBankView(ISaveEngine engine) => _engine = engine;
 
-    public string Folder { get; } = Pokeldn.ReceivedFolder;
+    public string Folder { get; } = Pokeldn.BankFolder;
 
     /// <summary>
     /// For a trade: the Transfer Bank's updated HOME copies join as boxes after the PokeLDN bank's, read in the background.
@@ -99,6 +100,8 @@ public sealed class PokeldnBankView : IBankService
             var target = Path.Combine(TradedAwayFolder, Path.GetFileName(path));
             if (File.Exists(target)) target = Path.Combine(TradedAwayFolder, $"{Path.GetFileNameWithoutExtension(path)}-{DateTime.Now:yyyyMMddHHmmss}{Path.GetExtension(path)}");
             File.Move(path, target);
+            // Traded, not released: pokeldn's import ledger keeps it, as pokeldn's own trades do.
+            File.Delete(Path.ChangeExtension(path, ".json"));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -107,40 +110,94 @@ public sealed class PokeldnBankView : IBankService
         await ReloadAsync().ConfigureAwait(false);
     }
 
-    /// <summary>Releases a Pokémon: its file is deleted from the Received folder, for good.</summary>
+    /// <summary>Releases a Pokémon: it and its .json are deleted from pokeldn's Bank, for good.</summary>
     public async Task ReleaseAsync(Guid id)
     {
-        if (PathOf(id) is { } path) await Task.Run(() => File.Delete(path)).ConfigureAwait(false);
+        if (PathOf(id) is { } path) await Task.Run(() => Delete(path)).ConfigureAwait(false);
         await ReloadAsync().ConfigureAwait(false);
     }
 
-    /// <summary>Keeps a Pokémon that came over in a trade: a file in the folder, named as pokeldn names its own
-    /// (<paramref name="game"/>, the TradeGames key, then the time).</summary>
-    public string Keep(byte[] data, string extension, string game = "swsh")
+    /// <summary>Keeps a Pokémon that came over in a trade (<paramref name="origin"/>: pokeldn's file of it), as pokeldn
+    /// banks one: once, by its bytes. Returns its record's path in the bank.</summary>
+    public string Keep(byte[] data, string extension, string origin) => Write(data, extension.TrimStart('.'), origin);
+
+    /// <summary>
+    /// Writes a record into the bank with pokeldn's .json, unless the bank already holds those exact bytes (then that
+    /// record's path). <paramref name="format"/> must be one the bank keeps (<see cref="PokeldnBankRecord.Keeps"/>).
+    /// </summary>
+    private string Write(byte[] data, string format, string origin)
     {
+        format = format.ToUpperInvariant();
+        if (!PokeldnBankRecord.Keeps(format)) throw new InvalidOperationException($"pokeldn's Bank doesn't keep {format} records.");
+        var digest = PokeldnBankRecord.Digest(data);
+        if (Directory.Exists(Folder))
+            foreach (var json in Directory.EnumerateFiles(Folder, "*.json"))
+                if (Meta(json)?["sha256"]?.ToString() is { } held && string.Equals(held, digest, StringComparison.OrdinalIgnoreCase)
+                    && Directory.EnumerateFiles(Folder, Path.GetFileNameWithoutExtension(json) + ".*").FirstOrDefault(f => !f.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) is { } same)
+                    return same;
+        var meta = PokeldnBankRecord.Meta(data, format, Legal(data, format), origin, DateTimeOffset.Now)
+            ?? throw new InvalidOperationException("PKHeX can't read this Pokémon.");
         Directory.CreateDirectory(Folder);
-        var stem = $"{game}-{DateTime.Now:yyyyMMdd-HHmmss}";
-        var path = Path.Combine(Folder, stem + extension);
-        for (var n = 2; File.Exists(path); n++) path = Path.Combine(Folder, $"{stem}-{n}{extension}");
+        var path = Path.Combine(Folder, PokeldnBankRecord.FileName(meta["species"]!.GetValue<string>(), format, DateTime.Now));
         File.WriteAllBytes(path, data);
+        var tmp = Path.ChangeExtension(path, ".tmp");
+        File.WriteAllText(tmp, meta.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        File.Move(tmp, Path.ChangeExtension(path, ".json"), overwrite: true);
         return path;
+    }
+
+    /// <summary>PKHeX's verdict, as pokeldn's .json keeps it; true when it can't be checked here.</summary>
+    private bool Legal(byte[] data, string format)
+    {
+        if (IPlatformApplication.Current?.Services.GetService<ILegalityService>() is not { } legality) return true;
+        try
+        {
+            using var session = _engine.OpenEntitySession(data, null, format);
+            return session is null || legality.Analyze(session, 0, 0).Valid;
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>When a record was banked (its .json's "created", Unix seconds); 0 when unknown.</summary>
+    private static double Created(string json) =>
+        Meta(json)?["created"] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<double>(out var seconds) ? seconds : 0;
+
+    private static System.Text.Json.Nodes.JsonObject? Meta(string json)
+    {
+        try { return System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(json)) as System.Text.Json.Nodes.JsonObject; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return null; }
+    }
+
+    /// <summary>
+    /// Takes a record out of the bank for good (released, or moved to PKForge's Bank): it and its .json are deleted, and
+    /// pokeldn's import ledger lets it be imported again, as pokeldn's own Remove does.
+    /// </summary>
+    private void Delete(string path)
+    {
+        var json = Path.ChangeExtension(path, ".json");
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (Meta(json) is { } meta)
+        {
+            if (meta["sha256"]?.ToString() is { Length: > 0 } digest) keys.Add(digest);
+            if (meta["imported"] is System.Text.Json.Nodes.JsonObject imported && imported["key"]?.ToString() is { Length: > 0 } key) keys.Add(key);
+        }
+        File.Delete(path);
+        File.Delete(json);
+        var ledger = Path.Combine(Folder, ".imported");
+        if (keys.Count == 0 || !File.Exists(ledger)) return;
+        var lines = File.ReadAllText(ledger).Split((char[])['\n', '\r', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        var kept = lines.Where(k => !keys.Contains(k)).ToList();
+        if (kept.Count != lines.Length) File.WriteAllText(ledger, string.Concat(kept.Select(k => k + "\n")));
     }
 
     /// <summary>Copies a Pokémon in to trade it: its file in the folder, named after it, in its own format.</summary>
-    public async Task DepositAsync(byte[] data, BankEntryInfo info)
+    public async Task DepositAsync(byte[] data, string format)
     {
-        await File.WriteAllBytesAsync(NewPath(info), data).ConfigureAwait(false);
+        await Task.Run(() => Write(data, format, "PKForge")).ConfigureAwait(false);
         await ReloadAsync().ConfigureAwait(false);
-    }
-
-    /// <summary>A free file name in the folder for a Pokémon: named after it, in its own format.</summary>
-    private string NewPath(BankEntryInfo info)
-    {
-        Directory.CreateDirectory(Folder);
-        var name = PkFileExport.FileNameFor(info.Species, info.Nickname, BankEntryFiles.ExtensionFor(info));
-        var path = Path.Combine(Folder, name);
-        for (var n = 2; File.Exists(path); n++) path = Path.Combine(Folder, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
-        return path;
     }
 
     /// <summary>Where the PokeLDN bank's Pokémon were put: file name to box and slot. PKForge's own, out of pokeldn's folder.</summary>
@@ -190,14 +247,19 @@ public sealed class PokeldnBankView : IBankService
     {
         var found = new List<(string, byte[], BankEntryInfo, string)>();
         if (!Directory.Exists(Folder)) return found;
-        IEnumerable<string> files;
-        try { files = Directory.EnumerateFiles(Folder).OrderBy(File.GetLastWriteTimeUtc).ToList(); }
+        // pokeldn's records: one the bank keeps, with its .json beside it; oldest first, by when it was banked.
+        List<(string Path, double Created)> files;
+        try
+        {
+            files = [.. Directory.EnumerateFiles(Folder)
+                .Where(path => PokeldnBankRecord.Keeps(Path.GetExtension(path).TrimStart('.')) && File.Exists(Path.ChangeExtension(path, ".json")))
+                .Select(path => (path, Created(Path.ChangeExtension(path, ".json"))))
+                .OrderBy(f => f.Item2).ThenBy(f => f.path, StringComparer.Ordinal)];
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return found; }
-        foreach (var path in files)
+        foreach (var (path, _) in files)
         {
             var format = Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
-            if (format.Length != 3 || !(format.StartsWith("PK", StringComparison.Ordinal) || format.StartsWith("PB", StringComparison.Ordinal) || format.StartsWith("PA", StringComparison.Ordinal)))
-                continue;
             try
             {
                 var bytes = File.ReadAllBytes(path);
@@ -206,7 +268,7 @@ public sealed class PokeldnBankView : IBankService
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
             {
-                AppLog.Warn("pokeldn", $"{Path.GetFileName(path)} in the Received folder could not be read: {error.Message}");
+                AppLog.Warn("pokeldn", $"{Path.GetFileName(path)} in pokeldn's Bank could not be read: {error.Message}");
             }
         }
         return found;
@@ -290,8 +352,7 @@ public sealed class PokeldnBankView : IBankService
     /// <summary>A Pokémon moved in: its file written to the folder, in the first free slot.</summary>
     public BankEntry Add(byte[] data, BankEntryInfo info)
     {
-        var path = NewPath(info);
-        File.WriteAllBytes(path, data);
+        var path = Write(data, info.Format ?? "", "PKForge");
         Lay(Read());
         Changed?.Invoke();
         return _entries.First(e => PathOf(e.Id) == path);
@@ -303,7 +364,7 @@ public sealed class PokeldnBankView : IBankService
     public void Remove(Guid id)
     {
         if (PathOf(id) is not { } path) throw ReadOnly();
-        File.Delete(path);
+        Delete(path);
         Lay(Read());
         Changed?.Invoke();
     }

@@ -168,4 +168,20 @@ public sealed class PokeldnReceivedFolderTests
             Directory.Delete(home, recursive: true);
         }
     }
+    [Fact]
+    public void The_bank_folder_is_in_documents_whatever_the_settings_say()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "pkforge-bank-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(home);
+        try
+        {
+            Assert.Equal(Path.Combine(home, "pokeldn", "Bank"), PokeldnChoices.BankFolder(home));
+            Directory.CreateDirectory(Path.Combine(home, "Documents"));
+            Assert.Equal(Path.Combine(home, "Documents", "pokeldn", "Bank"), PokeldnChoices.BankFolder(home));
+        }
+        finally
+        {
+            Directory.Delete(home, recursive: true);
+        }
+    }
 }

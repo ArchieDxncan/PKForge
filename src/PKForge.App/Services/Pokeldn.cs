@@ -69,7 +69,10 @@ public static class Pokeldn
     private static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     /// <summary>The trades' offers and received Pokémon, a folder per session.</summary>
-    /// <summary>pokeldn's Received folder, where its trades leave what came over: the PokeLDN bank's Pokémon.</summary>
+    /// <summary>pokeldn's Bank folder: the PokeLDN bank's Pokémon, each with pokeldn's .json beside it.</summary>
+    public static string BankFolder => PKForge.Domain.PokeldnChoices.BankFolder(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+    /// <summary>pokeldn's Received folder, where its own trades leave what came over.</summary>
     public static string ReceivedFolder =>
         PKForge.Domain.PokeldnChoices.ReceivedFolder(SettingsPath, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
 

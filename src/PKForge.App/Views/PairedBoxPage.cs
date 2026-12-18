@@ -92,7 +92,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     /// <summary>The Bank beside the Pokémon not in HOME, by game.</summary>
     public static PairedBoxPage ForNotInHome(IServiceProvider services, NotInHomeView missing) => ForReadOnly(services, missing);
 
-    /// <summary>The Bank beside the PokeLDN bank (pokeldn's Received folder). With <paramref name="trade"/>, the trade
+    /// <summary>The Bank beside the PokeLDN bank (pokeldn's Bank). With <paramref name="trade"/>, the trade
     /// screen instead: the PokeLDN bank alone, with the trade in the side panel beside it; a Pokémon picked there and
     /// offered opens the trade (<see cref="OnlineTradePanel"/>).</summary>
     public static PairedBoxPage ForPokeldnBank(IServiceProvider services, PokeldnBankView received, OnlineTradeSession? trade)
@@ -984,12 +984,14 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     private string? MoveToPokeldn(PokeldnBankView into, BankEntry entry, int toBox, int toSlot)
     {
         if (_bank.Bank.LockedBoxes.Contains(entry.Box)) return "That Bank box is locked.";
+        var (data, format, refusal) = TradeFlow.ForPokeldnBank(_services.GetRequiredService<ISaveEngine>(), entry, _bank.Bank.GetData(entry.Id));
+        if (data is null) return refusal;
         try
         {
-            var added = into.Add(_bank.Bank.GetData(entry.Id), entry.Info);
+            var added = into.Add(data, entry.Info with { Format = format });
             into.Move(added.Id, toBox, toSlot);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             return $"{entry.Info.Nickname} couldn't go to the PokeLDN bank: {error.Message}";
         }
@@ -1189,7 +1191,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             options.Add(new("Send to Poképark", IconPath: "park", Detail: "It comes to live in the park. HOME is not changed."));
         }
         if (!side.ReadOnly) options.Add(new("Release", IconPath: "release"));
-        // The PokeLDN bank's own Pokémon (files in pokeldn's Received folder) can go; the Transfer Bank's beside them can't.
+        // The PokeLDN bank's own Pokémon (pokeldn's Bank) can go; the Transfer Bank's beside them can't.
         if (side is TransferSide { Received: { } releasing } && transferEntry is not null && releasing.PathOf(transferEntry.Id) is not null)
             options.Add(new("Release", IconPath: "release", Detail: "Its file is deleted. Can't be undone."));
 
@@ -1259,11 +1261,14 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                 if (HardcoreMode.Blocks(SaveAction.Duplicate, out var noCopy)) { Say(noCopy); break; }
                 try
                 {
-                    await depositing.DepositAsync(_bank.Bank.GetData(bankEntry.Id), bankEntry.Info);
+                    var engine = _services.GetRequiredService<ISaveEngine>();
+                    var (copy, copyFormat, refused) = await Task.Run(() => TradeFlow.ForPokeldnBank(engine, bankEntry, _bank.Bank.GetData(bankEntry.Id)));
+                    if (copy is null) { Say(refused ?? $"{bankEntry.Info.Nickname} can't go into pokeldn's Bank."); break; }
+                    await depositing.DepositAsync(copy, copyFormat!);
                     RefreshRight();
                     Say($"{bankEntry.Info.Nickname} copied to the PokeLDN bank.");
                 }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
                 {
                     Say($"{bankEntry.Info.Nickname} couldn't be copied: {error.Message}");
                 }
@@ -1293,7 +1298,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                 break;
             case "Release" when side is TransferSide { Received: { } released } && transferEntry is not null:
                 if (!await PadMenu.ConfirmAsync(_hostGrid, $"Release {transferEntry.Info.Nickname}?",
-                        "Its file is deleted from pokeldn's Received folder. This can't be undone.", "Release"))
+                        "It is deleted from pokeldn's Bank. This can't be undone.", "Release"))
                     break;
                 try
                 {

@@ -340,8 +340,8 @@ internal sealed class OnlineTradePanel
         try
         {
             string? kept = null;
-            try { kept = _bankView.Keep(record, ".pk8"); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            try { kept = _bankView.Keep(record, ".pk8", "PKForge trade"); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
                 AppLog.Error("pokeldn", "What came over could not be kept", error);
                 await PadMenu.ShowAsync(_host, "It couldn't be kept", $"{Domain.ErrorText.Plain(error)} pokeldn's own copy is in its trades folder.", "OK");

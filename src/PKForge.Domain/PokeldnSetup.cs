@@ -36,6 +36,14 @@ public sealed record PokeldnChoices(string Keys, string Radio, string LdndExe, s
     /// <c>received</c> when set (a leading <c>~</c> is <paramref name="home"/>), else <c>Documents/pokeldn/Received</c>
     /// in <paramref name="home"/>, or <c>pokeldn/Received</c> in it when it has no Documents folder.
     /// </summary>
+    /// <summary>pokeldn's Bank folder: Documents/pokeldn/Bank (pokeldn/app/paths.py, BANK), or the home folder's
+    /// pokeldn/Bank where there is no Documents folder. Unlike Received, pokeldn's settings don't move it.</summary>
+    public static string BankFolder(string home)
+    {
+        var documents = Path.Combine(home, "Documents");
+        return Path.Combine(Directory.Exists(documents) ? documents : home, "pokeldn", "Bank");
+    }
+
     public static string ReceivedFolder(string settingsPath, string home)
     {
         try
