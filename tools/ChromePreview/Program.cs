@@ -17,6 +17,14 @@ if (args.Length > 0 && args[0] == "icons")
         Path.Combine(root, "src/PKForge.App/Resources/Fonts/NDS12.ttf"), Path.Combine(sheetDir, "icon_sheet.png"));
     return;
 }
+if (args.Length > 0 && args[0] == "trade")
+{
+    // A contact sheet of the trade scene's frames. Usage: dotnet run --project tools/ChromePreview -- trade [output-dir]
+    var dir = args.Length > 1 ? args[1] : Path.Combine(root, "tools/ChromePreview/out");
+    Directory.CreateDirectory(dir);
+    TradeSheet.Render(root, Path.Combine(dir, "trade_scene.png"));
+    return;
+}
 var art = new PksmArt();
 foreach (var f in Directory.GetFiles(Path.Combine(root, "src/PKForge.App/Resources/UI/pksm"), "*.png"))
     art.Supply(Path.GetFileName(f), File.ReadAllBytes(f));

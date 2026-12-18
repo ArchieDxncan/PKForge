@@ -111,8 +111,9 @@ internal static class TradeFlow
             AppLog.Error("pokeldn", "pokeldn could not run", error);
             return $"pokeldn could not run: {error.Message}";
         }
-        // pokeldn ends as soon as the Switch leaves: the last swap stays on screen a moment before it closes.
-        if (traded > 0 && !overlay.Cancellation.IsCancellationRequested) await Task.Delay(1200);
+        // pokeldn ends as soon as the Switch leaves: the last trade's scene plays out (and the screen stays a moment)
+        // before it closes.
+        if (traded > 0 && !overlay.Cancellation.IsCancellationRequested) await Task.WhenAll(Task.Delay(1200), StageOverlay.WhenEnded);
         overlay.Close();
         AppLog.Info("pokeldn", $"pokeldn ended with {exit} after {traded} trade(s)");
 

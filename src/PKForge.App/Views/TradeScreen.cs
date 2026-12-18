@@ -13,7 +13,9 @@ namespace PKForge.App.Views;
 /// up on the right, each in the Bank's summary panel (<see cref="BankMonPanel"/>). Under them, what to do on
 /// the Switch now, the queue (ticked as trades finish) and Cancel, which says Finish once a trade is done.
 /// The right side fills in the moment pokeldn saves what the Switch shows, before anyone confirms; it
-/// changes if the Switch picks another. When a trade completes the two swap places and the next pair loads.
+/// changes if the Switch picks another. Between them the link: whether the Switch is linked and trading. When a
+/// trade completes the trade scene plays (<see cref="TradeOverlay"/>), the queue pairs what went with what came, and
+/// the next pair loads.
 /// </summary>
 internal sealed class TradeScreen
 {
@@ -32,7 +34,7 @@ internal sealed class TradeScreen
     private bool? _shownLegal;
     private string? _trainer;
     private int _traded;
-    private bool _swapping;
+    private readonly List<BankEntry?> _received = [];
 
     private readonly SKCanvasView _left = new() { InputTransparent = true, HeightRequest = 340 };
     private readonly SKCanvasView _right = new() { InputTransparent = true, HeightRequest = 340 };
@@ -41,6 +43,11 @@ internal sealed class TradeScreen
     private readonly BankMonPanel _rightPanel;
     private readonly Label _leftCaption = Caption();
     private readonly Label _rightCaption = Caption();
+    private readonly Image _link = PksmIcon.Icon("trade", 40, PksmIcon.Dark);
+    private readonly Label _linkCaption = new()
+    {
+        TextColor = UiTokens.InkSoft, FontSize = UiTokens.TextSmall, HorizontalTextAlignment = TextAlignment.Center, Text = "Not linked",
+    };
     private readonly Label _status;
     private readonly Label _hint;
     private readonly Button _stop;
@@ -77,15 +84,17 @@ internal sealed class TradeScreen
 
         var sides = new Grid
         {
-            ColumnDefinitions = [new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Star)],
+            ColumnDefinitions = [new ColumnDefinition(GridLength.Star), new ColumnDefinition(new GridLength(76)), new ColumnDefinition(GridLength.Star)],
             RowDefinitions = [new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto)],
-            ColumnSpacing = 12,
+            ColumnSpacing = 8,
             RowSpacing = 4,
         };
+        var link = new VerticalStackLayout { Spacing = 6, VerticalOptions = LayoutOptions.Center, Children = { _link, _linkCaption } };
         sides.Add(_left, 0, 0);
-        sides.Add(_right, 1, 0);
+        sides.Add(link, 1, 0);
+        sides.Add(_right, 2, 0);
         sides.Add(_leftCaption, 0, 1);
-        sides.Add(_rightCaption, 1, 1);
+        sides.Add(_rightCaption, 2, 1);
 
         var content = new VerticalStackLayout
         {
@@ -122,6 +131,7 @@ internal sealed class TradeScreen
             PokeldnStage.Failed => "Stop, check the Switch is searching from Link Trade, then try again.",
             _ => "",
         };
+        Link(status.Stage);
         if (status.Stage == PokeldnStage.Shown && status.Path is { } path) await ShowAsync(path);
         if (traded > _traded) await TradedAsync(traded);
         Captions();
@@ -155,23 +165,38 @@ internal sealed class TradeScreen
         Load();
     }
 
-    /// <summary>A trade finished: the two sides cross over, then the next offer and an empty right side load.</summary>
+    /// <summary>The link between the two sides: dark until the Switch links, then lit, white while trading.</summary>
+    private void Link(PokeldnStage stage)
+    {
+        var (tint, text) = stage switch
+        {
+            PokeldnStage.Waiting => (PksmIcon.Dark, "Not linked"),
+            PokeldnStage.Connected or PokeldnStage.Shown => (PksmIcon.Cyan, "Linked"),
+            PokeldnStage.Trading => (PksmIcon.White, "Trading…"),
+            PokeldnStage.Traded => (PksmIcon.Cyan, "Traded"),
+            _ => (PksmIcon.Dark, "Link lost"),
+        };
+        if (_linkCaption.Text == text) return;
+        _link.Source = PksmIcon.Source("trade", tint);
+        _linkCaption.Text = text;
+    }
+
+    /// <summary>A trade finished: the next offer and an empty right side load at once (pokeldn may already be on the
+    /// next), what came over joins the queue beside what went, and the trade scene plays.</summary>
     private async Task TradedAsync(int traded)
     {
-        if (!_swapping && MotionSetting.Decorative && _left.Width > 0)
-        {
-            _swapping = true;
-            var across = _right.X - _left.X;
-            SoundEffects.Play(SoundCue.PutDown);
-            await Task.WhenAll(_left.TranslateToAsync(across, 0, 320, Easing.CubicInOut), _right.TranslateToAsync(-across, 0, 320, Easing.CubicInOut));
-            _left.TranslationX = _right.TranslationX = 0;
-            _swapping = false;
-        }
+        var sent = Offer;
+        var got = _shown;
+        while (_received.Count < traded) _received.Add(_received.Count == _traded ? got : null);
         _traded = traded;
         _shown = null;
         _shownLegal = null;
         _stop.Text = "Finish";
         Load();
+        if (sent is null || got is null) return;
+        var line = $"{got.Info.Nickname} came over from {_trainer ?? "your Switch"}!";
+        await TradeOverlay.PlayAsync(_host, new TradeOverlay.Side(sent, _bank.GetData(sent.Id)), new TradeOverlay.Side(got, _bank.GetData(got.Id)),
+            line, _sprites);
     }
 
     private void Load()
@@ -217,15 +242,18 @@ internal sealed class TradeScreen
         canvas.Restore();
     }
 
-    /// <summary>The queue: each offer's sprite, the one on offer lit, the traded ones ticked.</summary>
+    /// <summary>The queue: each offer's sprite, the one on offer lit, the traded ones faded and ticked with what came
+    /// over for them beside it.</summary>
     private void PaintQueue(object? sender, SKPaintSurfaceEventArgs e)
     {
         var canvas = e.Surface.Canvas;
         canvas.Clear(SKColors.Transparent);
-        if (_offers.Length < 2) return;
+        if (_offers.Length < 2 && _traded == 0) return;
         var size = (float)e.Info.Height;
         var gap = size * 0.25f;
-        var x = (e.Info.Width - (_offers.Length * size + (_offers.Length - 1) * gap)) / 2;
+        // A traded offer takes a second cell, for what came over.
+        var cells = _offers.Length + _received.Count(r => r is not null);
+        var x = (e.Info.Width - (cells * size + (_offers.Length - 1) * gap)) / 2;
         using var lit = new SKPaint { Color = UiTokens.Green.ToSKColor().WithAlpha(90), IsAntialias = true };
         using var tick = new SKPaint { Color = UiTokens.Green.ToSKColor(), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = size * 0.09f, StrokeCap = SKStrokeCap.Round };
         using var faded = new SKPaint { Color = SKColors.White.WithAlpha(110) };
@@ -244,6 +272,14 @@ internal sealed class TradeScreen
                 path.LineTo(cell.Left + size * 0.74f, cell.Top + size * 0.9f);
                 path.LineTo(cell.Left + size * 0.95f, cell.Top + size * 0.62f);
                 canvas.DrawPath(path, tick);
+            }
+            if (i < _received.Count && _received[i] is { } came)
+            {
+                x += size;
+                var beside = SKRect.Create(x, 0, size, size);
+                if (_sprites.GetSprite(came.Info.Look) is { } got)
+                    canvas.DrawImage(SpriteImages.Of(got), beside, BoxGridRenderer.SpriteSampling);
+                else _sprites.Warm(came.Info.Look, _queue.InvalidateSurface);
             }
         }
     }
