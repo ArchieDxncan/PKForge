@@ -98,7 +98,6 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     public static PairedBoxPage ForPokeldnBank(IServiceProvider services, PokeldnBankView received, OnlineTradeSession? trade)
     {
         if (trade is null) return ForReadOnly(services, received);
-        received.AttachTransfer(services.GetRequiredService<HomeTrackerService>(), services.GetRequiredService<ISaveEngine>());
         var left = new TransferSide(received, services.GetRequiredService<IGameDataService>(),
             services.GetRequiredService<ISaveEngine>(), services.GetRequiredService<IMonSummaryService>());
         var page = new PairedBoxPage(services, new EmptySide(), bankView: true, left: left);
@@ -119,7 +118,6 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     /// </summary>
     public static PairedBoxPage ForPokeldnPick(IServiceProvider services, PokeldnBankView received, TradeGame game)
     {
-        received.AttachTransfer(services.GetRequiredService<HomeTrackerService>(), services.GetRequiredService<ISaveEngine>());
         var left = new TransferSide(received, services.GetRequiredService<IGameDataService>(),
             services.GetRequiredService<ISaveEngine>(), services.GetRequiredService<IMonSummaryService>());
         var page = new PairedBoxPage(services, new EmptySide(), bankView: true, left: left)
@@ -1107,7 +1105,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             options.Add(new("Send to Poképark", IconPath: "park", Detail: "It comes to live in the park. HOME is not changed."));
         }
         if (!side.ReadOnly) options.Add(new("Release", IconPath: "release"));
-        // The PokeLDN bank's own Pokémon (files in pokeldn's Received folder) can go; the Transfer Bank's beside them can't.
+        // The PokeLDN bank's Pokémon (files in pokeldn's Received folder) can go.
         if (side is TransferSide { Received: { } releasing } && transferEntry is not null && releasing.PathOf(transferEntry.Id) is not null)
             options.Add(new("Release", IconPath: "release", Detail: "Its file is deleted. Can't be undone."));
 
