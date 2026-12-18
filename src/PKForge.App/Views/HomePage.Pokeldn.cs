@@ -21,9 +21,8 @@ public sealed partial class HomePage
         {
             var options = new[]
             {
-                new PadOption("Start a Trade", IconPath: "trade",
-                    Detail: "Trade from the PokeLDN bank with any Switch game pokeldn knows: pick a Pokémon, then PKForge links with the Switch."),
-                new PadOption("PokeLDN Bank", IconPath: "bank", Detail: "pokeldn's own Bank, the same Pokémon its Bank page shows: what you trade with."),
+                new PadOption("Start a Trade", IconPath: "trade"),
+                new PadOption("PokeLDN Bank", IconPath: "bank"),
                 new PadOption("FireRed/LeafGreen on the Switch", IconPath: "sdcard", Detail: "Back up the Switch's save, edit it here, put it back."),
                 new PadOption("Setup", IconPath: "settings", Detail: SetupSummary()),
             };
