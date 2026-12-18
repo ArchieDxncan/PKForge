@@ -159,7 +159,7 @@ internal static class TradeFlow
         else if (WirelessMissing() is { } missing)
         {
             await PadMenu.ShowAsync(host, "Local wireless isn't set up",
-                $"{game.Name} trades over local wireless, through the USB Wi-Fi adapter. {missing} Set it up from PokeLDN on Home.", new PadOption("OK"));
+                $"{game.Name} trades over local wireless, through the USB Wi-Fi adapter. {missing} Set it up in PokeLDN → Setup on Home.", new PadOption("OK"));
             return null;
         }
         else link = PokeldnLink.Wireless;
@@ -347,7 +347,7 @@ internal static class TradeFlow
     {
         if (Pokeldn.Exe is { } exe) return exe;
         await PadMenu.ShowAsync(host, "pokeldn is needed",
-            "Trades run through pokeldn, a free program. Download it from PokeLDN on Home.",
+            "Trades run through pokeldn, a free program. Download it from PokeLDN → Setup on Home.",
             new PadOption("OK"));
         return null;
     }
@@ -416,7 +416,7 @@ internal static class TradeFlow
             case 0: return PokeldnLink.Lan;
             case 1 when missing is null: return PokeldnLink.Wireless;
             case 1:
-                await PadMenu.ShowAsync(host, "Local wireless isn't set up", $"{missing} Set it up from PokeLDN on Home.", new PadOption("OK"));
+                await PadMenu.ShowAsync(host, "Local wireless isn't set up", $"{missing} Set it up in PokeLDN → Setup on Home.", new PadOption("OK"));
                 return null;
             default: return null;
         }

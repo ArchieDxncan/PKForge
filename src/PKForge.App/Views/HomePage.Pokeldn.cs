@@ -13,30 +13,19 @@ public sealed partial class HomePage
     private DsCard? PokeldnCard() =>
         Pokeldn.Available ? new DsCard("trade", "PokeLDN") { Tapped = () => _ = ShowPokeldnAsync() } : null;
 
-    /// <summary>The PokeLDN page: one line per setup step, each with its state, then the Switch saves.</summary>
+    /// <summary>The PokeLDN page: trades, the PokeLDN bank and the Switch saves, with Setup at the bottom.</summary>
     private async Task ShowPokeldnAsync()
     {
         var at = 0;
         while (true)
         {
-            var installed = Pokeldn.InstalledVersion;
-            var keys = Pokeldn.Keys;
-            var adapter = Ldnd.Setup;
-            var adapterProblems = adapter.Problems();
             var options = new[]
             {
                 new PadOption("Start a Trade", IconPath: "trade",
                     Detail: "Trade from the PokeLDN bank with any Switch game pokeldn knows: pick a Pokémon, then PKForge links with the Switch."),
                 new PadOption("PokeLDN Bank", IconPath: "bank", Detail: "pokeldn's own Bank, the same Pokémon its Bank page shows: what you trade with."),
-                installed is null
-                    ? new PadOption("Download pokeldn", IconPath: "download", Detail: "Needed for every trade and Switch save.")
-                    : new PadOption($"pokeldn {installed}", IconPath: "check", Detail: "Ready. Update or delete it."),
-                new PadOption("Switch keys", IconPath: "key",
-                    Detail: keys is null ? "Not chosen. Local wireless needs your Switch's prod.keys; LAN doesn't." : "Chosen."),
-                new PadOption("USB Wi-Fi adapter", IconPath: "wireless",
-                    Detail: adapterProblems.Count == 0 ? $"{adapter.UsbId} · {(Ldnd.Ready ? "ldnd is running" : "ready to start")}" : adapterProblems[0]),
-                new PadOption("Test the adapter", IconPath: "play", Detail: "Starts ldnd and checks it opens the adapter."),
                 new PadOption("FireRed/LeafGreen on the Switch", IconPath: "sdcard", Detail: "Back up the Switch's save, edit it here, put it back."),
+                new PadOption("Setup", IconPath: "settings", Detail: SetupSummary()),
             };
             var choice = await PadMenu.ShowAtAsync(_hostGrid, "PokeLDN",
                 "Trades and FireRed/LeafGreen saves with your Switch, through pokeldn. Sword/Shield over LAN needs only pokeldn.",
@@ -52,14 +41,55 @@ public sealed partial class HomePage
                 case 1:
                     await OpenPokeldnBankAsync(null);
                     return;
-                case 2:
+                case 2: await ShowSwitchSavesAsync(); break;
+                case 3: await ShowPokeldnSetupAsync(); break;
+            }
+        }
+    }
+
+    /// <summary>What Setup still needs, in a line: pokeldn first, then local wireless's keys and adapter.</summary>
+    private static string SetupSummary()
+    {
+        if (Pokeldn.InstalledVersion is null) return "pokeldn isn't downloaded yet: every trade and Switch save needs it.";
+        if (TradeFlow.WirelessMissing() is { } missing) return $"pokeldn {Pokeldn.InstalledVersion}. Local wireless: {missing}";
+        return $"pokeldn {Pokeldn.InstalledVersion}, Switch keys and the USB Wi-Fi adapter.";
+    }
+
+    /// <summary>Setup: pokeldn's version, the Switch keys and the USB Wi-Fi adapter, each with its state.</summary>
+    private async Task ShowPokeldnSetupAsync()
+    {
+        var at = 0;
+        while (true)
+        {
+            var installed = Pokeldn.InstalledVersion;
+            var keys = Pokeldn.Keys;
+            var adapter = Ldnd.Setup;
+            var adapterProblems = adapter.Problems();
+            var options = new[]
+            {
+                installed is null
+                    ? new PadOption("Download pokeldn", IconPath: "download", Detail: "Needed for every trade and Switch save.")
+                    : new PadOption($"pokeldn {installed}", IconPath: "check", Detail: "Ready. Update or delete it."),
+                new PadOption("Switch keys", IconPath: "key",
+                    Detail: keys is null ? "Not chosen. Local wireless needs your Switch's prod.keys; LAN doesn't." : "Chosen."),
+                new PadOption("USB Wi-Fi adapter", IconPath: "wireless",
+                    Detail: adapterProblems.Count == 0 ? $"{adapter.UsbId} · {(Ldnd.Ready ? "ldnd is running" : "ready to start")}" : adapterProblems[0]),
+                new PadOption("Test the adapter", IconPath: "play", Detail: "Starts ldnd and checks it opens the adapter."),
+            };
+            var choice = await PadMenu.ShowAtAsync(_hostGrid, "Setup", "What pokeldn needs. Local wireless needs the keys and the adapter too.",
+                at, options);
+            var index = Array.FindIndex(options, o => o.Label == choice);
+            if (index < 0) return;
+            at = index;
+            switch (index)
+            {
+                case 0:
                     if (installed is null) await DownloadPokeldnAsync();
                     else await ManagePokeldnAsync();
                     break;
-                case 3: await ChooseKeysAsync(); break;
-                case 4: await ShowAdapterAsync(); break;
-                case 5: await TestAdapterAsync(); break;
-                case 6: await ShowSwitchSavesAsync(); break;
+                case 1: await ChooseKeysAsync(); break;
+                case 2: await ShowAdapterAsync(); break;
+                case 3: await TestAdapterAsync(); break;
             }
         }
     }

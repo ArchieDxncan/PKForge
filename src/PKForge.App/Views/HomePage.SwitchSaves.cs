@@ -117,12 +117,12 @@ public sealed partial class HomePage
     {
         if (Pokeldn.Exe is not { } exe)
         {
-            await PadMenu.ShowAsync(_hostGrid, "pokeldn is needed", "Download it from the PokeLDN page first.", "OK");
+            await PadMenu.ShowAsync(_hostGrid, "pokeldn is needed", "Download it from PokeLDN → Setup first.", "OK");
             return null;
         }
         if (TradeFlow.WirelessMissing() is { } missing)
         {
-            await PadMenu.ShowAsync(_hostGrid, "Local wireless isn't set up", $"{missing} Set it up on the PokeLDN page.", "OK");
+            await PadMenu.ShowAsync(_hostGrid, "Local wireless isn't set up", $"{missing} Set it up in PokeLDN → Setup.", "OK");
             return null;
         }
         var steps = string.Join("\n", PokeldnSaves.Steps.Select((step, i) => $"{i + 1}. {step}"));
