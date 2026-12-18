@@ -33,6 +33,41 @@ public static class Pokeldn
     /// <summary>Where PKForge keeps pokeldn: its own copy, downloaded from Settings. Nothing outside it is used.</summary>
     public static string Folder => Path.Combine(FileSystem.AppDataDirectory, "pokeldn", "app");
 
+    /// <summary>pokeldn's own data folder, shared with its app: its settings, and the <c>ldnd</c> folder that holds
+    /// ldnd.exe and the linux-firmware release (pokeldn/app/paths.py: <c>POKELDN_DATA</c>, else
+    /// <c>%APPDATA%\pokeldn</c>).</summary>
+    public static string DataFolder => Environment.GetEnvironmentVariable("POKELDN_DATA") is { Length: > 0 } data
+        ? data
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "pokeldn");
+
+    /// <summary>pokeldn's settings file, where PKForge keeps the keys, radio and adapter choices it shares.</summary>
+    public static string SettingsPath => Path.Combine(DataFolder, "settings.json");
+
+    /// <summary>Where ldnd.exe and the unpacked linux-firmware go.</summary>
+    public static string LdndFolder => Path.Combine(DataFolder, "ldnd");
+
+    /// <summary>The keys, radio and adapter choices, as pokeldn's settings hold them.</summary>
+    public static PKForge.Domain.PokeldnChoices Choices
+    {
+        get => PKForge.Domain.PokeldnChoices.Read(SettingsPath);
+        set => value.Write(SettingsPath);
+    }
+
+    /// <summary>The Switch keys file chosen, when it is still there; with none chosen, pokeldn's default place
+    /// (<c>%USERPROFILE%\.switch\prod.keys</c>) when a file is there.</summary>
+    public static string? Keys
+    {
+        get
+        {
+            var chosen = Choices.Keys;
+            var path = chosen.Length > 0 ? Environment.ExpandEnvironmentVariables(chosen.StartsWith('~') ? Home + chosen[1..] : chosen)
+                : Path.Combine(Home, ".switch", "prod.keys");
+            return File.Exists(path) ? path : null;
+        }
+    }
+
+    private static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
     /// <summary>The trades' offers and received Pokémon, a folder per session.</summary>
     public static string TradesFolder => Path.Combine(FileSystem.AppDataDirectory, "pokeldn", "trades");
 
@@ -194,7 +229,8 @@ public static class Pokeldn
     /// <paramref name="onLine"/> (on a pool thread). Cancelling closes its input, pokeldn's own Stop (it
     /// leaves the session cleanly), and kills it if it has not ended 10 s later. Returns its exit code.
     /// </summary>
-    public static async Task<int> RunAsync(string exe, IReadOnlyList<string> args, Action<string> onLine, CancellationToken token)
+    public static async Task<int> RunAsync(string exe, IReadOnlyList<string> args, Action<string> onLine, CancellationToken token,
+        string? radio = null)
     {
         var start = new ProcessStartInfo(exe)
         {
@@ -214,6 +250,9 @@ public static class Pokeldn
         start.Environment["POKELDN_MANAGED_RUN"] = "1";
         start.Environment["POKELDN_HOME_TRACKER"] = "empty";
         start.Environment["POKELDN_ALLOW_ILLEGAL"] = "0";
+        // The radio for local wireless (pokeldn/ldn/radios.py): "ldnd:" is the USB Wi-Fi adapter through ldnd's
+        // pipe. LAN mode uses none.
+        if (radio is not null) start.Environment["POKELDN_RADIO"] = radio;
 
         using var process = new Process { StartInfo = start, EnableRaisingEvents = true };
         process.OutputDataReceived += (_, e) => { if (e.Data is not null) onLine(e.Data); };

@@ -74,4 +74,33 @@ public sealed class LanTradeOfferTests
         Assert.Equal(133, pk.Species);
         Assert.Equal(0x12345678u, pk.PID);
     }
+
+    /// <summary>A Pokémon from an older game is never with its OT in Sword: the game it arrives in makes its own
+    /// trainer the handler, as PKHeX checks (TransferHandlerFlagRequired), even for the same trainer.</summary>
+    [Fact]
+    public void An_Ultra_Sun_Pokemon_arrives_with_a_handler_and_stays_legal()
+    {
+        var us = BlankSaveFile.Get(GameVersion.US, "Duncan", LanguageID.English);
+        var blank = us.BlankPKM;
+        blank.Species = (ushort)Species.Fomantis;
+        var pk7 = EncounterMovesetGenerator.GenerateEncounters(blank, us, ReadOnlyMemory<ushort>.Empty, GameVersion.US).First().ConvertToPKM(us);
+        Assert.Equal(0, pk7.CurrentHandler);
+        var bytes = new byte[pk7.SIZE_PARTY];
+        pk7.WriteDecryptedDataParty(bytes);
+
+        var pk = new PK8(Offer(bytes, "PK7"));
+
+        Assert.Equal(1, pk.CurrentHandler);
+        Assert.False(string.IsNullOrEmpty(pk.HandlingTrainerName));
+        Assert.True(new LegalityAnalysis(pk).Valid);
+    }
+
+    /// <summary>A Sword Pokémon still with its trainer is not stamped as traded.</summary>
+    [Fact]
+    public void A_Sword_Pokemon_with_its_trainer_keeps_no_handler()
+    {
+        var pk = new PK8(Offer(Mon(GameVersion.SH, 25), "PK8"));
+
+        Assert.Equal(0, pk.CurrentHandler);
+    }
 }

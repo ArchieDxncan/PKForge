@@ -127,7 +127,10 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var home = _home;
         // Cobblemon Transporter 2: Cobblemon saves and Transporter folders, opened like games.
         var cobblemon = new DsCard("ball", "Cobblemon") { Tapped = () => _ = ShowCobblemonAsync() };
-        _allCards = [bank, home, cobblemon, saves, autopilot, park, events, settings];
+        // PokeLDN (Windows): pokeldn's setup, its USB Wi-Fi adapter and the Switch's FireRed/LeafGreen saves.
+        _allCards = PokeldnCard() is { } pokeldn
+            ? [bank, home, cobblemon, saves, autopilot, park, events, pokeldn, settings]
+            : [bank, home, cobblemon, saves, autopilot, park, events, settings];
         _optionalCards = [autopilot, events];
         foreach (var card in _allCards) BlockNativeFocus(card);
         var cards = _cardRow = new Grid { ColumnSpacing = 10 };
@@ -675,6 +678,22 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         }
         var save = await ChooseSaveAsync(card, "");
         if (save is null) return;
+        // A FireRed/LeafGreen save backed up from the Switch: its backup and put-back come first.
+        if (Pokeldn.Available && PokeldnSaves.GameOf(save.DocumentId) is { } switchGame
+            && string.Equals(System.IO.Path.GetDirectoryName(save.DocumentId), SwitchSavesFolder, StringComparison.OrdinalIgnoreCase))
+        {
+            var choice = await PadMenu.PickAsync(_hostGrid, $"{PokeldnSaves.Name(switchGame)} (Switch)", null,
+                new PadOption("Back up from the Switch", IconPath: "download", Detail: "Replaces this file; the one it replaces stays in Restore points."),
+                new PadOption("Put back on the Switch", IconPath: "send", Detail: "Writes this file to the Switch; the game loads and saves it."),
+                new PadOption("Edit the cartridge", IconPath: "rename", Detail: "Name, color and art."));
+            switch (choice)
+            {
+                case 0: await BackUpSwitchSaveAsync(switchGame); return;
+                case 1: await RestoreSwitchSaveAsync(switchGame); return;
+                case 2: break;
+                default: return;
+            }
+        }
         if (await SaveIdentitySheet.ShowAsync(_hostGrid, _viewModel, save))
             await OpenSaveAsync(save);
     }
@@ -1048,7 +1067,6 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             rows.Insert(1, (new($"Folders to link again ({relink})", IconPath: "unlink"), Stay(ShowFoldersToRelinkAsync)));
         rows.Add(PkforgeFolderRow());
         if (GoogleDriveRow() is { } drive) rows.Add(drive);
-        if (PokeldnRow() is { } pokeldn) rows.Add(pokeldn);
         rows.Add((new("Rescan games", IconPath: "refresh"), Leave(RescanFromSettingsAsync)));
         rows.Add((new("Scan report", IconPath: "report", Detail: "To send us when a save is missing."), Stay(ShowScanReportAsync)));
         return [.. rows];

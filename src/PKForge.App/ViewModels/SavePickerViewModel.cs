@@ -506,6 +506,15 @@ public partial class SavePickerViewModel : ObservableObject
     /// <summary>Chronological shelf order (see <see cref="ShelfFilter.ReleaseYear"/>).</summary>
     private static int ReleaseRank(SaveCard group) => ShelfFilter.ReleaseYear(group.GameLabel, group.Generation);
 
+    /// <summary>Puts a save file PKForge made itself on the shelf (a FireRed/LeafGreen save backed up from the
+    /// Switch), as a linked file, and rescans so its cartridge shows. Linking it again changes nothing.</summary>
+    public async Task LinkOwnFileAsync(string path, string displayName)
+    {
+        _roots.AddRoot(new WatchedRoot(EmulatorKind.LinkedFile, path, displayName));
+        CompleteSetup();
+        await RescanAsync();
+    }
+
     /// <summary>Direct link to a single save file (the escape hatch when detection can't find it).</summary>
     [RelayCommand]
     private async Task LinkFileAsync()

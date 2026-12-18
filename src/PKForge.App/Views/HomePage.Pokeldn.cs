@@ -1,26 +1,68 @@
 using PKForge.App.Services;
+using PKForge.Domain;
 
 namespace PKForge.App.Views;
 
-// Settings › Games and folders › pokeldn: downloading, updating and deleting PKForge's own copy of pokeldn,
-// which runs the Bank's Sword/Shield LAN trades (LanTradeFlow).
+// The PokeLDN card on Home: setting up pokeldn (github.com/Decryptu/pokeldn) and its USB Wi-Fi adapter, and the
+// FireRed/LeafGreen saves it backs up from the Switch (HomePage.SwitchSaves.cs). pokeldn runs the Trade menu's
+// trades (TradeFlow). The keys, radio and adapter choices live in pokeldn's own settings, so setup done in
+// pokeldn's app counts too.
 public sealed partial class HomePage
 {
-    /// <summary>The pokeldn row, or null where pokeldn can't run (Android).</summary>
-    private (PadOption, Func<Task<bool>>)? PokeldnRow()
+    /// <summary>The PokeLDN card, or null where pokeldn can't run (Android).</summary>
+    private DsCard? PokeldnCard() =>
+        Pokeldn.Available ? new DsCard("wireless", "PokeLDN") { Tapped = () => _ = ShowPokeldnAsync() } : null;
+
+    /// <summary>The PokeLDN page: one line per setup step, each with its state, then the Switch saves.</summary>
+    private async Task ShowPokeldnAsync()
     {
-        if (!Pokeldn.Available) return null;
-        return Pokeldn.InstalledVersion is { } version
-            ? (new PadOption($"pokeldn {version}", IconPath: "eden", Detail: "Runs Sword/Shield LAN trades. Update or delete it."), Stay(ManagePokeldnAsync))
-            : (new PadOption("Download pokeldn", IconPath: "download", Detail: "For Sword/Shield LAN trades from the Bank."), Stay(DownloadPokeldnAsync));
+        var at = 0;
+        while (true)
+        {
+            var installed = Pokeldn.InstalledVersion;
+            var keys = Pokeldn.Keys;
+            var adapter = Ldnd.Setup;
+            var adapterProblems = adapter.Problems();
+            var options = new[]
+            {
+                installed is null
+                    ? new PadOption("Download pokeldn", IconPath: "download", Detail: "Needed for every trade and Switch save.")
+                    : new PadOption($"pokeldn {installed}", IconPath: "check", Detail: "Ready. Update or delete it."),
+                new PadOption("Switch keys", IconPath: "key",
+                    Detail: keys is null ? "Not chosen. Local wireless needs your Switch's prod.keys; LAN doesn't." : "Chosen."),
+                new PadOption("USB Wi-Fi adapter", IconPath: "wireless",
+                    Detail: adapterProblems.Count == 0 ? $"{adapter.UsbId} · {(Ldnd.Ready ? "ldnd is running" : "ready to start")}" : adapterProblems[0]),
+                new PadOption("Test the adapter", IconPath: "play", Detail: "Starts ldnd and checks it opens the adapter."),
+                new PadOption("FireRed/LeafGreen on the Switch", IconPath: "sdcard", Detail: "Back up the Switch's save, edit it here, put it back."),
+            };
+            var choice = await PadMenu.ShowAtAsync(_hostGrid, "PokeLDN",
+                "Trades and FireRed/LeafGreen saves with your Switch, through pokeldn. Sword/Shield over LAN needs only pokeldn.",
+                at, options);
+            var index = Array.FindIndex(options, o => o.Label == choice);
+            if (index < 0) return;
+            at = index;
+            switch (index)
+            {
+                case 0:
+                    if (installed is null) await DownloadPokeldnAsync();
+                    else await ManagePokeldnAsync();
+                    break;
+                case 1: await ChooseKeysAsync(); break;
+                case 2: await ShowAdapterAsync(); break;
+                case 3: await TestAdapterAsync(); break;
+                case 4: await ShowSwitchSavesAsync(); break;
+            }
+        }
     }
+
+    // ---- pokeldn itself ----
 
     private async Task DownloadPokeldnAsync()
     {
         if (await LatestPokeldnAsync() is not { } release) return;
         var size = release.Bytes > 0 ? $", {release.Bytes >> 20} MB" : "";
         if (!await PadMenu.ConfirmAsync(_hostGrid, "Download pokeldn?",
-                $"pokeldn is a free program by Decryptu that runs Sword/Shield LAN trades. PKForge downloads its Windows release ({release.Version}{size}) from GitHub and keeps it in its own folder.",
+                $"pokeldn is a free program by Decryptu that trades with Switch games. PKForge downloads its Windows release ({release.Version}{size}) from GitHub and keeps it in its own folder.",
                 "Download"))
             return;
         await InstallPokeldnAsync(release);
@@ -28,7 +70,7 @@ public sealed partial class HomePage
 
     private async Task ManagePokeldnAsync()
     {
-        var choice = await PadMenu.PickAsync(_hostGrid, $"pokeldn {Pokeldn.InstalledVersion}", "Runs the Bank's Sword/Shield LAN trades.",
+        var choice = await PadMenu.PickAsync(_hostGrid, $"pokeldn {Pokeldn.InstalledVersion}", "Runs the trades and Switch saves.",
             new PadOption("Check for an update", IconPath: "update"),
             new PadOption("Delete pokeldn", IconPath: "delete", Detail: "Download it again any time."));
         switch (choice)
@@ -44,7 +86,7 @@ public sealed partial class HomePage
                     await InstallPokeldnAsync(release);
                 return;
             case 1:
-                if (!await PadMenu.ConfirmAsync(_hostGrid, "Delete pokeldn?", "LAN trades need it until you download it again.", "Delete")) return;
+                if (!await PadMenu.ConfirmAsync(_hostGrid, "Delete pokeldn?", "Trades and Switch saves need it until you download it again.", "Delete")) return;
                 try
                 {
                     Pokeldn.Delete();
@@ -78,7 +120,7 @@ public sealed partial class HomePage
         try
         {
             await Task.Run(() => Pokeldn.InstallAsync(release, overlay.Report, overlay.Cancellation.Token));
-            _viewModel.Status = $"pokeldn {release.Version} is ready. Trade over LAN is in a Bank Pokémon's menu.";
+            _viewModel.Status = $"pokeldn {release.Version} is ready. Trade is in a Bank Pokémon's menu.";
         }
         catch (OperationCanceledException)
         {
@@ -93,5 +135,230 @@ public sealed partial class HomePage
         {
             overlay.Close();
         }
+    }
+
+    // ---- the Switch's keys ----
+
+    private async Task ChooseKeysAsync()
+    {
+        var keys = Pokeldn.Keys;
+        var message = "Local wireless needs the keys dumped from your own Switch (prod.keys). PKForge keeps only where the file is, "
+            + "in pokeldn's settings, and never copies or reads it; pokeldn reads it when a session starts.";
+        var choice = await PadMenu.PickAsync(_hostGrid, "Switch keys", message,
+            new PadOption(keys is null ? "Choose prod.keys" : "Choose another file", IconPath: "file", Detail: keys),
+            new PadOption("Forget the file", IconPath: "clear", Detail: "Local wireless stops until you choose one again."));
+        switch (choice)
+        {
+            case 0:
+                FileResult? picked;
+                try { picked = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "Your Switch's prod.keys" }); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    _viewModel.Status = $"The file couldn't be chosen: {error.Message}";
+                    return;
+                }
+                if (picked?.FullPath is not { Length: > 0 } path) return;
+                if (!path.EndsWith(".keys", StringComparison.OrdinalIgnoreCase)
+                    && !await PadMenu.ConfirmAsync(_hostGrid, "Use this file?", $"{picked.FileName} isn't a .keys file. pokeldn expects prod.keys.", "Use it"))
+                    return;
+                SaveChoices(Pokeldn.Choices with { Keys = path }, "Switch keys chosen.");
+                return;
+            case 1:
+                SaveChoices(Pokeldn.Choices with { Keys = "" }, "Switch keys forgotten.");
+                return;
+        }
+    }
+
+    /// <summary>Writes the choices into pokeldn's settings, saying so, or why not.</summary>
+    private void SaveChoices(PokeldnChoices choices, string done)
+    {
+        try
+        {
+            Pokeldn.Choices = choices;
+            _viewModel.Status = done;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Error("pokeldn", "pokeldn's settings could not be written", error);
+            _viewModel.Status = $"pokeldn's settings couldn't be saved: {error.Message}";
+        }
+    }
+
+    // ---- the USB Wi-Fi adapter ----
+
+    private async Task ShowAdapterAsync()
+    {
+        var at = 0;
+        while (true)
+        {
+            var setup = Ldnd.Setup;
+            var packed = setup.Firmware is null ? LdndSetup.PackedFirmware(Pokeldn.LdndFolder) : null;
+            var options = new[]
+            {
+                new PadOption("How to set it up", IconPath: "info", Detail: "What to download, Zadig, and which adapters work."),
+                new PadOption("Open the ldnd folder", IconPath: "folder", Detail: Pokeldn.LdndFolder),
+                new PadOption("ldnd.exe", IconPath: "file", Detail: setup.Exe ?? "Not found: put it in the ldnd folder, or choose it."),
+                new PadOption("linux-firmware", IconPath: "folder",
+                    Detail: setup.Firmware ?? (packed is not null ? $"{Path.GetFileName(packed)} is still zipped: unzip it there." : "Not found: unzip a release into the ldnd folder, or choose it.")),
+                new PadOption("Adapter", IconPath: "wireless", Detail: setup.UsbId.Length > 0 ? setup.UsbId : "Not chosen."),
+                new PadOption("ldnd's output", IconPath: "report", Detail: Ldnd.Running ? "Running." : Ldnd.Output.Count > 0 ? "Stopped." : "Not started yet."),
+            };
+            var choice = await PadMenu.ShowAtAsync(_hostGrid, "USB Wi-Fi adapter",
+                "Local wireless without a radio board: ldnd runs the adapter's Linux driver on Windows and lends it to pokeldn.", at, options);
+            var index = Array.FindIndex(options, o => o.Label == choice);
+            if (index < 0) return;
+            at = index;
+            switch (index)
+            {
+                case 0: await ShowAdapterHelpAsync(); break;
+                case 1: OpenFolder(Pokeldn.LdndFolder); break;
+                case 2: await ChooseLdndExeAsync(); break;
+                case 3: await ChooseFirmwareAsync(); break;
+                case 4: await ChooseAdapterAsync(); break;
+                case 5: await ShowLdndOutputAsync(); break;
+            }
+        }
+    }
+
+    private Task<string?> ShowAdapterHelpAsync() => PadMenu.ShowAsync(_hostGrid, "Setting up the adapter",
+        "1. Download ldnd.exe (github.com/unlimitedcoder2/ldnd, Releases), Zadig (zadig.akeo.ie) and a linux-firmware release "
+        + "(gitlab.com/kernel-firmware/linux-firmware, Tags). Put ldnd.exe in the ldnd folder and unzip the firmware there.\n"
+        + "2. In Zadig, Options → List All Devices, and untick Ignore Hubs or Composite Parents. Pick the adapter's entry without an "
+        + "interface number, choose WinUSB and Replace Driver, then unplug it and plug it back in. Windows can't use the adapter "
+        + "for internet until its own driver is restored in Device Manager.\n"
+        + "3. Pick the adapter here, then Test the adapter.\n\n"
+        + "Known to work: TP-Link Archer T2U Nano, Archer T3U, ALFA AWUS036ACHM. Known not to: TP-Link Archer T2UB Nano.",
+        "OK");
+
+    private static void OpenFolder(string folder)
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe") { ArgumentList = { folder }, UseShellExecute = false })?.Dispose();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            AppLog.Warn("pokeldn", $"The folder could not be opened: {error.Message}");
+        }
+    }
+
+    private async Task ChooseLdndExeAsync()
+    {
+        var choice = await PadMenu.PickAsync(_hostGrid, "ldnd.exe", "PKForge uses the one in the ldnd folder unless you choose another.",
+            new PadOption("Choose ldnd.exe", IconPath: "file"),
+            new PadOption("Use the ldnd folder's", IconPath: "folder"));
+        if (choice == 1)
+        {
+            SaveChoices(Pokeldn.Choices with { LdndExe = "" }, "Using the ldnd folder's ldnd.exe.");
+            return;
+        }
+        if (choice != 0) return;
+        FileResult? picked;
+        try { picked = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "ldnd.exe" }); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { return; }
+        if (picked?.FullPath is not { Length: > 0 } path) return;
+        if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            await PadMenu.ShowAsync(_hostGrid, "Not a program", $"{picked.FileName} isn't ldnd.exe.", "OK");
+            return;
+        }
+        Ldnd.Stop();
+        SaveChoices(Pokeldn.Choices with { LdndExe = path }, "ldnd.exe chosen.");
+    }
+
+    private async Task ChooseFirmwareAsync()
+    {
+        var choice = await PadMenu.PickAsync(_hostGrid, "linux-firmware", "PKForge uses the newest linux-firmware folder in the ldnd folder unless you choose another.",
+            new PadOption("Choose the folder", IconPath: "folder"),
+            new PadOption("Use the ldnd folder's", IconPath: "folder"));
+        if (choice == 1)
+        {
+            SaveChoices(Pokeldn.Choices with { LdndFirmware = "" }, "Using the ldnd folder's firmware.");
+            return;
+        }
+        if (choice != 0) return;
+        var folders = IPlatformApplication.Current?.Services.GetService<IFolderPicker>();
+        if (folders is null || await folders.PickFolderAsync() is not { } folder) return;
+        var root = LdndSetup.FirmwareRoot(folder.TreeId);
+        if (!File.Exists(Path.Combine(root, "WHENCE")))
+        {
+            await PadMenu.ShowAsync(_hostGrid, "Not a firmware release", "Choose the linux-firmware folder with the WHENCE file in it.", "OK");
+            return;
+        }
+        Ldnd.Stop();
+        SaveChoices(Pokeldn.Choices with { LdndFirmware = root }, "Firmware folder chosen.");
+    }
+
+    private async Task ChooseAdapterAsync()
+    {
+#if WINDOWS
+        var devices = await Task.Run(() => PKForge.App.Platforms.Windows.WindowsUsbDevices.List());
+        var options = devices.Select(d => new PadOption(d.Name, IconPath: d.LooksLikeWifi ? "wireless" : "sdcard",
+                Detail: d.OnZadigDriver ? $"{d.UsbId} · on {d.Driver}, ready for ldnd" : $"{d.UsbId} · still on its Windows driver: replace it with WinUSB in Zadig"))
+            .Append(new PadOption("Type its USB ID", IconPath: "rename", Detail: "VID:PID, as Zadig shows it."))
+            .ToArray();
+        var choice = await PadMenu.PickAsync(_hostGrid, "Which adapter?",
+            devices.Count == 0 ? "No adapter on WinUSB is plugged in. Plug it in, replace its driver in Zadig, then look again." : "Plugged in now:",
+            options);
+        if (choice is not { } picked) return;
+        string usbId;
+        if (picked < devices.Count)
+        {
+            var device = devices[picked];
+            if (!device.OnZadigDriver)
+            {
+                await PadMenu.ShowAsync(_hostGrid, "Zadig first",
+                    $"{device.Name} is still on its Windows driver. In Zadig, replace it with WinUSB (on the entry without an interface number), unplug it and plug it back in.", "OK");
+                return;
+            }
+            usbId = device.UsbId;
+        }
+        else
+        {
+            var typed = await TextPopup.ShowLineAsync(_hostGrid, "Adapter's USB ID", "e.g. 2357:011E", Pokeldn.Choices.LdndUsb, "Use it");
+            if (typed is null) return;
+            usbId = LdndSetup.NormalUsbId(typed);
+            if (usbId.Length == 0)
+            {
+                await PadMenu.ShowAsync(_hostGrid, "Not a USB ID", "Type it as VID:PID, four letters or digits each, as Zadig shows it.", "OK");
+                return;
+            }
+        }
+        // ldnd holds one adapter: a different one needs it started again.
+        if (!string.Equals(usbId, Ldnd.Setup.UsbId, StringComparison.OrdinalIgnoreCase)) Ldnd.Stop();
+        SaveChoices(Pokeldn.Choices with { LdndUsb = usbId, Radio = PokeldnChoices.AdapterRadio }, $"Adapter {usbId} chosen.");
+#else
+        await Task.CompletedTask;
+#endif
+    }
+
+    private async Task TestAdapterAsync()
+    {
+        var overlay = LoadingOverlay.Show(_hostGrid, "Testing the adapter", "Starting ldnd and waiting for it to open the adapter (up to 30 seconds)…");
+        string? failed;
+        try
+        {
+            failed = await Ldnd.EnsureReadyAsync(line => overlay.Report(line, 0), overlay.Cancellation.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            overlay.Close();
+        }
+        if (failed is null)
+            await PadMenu.ShowAsync(_hostGrid, "The adapter works", "ldnd opened the adapter. Local wireless trades and Switch saves can use it now.", "OK");
+        else
+            await PadMenu.ShowAsync(_hostGrid, "The adapter didn't start", failed, "OK");
+    }
+
+    private Task<string?> ShowLdndOutputAsync()
+    {
+        var lines = Ldnd.Output;
+        return PadMenu.ShowAsync(_hostGrid, "ldnd's output",
+            lines.Count == 0 ? "ldnd hasn't been started by PKForge yet." : string.Join("\n", lines.TakeLast(25)), "OK");
     }
 }

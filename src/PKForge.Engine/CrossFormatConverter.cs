@@ -252,18 +252,33 @@ public static partial class CrossFormatConverter
     /// then; every other route (the same format between two saves, HOME between Switch games, a
     /// downgrade, a Pokémon History restore) carried that name on into the next save. A Pokémon
     /// still with its original trainer (no current handler) is left as it is, so an import never
-    /// re-stamps it as traded; formats before Gen 6 and eggs record no handler. Returns
+    /// re-stamps it as traded, unless it comes from an older game: no game takes its trainer for
+    /// one from another game, so the receiving trainer becomes its handler (an Ultra Sun Pokémon in
+    /// Sword is never with its OT). Formats before Gen 6 and eggs record no handler. Returns
     /// <paramref name="arrived"/>.
     /// </summary>
     internal static PKM ReceivedBy(PKM arrived, ITrainerInfo receiver)
     {
-        if (arrived.Format < 6 || arrived.IsEgg || arrived.CurrentHandler == 0 || receiver.OT.Length == 0) return arrived;
+        if (arrived.Format < 6 || arrived.IsEgg || receiver.OT.Length == 0) return arrived;
+        // From an older game it cannot still be with its original trainer: the game it arrives in is not the
+        // one it came from, so the game makes its trainer the handler, even under the same name and ID.
+        if (arrived.CurrentHandler == 0 && !FromOlderGame(arrived)) return arrived;
         // PB8 has the game's handler update without declaring IHandlerUpdate.
         if (arrived is IHandlerUpdate handler) handler.UpdateHandler(receiver);
         else if (arrived is PB8 bdsp) bdsp.UpdateHandler(receiver);
         else return arrived;
         arrived.RefreshChecksum();
         return arrived;
+    }
+
+    /// <summary>Whether <paramref name="pk"/> was met in a game of another era than its record's (Luminescent
+    /// Platinum counts as Brilliant Diamond's).</summary>
+    private static bool FromOlderGame(PKM pk)
+    {
+        if (!pk.Version.IsValidSavedVersion()) return false;
+        var met = pk.Version.GetContextFromSaved();
+        var record = pk.Context == EntityContext.Gen8bLumi ? EntityContext.Gen8b : pk.Context;
+        return met != EntityContext.None && met != record;
     }
 
     /// <summary>

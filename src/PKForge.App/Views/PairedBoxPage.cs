@@ -960,7 +960,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         {
             options.Add(new("Send to a game…", IconPath: "send", Detail: "Into a save of its game, to deposit into HOME."));
             if (Pokeldn.Available)
-                options.Add(new("Trade over LAN…", IconPath: "eden", Detail: "Into Sword/Shield, to deposit into HOME from there."));
+                options.Add(new("Trade…", IconPath: "trade", Detail: "Into a Switch game, to deposit into HOME from there."));
             options.Add(new("Copy it to the Bank", IconPath: "bank", Detail: "The Transfer Bank keeps it."));
             options.Add(new("Export the .pk file", IconPath: "export", Detail: "Share the updated copy as a file."));
             options.Add(new("HOME actions…", IconPath: "storage", Detail: "Compare, links, HOME's own copy."));
@@ -993,7 +993,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             if (canCopy && session is not null) options.Add(new("Copy to Bank", IconPath: "copy", Detail: "The original stays here."));
             options.Add(new("Export .pk file", IconPath: "export", Detail: "Share it as a file."));
             if (bankEntry is not null && Pokeldn.Available && !_bank.Bank.LockedBoxes.Contains(bankEntry.Box))
-                options.Add(new("Trade over LAN…", IconPath: "eden", Detail: "With Sword/Shield. What comes back takes its slot."));
+                options.Add(new("Trade…", IconPath: "trade", Detail: "With a Switch game. What comes back takes its slot."));
             options.Add(new("More options…", IconPath: session is not null ? "game" : "bank",
                 Detail: session is not null ? "The game's box screen, on this Pokémon's full menu." : "The Bank's own screen, on this Pokémon's full menu."));
         }
@@ -1021,12 +1021,12 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             case "HOME actions…" when side is TransferSide { Updates: { } transferHome } && transferEntry is not null && transferHome.TrackerOf(transferEntry.Id) is { } transferTracker:
                 await HomeTrackerMenu.OpenTrackerAsync(_hostGrid, transferTracker, Say);
                 break;
-            case "Trade over LAN…" when side is TransferSide { Updates: { } lan } && transferEntry is not null && lan.ItemOf(transferEntry.Id) is { } lanItem:
-                if (await LanTradeFlow.FromTransferAsync(_hostGrid, _bank.Bank, lan, _services.GetRequiredService<HomeTrackerService>(), lanItem) is { } sentOverLan)
+            case "Trade…" when side is TransferSide { Updates: { } lan } && transferEntry is not null && lan.ItemOf(transferEntry.Id) is { } lanItem:
+                if (await TradeFlow.FromTransferAsync(_hostGrid, _bank.Bank, lan, _services.GetRequiredService<HomeTrackerService>(), lanItem) is { } sentOverLan)
                     Say(sentOverLan);
                 break;
-            case "Trade over LAN…" when bankEntry is not null:
-                if (await LanTradeFlow.FromBankAsync(_hostGrid, _bank.Bank, [bankEntry]) is { } tradedOverLan)
+            case "Trade…" when bankEntry is not null:
+                if (await TradeFlow.FromBankAsync(_hostGrid, _bank.Bank, [bankEntry]) is { } tradedOverLan)
                     Say(tradedOverLan);
                 break;
             case "Send to a game…" when side is TransferSide { Updates: { } sending } && transferEntry is not null && sending.ItemOf(transferEntry.Id) is { } item:
