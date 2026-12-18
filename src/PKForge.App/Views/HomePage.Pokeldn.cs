@@ -26,7 +26,7 @@ public sealed partial class HomePage
             var options = new[]
             {
                 new PadOption("Start a Trade", IconPath: "trade",
-                    Detail: "Trade with Sword/Shield from the PokeLDN bank: pick, offer, confirm, as between two Switches."),
+                    Detail: "Trade with Sword/Shield over LAN from the PokeLDN bank: pick, offer, confirm, as between two Switches."),
                 new PadOption("PokeLDN Bank", IconPath: "bank", Detail: "What your trades brought, from pokeldn's Received folder."),
                 installed is null
                     ? new PadOption("Download pokeldn", IconPath: "download", Detail: "Needed for every trade and Switch save.")
@@ -68,12 +68,17 @@ public sealed partial class HomePage
 
     private const string LinkCodeKey = TradeFlow.LinkCodeKey;
 
-    /// <summary>Start a Trade: how to reach the Switch, the Link Code, then pokeldn hosts and the PokeLDN bank opens
-    /// beside the Bank with the trade running. True when it started.</summary>
+    /// <summary>Start a Trade: the Link Code, then pokeldn hosts over LAN and the PokeLDN bank opens once the Switch links.
+    /// pokeldn's trade with PKForge always hosts, and hosting over local wireless is untested on Windows, so this is LAN
+    /// only for now. True when it started.</summary>
     private async Task<bool> StartTradeAsync()
     {
         if (await TradeFlow.ExeAsync(_hostGrid) is not { } exe) return false;
-        if (await TradeFlow.PickLinkAsync(_hostGrid) is not { } link) return false;
+        if (!await PadMenu.ConfirmAsync(_hostGrid, "Start a Trade",
+                "Start a Trade runs over LAN: turn on LAN mode on the Switch (Options, then L, R and the Left Stick together) and keep it on the same network as this PC. "
+                + "Over local wireless PKForge can only join a trade, and Start a Trade needs to host.", "Continue"))
+            return false;
+        const PokeldnLink link = PokeldnLink.Lan;
         var code = Preferences.Default.Get(LinkCodeKey, "");
         while (true)
         {
@@ -93,9 +98,8 @@ public sealed partial class HomePage
             }
             else await PadMenu.ShowAsync(_hostGrid, "Not a Link Code", "A Link Code is 8 digits.", "OK");
         }
-        if (link == PokeldnLink.Wireless && !await TradeFlow.AdapterReadyAsync(_hostGrid)) return false;
         OnlineTradeSession session;
-        try { session = OnlineTradeSession.Start(exe, link, code, link == PokeldnLink.Wireless ? Pokeldn.Keys : null); }
+        try { session = OnlineTradeSession.Start(exe, link, code, null); }
         catch (Exception error) when (error is System.Net.Sockets.SocketException or IOException or ArgumentException or InvalidOperationException)
         {
             AppLog.Error("pokeldn", "The trade could not start", error);
