@@ -19,7 +19,7 @@ namespace PKForge.App.Views;
 /// </summary>
 internal sealed class TradeScreen
 {
-    /// <summary>One Pokémon on the screen: its record (a Sword/Shield .pk8) and its Bank facts.</summary>
+    /// <summary>One Pokémon on the screen: its record (in the game's own format) and its Bank facts.</summary>
     public sealed record Mon(byte[] Data, BankEntryInfo Info);
 
     private readonly Grid _host;
@@ -28,6 +28,7 @@ internal sealed class TradeScreen
     private readonly ISpriteService _sprites;
     private readonly IReadOnlyList<string> _steps;
     private readonly PokeldnRole _role;
+    private readonly string _game;
     private readonly ScreenBank _bank = new();
     private readonly BankEntry[] _offers;
     private BankEntry? _shown;
@@ -57,12 +58,14 @@ internal sealed class TradeScreen
 
     public CancellationTokenSource Cancellation { get; } = new();
 
-    private TradeScreen(Grid host, string title, PokeldnRole role, PokeldnLink link, IReadOnlyList<Mon> offers, ISpriteService sprites)
+    private TradeScreen(Grid host, string title, PokeldnRole role, IReadOnlyList<string> steps, IReadOnlyList<Mon> offers, string game,
+        ISpriteService sprites)
     {
         _host = host;
         _role = role;
+        _game = game;
         _sprites = sprites;
-        _steps = PokeldnTrade.Steps(role, link);
+        _steps = steps;
         _offers = [.. offers.Select(o => _bank.Put(o))];
         _leftPanel = new TradeCard(sprites, () => MainThread.BeginInvokeOnMainThread(_left.InvalidateSurface));
         _rightPanel = new TradeCard(sprites, () => MainThread.BeginInvokeOnMainThread(_right.InvalidateSurface));
@@ -111,11 +114,12 @@ internal sealed class TradeScreen
         Load();
     }
 
-    /// <summary>Opens the screen over <paramref name="host"/> with the queued <paramref name="offers"/>, in order.</summary>
-    public static TradeScreen Show(Grid host, string title, PokeldnRole role, PokeldnLink link, IReadOnlyList<Mon> offers)
+    /// <summary>Opens the screen over <paramref name="host"/> with the queued <paramref name="offers"/>, in order, and the
+    /// four <paramref name="steps"/> on the Switch (<see cref="PokeldnGames.Steps"/>) for <paramref name="game"/>.</summary>
+    public static TradeScreen Show(Grid host, string title, PokeldnRole role, IReadOnlyList<string> steps, IReadOnlyList<Mon> offers, string game)
     {
         var services = IPlatformApplication.Current!.Services;
-        return new TradeScreen(host, title, role, link, offers, services.GetRequiredService<ISpriteService>());
+        return new TradeScreen(host, title, role, steps, offers, game, services.GetRequiredService<ISpriteService>());
     }
 
     private BankEntry? Offer => _traded < _offers.Length ? _offers[_traded] : null;
@@ -144,7 +148,7 @@ internal sealed class TradeScreen
         Captions();
     }
 
-    /// <summary>The Pokémon the Switch put up, read from pokeldn's file, and whether Sword/Shield deems it legal.</summary>
+    /// <summary>The Pokémon the Switch put up, read from pokeldn's file (its extension is its format), and whether PKHeX deems it legal.</summary>
     private async Task ShowAsync(string path)
     {
         var read = await Task.Run(() =>
@@ -152,11 +156,12 @@ internal sealed class TradeScreen
             try
             {
                 var bytes = File.ReadAllBytes(path);
+                var format = Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
                 var services = IPlatformApplication.Current!.Services;
                 var engine = services.GetRequiredService<ISaveEngine>();
-                if (engine.TryDescribeEntity(bytes, _trainer is null ? "Your Switch" : $"{_trainer}'s Switch", "PK8") is not { } info) return null;
+                if (engine.TryDescribeEntity(bytes, _trainer is null ? "Your Switch" : $"{_trainer}'s Switch", format) is not { } info) return null;
                 bool? legal = null;
-                using (var session = engine.OpenEntitySession(bytes, null, "PK8"))
+                using (var session = engine.OpenEntitySession(bytes, null, format))
                     if (session is not null) legal = services.GetRequiredService<ILegalityService>().Analyze(session, 0, 0).Valid;
                 return new { Mon = new Mon(bytes, info), Legal = legal };
             }
@@ -218,7 +223,7 @@ internal sealed class TradeScreen
     {
         _leftCaption.Text = Offer is null
             ? $"All {_offers.Length} traded"
-            : _offers.Length > 1 ? $"Your offer · {_traded + 1} of {_offers.Length} · legal in Sword/Shield" : "Your offer · legal in Sword/Shield";
+            : _offers.Length > 1 ? $"Your offer · {_traded + 1} of {_offers.Length} · legal in {_game}" : $"Your offer · legal in {_game}";
         var whose = _trainer is null ? "Your Switch's offer" : $"{_trainer}'s offer";
         _rightCaption.Text = _shown is null ? whose : _shownLegal switch
         {

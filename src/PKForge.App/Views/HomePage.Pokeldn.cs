@@ -66,7 +66,7 @@ public sealed partial class HomePage
 
     // ---- Trades PKForge plays itself ----
 
-    private const string LinkCodeKey = "pokeldn_link_code";
+    private const string LinkCodeKey = TradeFlow.LinkCodeKey;
 
     /// <summary>Start a Trade: how to reach the Switch, the Link Code, then pokeldn hosts and the PokeLDN bank opens
     /// beside the Bank with the trade running. True when it started.</summary>

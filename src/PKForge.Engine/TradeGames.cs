@@ -26,6 +26,28 @@ public static class TradeGames
     public static readonly IReadOnlyList<TradeGame> All =
         [FireRedLeafGreen, LetsGo, SwordShield, BrilliantDiamond, LegendsArceus, ScarletViolet, LegendsZA];
 
+    /// <summary>The generation <paramref name="game"/>'s records belong to.</summary>
+    public static int Generation(TradeGame game) => game.Format switch
+    {
+        "PK3" => 3,
+        "PB7" => 7,
+        "PK8" or "PB8" or "PA8" => 8,
+        _ => 9,
+    };
+
+    /// <summary>The version a blank save of <paramref name="game"/> is made as, to check an offer in
+    /// (<paramref name="leafGreen"/>: FireRed/LeafGreen's LeafGreen).</summary>
+    public static GameVersion Version(TradeGame game, bool leafGreen = false) => game.Key switch
+    {
+        "frlg" => leafGreen ? GameVersion.LG : GameVersion.FR,
+        "lgpe" => GameVersion.GP,
+        "swsh" => GameVersion.SW,
+        "bdsp" => GameVersion.BD,
+        "pla" => GameVersion.PLA,
+        "sv" => GameVersion.VL,
+        _ => GameVersion.ZA,
+    };
+
     /// <summary>The games HOME converts between.</summary>
     private static readonly HashSet<string> HomeLinked = [SwordShield.Key, BrilliantDiamond.Key, LegendsArceus.Key, ScarletViolet.Key];
 
