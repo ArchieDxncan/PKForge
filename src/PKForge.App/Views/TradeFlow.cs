@@ -53,8 +53,18 @@ internal static class TradeFlow
             return (copy?.Data, copy?.Format, refusal ?? (copy is null ? $"{item.Copy.Nickname} can't go to {Game}." : null));
         }, Tracker: item.Tracker)], fromTransfer: (view, tracking), [TradeGames.SwordShield]);
 
+    /// <summary>
+    /// Trades one Pokémon of the PokeLDN bank with <paramref name="game"/> (Start a Trade, for a game other than
+    /// Sword/Shield): PKForge joins the Switch over local wireless, and what comes back takes its slot in the PokeLDN bank.
+    /// Returns the status line, or null when nothing was tried.
+    /// </summary>
+    public static Task<string?> FromPokeldnBankAsync(Grid host, PokeldnBankView view, BankEntry entry, TradeGame game) =>
+        RunAsync(host, view, [new Outgoing(entry.Info.Nickname, entry.Info.SourceName, () => (view.GetData(entry.Id), entry.Info.Format),
+            _ => (view.GetData(entry.Id), entry.Info.Format, null), FromBank: entry)], fromTransfer: null, [game], preset: game, pokeldnBank: view);
+
     private static async Task<string?> RunAsync(Grid host, IBankService bank, IReadOnlyList<Outgoing> outgoing,
-        (TransferBankView View, HomeTrackerService Tracking)? fromTransfer, IReadOnlyList<TradeGame> wired)
+        (TransferBankView View, HomeTrackerService Tracking)? fromTransfer, IReadOnlyList<TradeGame> wired,
+        TradeGame? preset = null, PokeldnBankView? pokeldnBank = null)
     {
         if (outgoing.Count == 0) return null;
         if (outgoing.Count > 6) return "A trade session takes at most 6 Pokémon: mark fewer.";
@@ -63,7 +73,20 @@ internal static class TradeFlow
             return null;
         if (await ExeAsync(host) is not { } exe) return null;
 
-        if (await PickGameAsync(host, outgoing, wired) is not { } game) return null;
+        TradeGame game;
+        if (preset is not null)
+        {
+            var (data, format) = outgoing[0].Original();
+            if (!TradeGames.For(data, format).Contains(preset))
+            {
+                await PadMenu.ShowAsync(host, "It can't go there",
+                    $"{outgoing[0].Nickname} can't go to {preset.Name}: its own game is newer, or HOME doesn't link the two.", new PadOption("OK"));
+                return null;
+            }
+            game = preset;
+        }
+        else if (await PickGameAsync(host, outgoing, wired) is { } chosenGame) game = chosenGame;
+        else return null;
         var swordShield = game == TradeGames.SwordShield;
         PokeldnLink link;
         if (swordShield)
@@ -204,6 +227,8 @@ internal static class TradeFlow
         AppLog.Info("pokeldn", $"pokeldn ended with {exit} after {traded} trade(s)");
 
         var sourceName = $"{game.Name} (trade)";
+        if (traded > 0 && pokeldnBank is not null)
+            return await SettlePokeldnBankAsync(pokeldnBank, engine, outgoing, received, sourceName, game);
         if (traded > 0)
             return fromTransfer is { } transfer
                 ? await SettleTransferAsync(bank, engine, transfer.View, transfer.Tracking, outgoing, offers, received, traded, sourceName)
@@ -440,6 +465,29 @@ internal static class TradeFlow
         if (discarded.Count > 0) line += " The old copy that came back was discarded.";
         if (banked.Count > 0) line += $" {Names(banked)} went into the Bank.";
         return line + Unread(unread, received);
+    }
+
+    /// <summary>A PokeLDN bank trade: what came back is kept in the PokeLDN bank, in the traded Pokémon's slot.</summary>
+    private static async Task<string> SettlePokeldnBankAsync(PokeldnBankView view, ISaveEngine engine, IReadOnlyList<Outgoing> outgoing,
+        string received, string sourceName, TradeGame game)
+    {
+        var unread = new List<string>();
+        var sent = outgoing[0].FromBank;
+        if (Received(engine, ReceivedFiles(received), 1, sourceName, unread) is not { } got)
+        {
+            if (sent is not null) await view.TakeOutAsync(sent.Id);
+            return $"Traded {outgoing[0].Nickname}." + Unread(unread, received);
+        }
+        string? kept = null;
+        try { kept = view.Keep(got.Data, Path.GetExtension(got.Path), game.Key); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Error("pokeldn", "What came over could not be kept", error);
+        }
+        if (sent is not null) await view.SwapInAsync(sent.Id, kept);
+        return kept is null
+            ? $"Traded {outgoing[0].Nickname} for {got.Info.Nickname}, but it couldn't be kept here: it is in {received}."
+            : $"Traded {outgoing[0].Nickname} for {got.Info.Nickname}: it is in the PokeLDN bank.";
     }
 
     private static string Names(IEnumerable<string> names) =>

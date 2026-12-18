@@ -111,6 +111,67 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     private OnlineTradeSession? _trade;
     private OnlineTradePanel? _tradePanel;
 
+    /// <summary>
+    /// Start a Trade for a game other than Sword/Shield: the PokeLDN bank alone, with the game and the Pokémon under
+    /// the cursor in the side panel. Trade it on a Pokémon has PKForge join the Switch and trade it
+    /// (<see cref="TradeFlow.FromPokeldnBankAsync"/>); what comes back takes its slot.
+    /// </summary>
+    public static PairedBoxPage ForPokeldnPick(IServiceProvider services, PokeldnBankView received, TradeGame game)
+    {
+        var left = new TransferSide(received, services.GetRequiredService<IGameDataService>(),
+            services.GetRequiredService<ISaveEngine>(), services.GetRequiredService<IMonSummaryService>());
+        var page = new PairedBoxPage(services, new EmptySide(), bankView: true, left: left)
+        {
+            _pickGame = game,
+            _pickView = received,
+        };
+        page._pickCard = new TradeCard(page._sprites, () => MainThread.BeginInvokeOnMainThread(() => page._panel?.InvalidateSurface()));
+        return page;
+    }
+
+    private TradeGame? _pickGame;
+    private PokeldnBankView? _pickView;
+    private TradeCard? _pickCard;
+
+    /// <summary>The pick page's side panel: the game, what to do, and the Pokémon under the cursor.</summary>
+    private void PaintPick(SKCanvas canvas, SKImageInfo surface, TradeGame game)
+    {
+        canvas.Clear(SKColors.Transparent);
+        var unit = surface.Width / EditorPaint.DesignWidth;
+        StoragePaint.WellPanel(canvas, new SKRect(0, 0, surface.Width, surface.Height), unit);
+        canvas.Save();
+        canvas.Scale(unit);
+        var width = EditorPaint.DesignWidth;
+        var height = surface.Height / unit;
+        var face = BoxBrowserPage.PixelTypeface();
+        const float text = 30;
+        EditorPaint.PaintSection(canvas, new SKRect(0, 28, width, 92), $"Trade with {game.Name}", face, 1);
+        var y = 92f;
+        foreach (var line in SummaryInk.Wrap("Pick the Pokémon to trade, then choose Trade it. PKForge then joins your Switch over local wireless.",
+                     text, width - 64))
+        {
+            y += SummaryInk.Leading(text);
+            SummaryInk.Draw(canvas, line, 32, SummaryInk.Center(y, text), text, EditorPaint.ExpInk);
+        }
+        var top = y + 40;
+        EditorPaint.PaintSection(canvas, new SKRect(0, top, width, top + 64), "Selected", face, 1);
+        _pickCard?.Paint(canvas, new SKRect(0, top + 64, width, Math.Min(height - 12, top + 64 + 260)), PanelEntry, _bank.Bank,
+            "Move to a Pokémon to see it here.");
+        canvas.Restore();
+    }
+
+    /// <summary>Trade it: PKForge joins the Switch and trades <paramref name="entry"/> with the pick page's game.</summary>
+    private async Task TradePickAsync(BankEntry entry)
+    {
+        if (_pickGame is not { } game || _pickView is not { } view) return;
+        if (!await PadMenu.ConfirmAsync(_hostGrid, $"Trade {entry.Info.Nickname}?",
+                $"PKForge joins {game.Name} over local wireless and offers {entry.Info.Nickname}. What comes back takes its place here.", "Trade it"))
+            return;
+        var said = await TradeFlow.FromPokeldnBankAsync(_hostGrid, view, entry, game);
+        RefreshRight();
+        if (said is not null) Say(said);
+    }
+
     /// <summary>The PokeLDN bank read again after a trade, and shown.</summary>
     private void RefreshRight() => MainThread.BeginInvokeOnMainThread(() =>
     {
@@ -257,6 +318,11 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         if (_tradePanel is not null)
         {
             _tradePanel.PaintSummary(args.Surface.Canvas, args.Info, PanelEntry, _bank.Bank);
+            return;
+        }
+        if (_pickGame is { } game)
+        {
+            PaintPick(args.Surface.Canvas, args.Info, game);
             return;
         }
         if (_monPanel is null) return;
@@ -1013,7 +1079,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         {
             if (_trade is { Ended: null })
                 options.Insert(0, new("Offer for trade", IconPath: "trade", Detail: "The Switch sees it; the trade goes ahead once you both press Trade."));
-            if (_trade is null) options.Add(new("Copy it to the Bank", IconPath: "bank", Detail: "The PokeLDN bank keeps it."));
+            if (_pickGame is { } pickGame)
+                options.Insert(0, new("Trade it", IconPath: "trade", Detail: $"PKForge joins {pickGame.Name} and offers it."));
+            if (_trade is null && _pickGame is null) options.Add(new("Copy it to the Bank", IconPath: "bank", Detail: "The PokeLDN bank keeps it."));
             options.Add(new("Export the .pk file", IconPath: "export", Detail: "Share it as a file."));
         }
         else if (transferEntry is not null && side is TransferSide { Missing: not null })
@@ -1112,6 +1180,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                 {
                     Say($"{bankEntry.Info.Nickname} couldn't be copied: {error.Message}");
                 }
+                break;
+            case "Trade it" when transferEntry is not null && _pickGame is not null:
+                await TradePickAsync(transferEntry);
                 break;
             case "Offer for trade" when side is TransferSide { Received: { } offering } && transferEntry is not null && _trade is not null && _tradePanel is not null:
                 await OfferForTradeAsync(offering, transferEntry);
@@ -1461,6 +1532,15 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         if (_trade is { } trade)
         {
             await TradeQuitMenuAsync(trade);
+            return;
+        }
+        if (_pickGame is not null)
+        {
+            if (await PadMenu.ShowAsync(_hostGrid, "Start a Trade", null, new PadOption("Leave", IconPath: "back")) == "Leave")
+            {
+                SoundEffects.Play(SoundCue.StorageLeave);
+                await Navigation.PopAsync();
+            }
             return;
         }
         var options = new List<PadOption> { new("Change game…", IconPath: "game", Detail: "Put another game, or HOME, on the right.") };

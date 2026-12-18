@@ -26,7 +26,7 @@ public sealed partial class HomePage
             var options = new[]
             {
                 new PadOption("Start a Trade", IconPath: "trade",
-                    Detail: "Trade with Sword/Shield over LAN from the PokeLDN bank: pick, offer, confirm, as between two Switches."),
+                    Detail: "Trade from the PokeLDN bank with any Switch game pokeldn knows: Sword/Shield live over LAN, the others over local wireless."),
                 new PadOption("PokeLDN Bank", IconPath: "bank", Detail: "What your trades brought, from pokeldn's Received folder."),
                 installed is null
                     ? new PadOption("Download pokeldn", IconPath: "download", Detail: "Needed for every trade and Switch save.")
@@ -74,6 +74,12 @@ public sealed partial class HomePage
     private async Task<bool> StartTradeAsync()
     {
         if (await TradeFlow.ExeAsync(_hostGrid) is not { } exe) return false;
+        var games = global::PKForge.Engine.TradeGames.All;
+        var which = await PadMenu.PickAsync(_hostGrid, "Start a Trade", "Which game is the Switch playing?",
+            [.. games.Select(g => new PadOption(g.Name, IconPath: "game",
+                Detail: g == global::PKForge.Engine.TradeGames.SwordShield ? "Over LAN: pick and offer once the Switch has linked." : "Over local wireless: pick first, then PKForge joins the Switch."))]);
+        if (which is not { } picked) return false;
+        if (games[picked] != global::PKForge.Engine.TradeGames.SwordShield) return await PickToTradeAsync(games[picked]);
         if (!await PadMenu.ConfirmAsync(_hostGrid, "Start a Trade",
                 "Start a Trade runs over LAN: turn on LAN mode on the Switch (Options, then L, R and the Left Stick together) and keep it on the same network as this PC. "
                 + "Over local wireless PKForge can only join a trade, and Start a Trade needs to host.", "Continue"))
@@ -110,6 +116,33 @@ public sealed partial class HomePage
         if (!await OnlineTradePanel.WaitForSwitchAsync(_hostGrid, session)) return false;
         await OpenPokeldnBankAsync(session);
         _viewModel.Status = "Linked: pick a Pokémon in the PokeLDN bank and choose Offer for trade.";
+        return true;
+    }
+
+    /// <summary>
+    /// Start a Trade for a game other than Sword/Shield: pokeldn only joins those over local wireless, and a joiner takes
+    /// its offer when it starts, so the PokeLDN bank opens first; the Pokémon picked there is traded once PKForge joins
+    /// the Switch (<see cref="TradeFlow.FromPokeldnBankAsync"/>). True when the bank opened.
+    /// </summary>
+    private async Task<bool> PickToTradeAsync(global::PKForge.Engine.TradeGame game)
+    {
+        if (TradeFlow.WirelessMissing() is { } missing)
+        {
+            await PadMenu.ShowAsync(_hostGrid, "Local wireless isn't set up",
+                $"{game.Name} trades over local wireless, through the USB Wi-Fi adapter. {missing}", "OK");
+            return false;
+        }
+        var services = IPlatformApplication.Current!.Services;
+        var view = new PokeldnBankView(services.GetRequiredService<ISaveEngine>());
+        await view.ReloadAsync();
+        if (view.Count == 0)
+        {
+            await PadMenu.ShowAsync(_hostGrid, "The PokeLDN bank is empty",
+                "Put Pokémon in it first: open PokeLDN Bank and choose Copy to the PokeLDN bank on a Bank Pokémon.", "OK");
+            return false;
+        }
+        await Navigation.PushAsync(PairedBoxPage.ForPokeldnPick(services, view, game));
+        _viewModel.Status = $"Pick a Pokémon in the PokeLDN bank and choose Trade it: PKForge then joins {game.Name}.";
         return true;
     }
 

@@ -74,11 +74,12 @@ public sealed class PokeldnBankView : IBankService
         await ReloadAsync().ConfigureAwait(false);
     }
 
-    /// <summary>Keeps a Pokémon that came over in a trade: a file in the folder, named as pokeldn names its own.</summary>
-    public string Keep(byte[] data, string extension)
+    /// <summary>Keeps a Pokémon that came over in a trade: a file in the folder, named as pokeldn names its own
+    /// (<paramref name="game"/>, the TradeGames key, then the time).</summary>
+    public string Keep(byte[] data, string extension, string game = "swsh")
     {
         Directory.CreateDirectory(Folder);
-        var stem = $"swsh-{DateTime.Now:yyyyMMdd-HHmmss}";
+        var stem = $"{game}-{DateTime.Now:yyyyMMdd-HHmmss}";
         var path = Path.Combine(Folder, stem + extension);
         for (var n = 2; File.Exists(path); n++) path = Path.Combine(Folder, $"{stem}-{n}{extension}");
         File.WriteAllBytes(path, data);
