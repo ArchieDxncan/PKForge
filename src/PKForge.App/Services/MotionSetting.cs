@@ -40,7 +40,7 @@ public static class MotionSetting
 
     public static string Describe(MotionLevel level) => level switch
     {
-        MotionLevel.Reduced => "Fades only.",
+        MotionLevel.Reduced => "Fades, and the trade and evolution scenes.",
         MotionLevel.Off => "",
         _ => "",
     };

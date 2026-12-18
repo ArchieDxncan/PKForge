@@ -62,9 +62,27 @@ internal static class TradeFlow
         RunAsync(host, view, [new Outgoing(entry.Info.Nickname, entry.Info.SourceName, () => (view.GetData(entry.Id), entry.Info.Format),
             _ => (view.GetData(entry.Id), entry.Info.Format, null), FromBank: entry)], fromTransfer: null, [game], preset: game, pokeldnBank: view);
 
+    /// <summary>
+    /// Trades a Pokémon of an open save with the same game on the Switch (a Violet save's Pokémon: Scarlet/Violet).
+    /// <paramref name="settle"/> gets what came over (its bytes and format) and puts it where the traded one was,
+    /// returning the status line. Returns the status line, or null when nothing was tried.
+    /// </summary>
+    public static Task<string?> FromSaveAsync(Grid host, IBankService bank, string nickname, string source, byte[] data, string? format,
+        TradeGame game, bool leafGreen, Func<byte[], string, Task<string>> settle) =>
+        RunAsync(host, bank, [new Outgoing(nickname, source, () => (data, format), _ => (data, format, null))], fromTransfer: null, [game],
+            preset: game, presetLeafGreen: leafGreen, toSave: async received =>
+            {
+                var files = ReceivedFiles(received);
+                if (files.Count == 0) return $"Traded {nickname}, but what came over could not be found: anything there is in {received}.";
+                var path = files[0];
+                var got = await File.ReadAllBytesAsync(path);
+                return await settle(got, Path.GetExtension(path).TrimStart('.').ToUpperInvariant());
+            });
+
     private static async Task<string?> RunAsync(Grid host, IBankService bank, IReadOnlyList<Outgoing> outgoing,
         (TransferBankView View, HomeTrackerService Tracking)? fromTransfer, IReadOnlyList<TradeGame> wired,
-        TradeGame? preset = null, PokeldnBankView? pokeldnBank = null)
+        TradeGame? preset = null, PokeldnBankView? pokeldnBank = null, bool? presetLeafGreen = null,
+        Func<string, Task<string>>? toSave = null)
     {
         if (outgoing.Count == 0) return null;
         if (outgoing.Count > 6) return "A trade session takes at most 6 Pokémon: mark fewer.";
@@ -101,8 +119,8 @@ internal static class TradeFlow
             return null;
         }
         else link = PokeldnLink.Wireless;
-        var leafGreen = false;
-        if (game == TradeGames.FireRedLeafGreen)
+        var leafGreen = presetLeafGreen ?? false;
+        if (game == TradeGames.FireRedLeafGreen && presetLeafGreen is null)
         {
             var which = await PadMenu.PickAsync(host, $"{game.Name} trade", "Which game is the Switch playing?",
                 new PadOption("FireRed", IconPath: "game"), new PadOption("LeafGreen", IconPath: "game"));
@@ -231,6 +249,7 @@ internal static class TradeFlow
         AppLog.Info("pokeldn", $"pokeldn ended with {exit} after {traded} trade(s)");
 
         var sourceName = $"{game.Name} (trade)";
+        if (traded > 0 && toSave is not null) return await toSave(received);
         if (traded > 0 && pokeldnBank is not null)
             return await SettlePokeldnBankAsync(pokeldnBank, engine, outgoing, received, sourceName, game);
         if (traded > 0)

@@ -48,6 +48,24 @@ public static class TradeGames
         _ => GameVersion.ZA,
     };
 
+    /// <summary>
+    /// The game an open save is, of those pokeldn trades with, from its records' context (the snapshot's Format) and
+    /// the games it can be: null for any other (Gen 3's other games and ROM hacks included). <c>LeafGreen</c> is true
+    /// for a LeafGreen save.
+    /// </summary>
+    public static (TradeGame Game, bool LeafGreen)? ForSave(string context, IReadOnlyList<string> gameNames) => context switch
+    {
+        "Gen3" when gameNames.Contains("FireRed") || gameNames.Contains("LeafGreen") =>
+            (FireRedLeafGreen, !gameNames.Contains("FireRed")),
+        "Gen7b" => (LetsGo, false),
+        "Gen8" => (SwordShield, false),
+        "Gen8b" => (BrilliantDiamond, false),
+        "Gen8a" => (LegendsArceus, false),
+        "Gen9" => (ScarletViolet, false),
+        "Gen9a" => (LegendsZA, false),
+        _ => null,
+    };
+
     /// <summary>The games HOME converts between.</summary>
     private static readonly HashSet<string> HomeLinked = [SwordShield.Key, BrilliantDiamond.Key, LegendsArceus.Key, ScarletViolet.Key];
 

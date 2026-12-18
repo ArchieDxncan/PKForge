@@ -11,7 +11,7 @@ public sealed partial class HomePage
 {
     /// <summary>The PokeLDN card, or null where pokeldn can't run (Android).</summary>
     private DsCard? PokeldnCard() =>
-        Pokeldn.Available ? new DsCard("wireless", "PokeLDN") { Tapped = () => _ = ShowPokeldnAsync() } : null;
+        Pokeldn.Available ? new DsCard("trade", "PokeLDN") { Tapped = () => _ = ShowPokeldnAsync() } : null;
 
     /// <summary>The PokeLDN page: one line per setup step, each with its state, then the Switch saves.</summary>
     private async Task ShowPokeldnAsync()
@@ -71,10 +71,10 @@ public sealed partial class HomePage
     private async Task<bool> StartTradeAsync()
     {
         if (await TradeFlow.ExeAsync(_hostGrid) is null) return false;
-        var games = global::PKForge.Engine.TradeGames.All;
+        // Newest game first.
+        var games = global::PKForge.Engine.TradeGames.All.OrderByDescending(g => g.Released).ToList();
         var which = await PadMenu.PickAsync(_hostGrid, "Start a Trade", "Which game is the Switch playing?",
-            [.. games.Select(g => new PadOption(g.Name, IconPath: "game",
-                Detail: g == global::PKForge.Engine.TradeGames.SwordShield ? "Over LAN or local wireless: pick first, then PKForge links with the Switch." : "Over local wireless: pick first, then PKForge links with the Switch."))]);
+            [.. games.Select(g => new PadOption(g.Name, IconPath: "game"))]);
         return which is { } gameIndex && await PickToTradeAsync(games[gameIndex]);
     }
 

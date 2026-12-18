@@ -17,7 +17,7 @@ internal static class EvolutionOverlay
     /// <summary>
     /// Plays the scene for <paramref name="choice"/> over <paramref name="host"/> (a page's root
     /// grid). Call only once the evolution has been written. Completes when the scene has ended
-    /// (or at once when it does not play: Animations not on Full, or the sprites cannot be read).
+    /// (or at once when it does not play: Animations Off, or the sprites cannot be read).
     /// </summary>
     public static Task PlayAsync(Grid host, EvolutionChoice choice, ISpriteService sprites) => StageOverlay.PlayAsync(host, async () =>
     {

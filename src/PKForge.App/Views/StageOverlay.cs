@@ -13,7 +13,7 @@ namespace PKForge.App.Views;
 /// Poképark) played over a page. It only ever shows what has been written, never
 /// delays a write, and any button or tap ends it at once (once there is something to show: see
 /// <see cref="Scene.Making"/>). Scenes play only with the Animations
-/// setting on Full; one at a time.
+/// setting on Full or Reduced; one at a time.
 /// </summary>
 internal sealed class StageOverlay
 {
@@ -69,7 +69,7 @@ internal sealed class StageOverlay
 
     /// <summary>
     /// Plays what <paramref name="prepare"/> makes over <paramref name="host"/> (a page's root grid).
-    /// Completes when it has ended, or at once when it does not play: Animations not on Full, the
+    /// Completes when it has ended, or at once when it does not play: Animations Off, the
     /// page gone, or nothing to show (<paramref name="prepare"/> gave null). Says whether it
     /// played: when it did not, the caller says what happened.
     /// </summary>
@@ -77,7 +77,8 @@ internal sealed class StageOverlay
 
     private static async Task<bool> RunAsync(Grid host, Func<Task<Scene?>> prepare)
     {
-        if (!MotionSetting.Decorative || host.Handler is null) return false;
+        // A scene carries meaning (what evolved, what was traded), so Reduced plays it too; only Off skips it.
+        if (!MotionSetting.Any || host.Handler is null) return false;
         Scene? scene;
         // The buttons wait for the scene rather than act on the page under it.
         using var hold = new PadOverlay(() => { }, () => { });

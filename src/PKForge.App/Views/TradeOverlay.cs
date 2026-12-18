@@ -9,7 +9,7 @@ namespace PKForge.App.Views;
 /// <summary>
 /// The trade scene (<see cref="TradeScenePaint"/>) over the trade screen once a trade completes: what was sent goes
 /// into its ball and away down the link, and what came over arrives in its own ball and comes out. About six
-/// seconds, skipped by any button or touch. With Animations not on Full it does not play.
+/// seconds, skipped by any button or touch. With Animations Off it does not play.
 /// </summary>
 internal static class TradeOverlay
 {
@@ -19,9 +19,9 @@ internal static class TradeOverlay
     /// <summary>Plays the scene over <paramref name="host"/>; completes when it ends, or at once when it does not play.</summary>
     public static Task PlayAsync(Grid host, Side sent, Side got, string line, ISpriteService sprites)
     {
-        if (!MotionSetting.Decorative)
+        if (!MotionSetting.Any)
         {
-            AppLog.Info("trade", "No trade scene: Animations isn't on Full.");
+            AppLog.Info("trade", "No trade scene: Animations is Off.");
             return Task.CompletedTask;
         }
         return StageOverlay.PlayAsync(host, () => MakeAsync(host, sent, got, line, sprites));

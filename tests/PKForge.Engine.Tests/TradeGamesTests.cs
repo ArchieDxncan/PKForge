@@ -42,4 +42,28 @@ public sealed class TradeGamesTests
 
     [Fact]
     public void A_Legends_ZA_Pokemon_stays_in_Legends_ZA() => Assert.Equal(["za"], Keys(GameVersion.ZA));
+
+    [Theory]
+    [InlineData("Gen9", "sv")]
+    [InlineData("Gen8", "swsh")]
+    [InlineData("Gen8b", "bdsp")]
+    [InlineData("Gen8a", "pla")]
+    [InlineData("Gen7b", "lgpe")]
+    [InlineData("Gen9a", "za")]
+    public void A_saves_records_say_which_game_it_trades_as(string context, string key) =>
+        Assert.Equal(key, TradeGames.ForSave(context, [])?.Game.Key);
+
+    [Fact]
+    public void A_LeafGreen_save_trades_as_LeafGreen()
+    {
+        var names = new[] { PKHeX.Core.GameInfo.GetVersionName(GameVersion.LG) };
+        Assert.Equal((TradeGames.FireRedLeafGreen, true), TradeGames.ForSave("Gen3", names));
+        Assert.Equal((TradeGames.FireRedLeafGreen, false), TradeGames.ForSave("Gen3", [PKHeX.Core.GameInfo.GetVersionName(GameVersion.FR)]));
+    }
+
+    [Fact]
+    public void Gen_3s_other_games_and_older_generations_dont_trade() =>
+        Assert.Multiple(
+            () => Assert.Null(TradeGames.ForSave("Gen3", ["Emerald"])),
+            () => Assert.Null(TradeGames.ForSave("Gen7", ["Sun", "Moon"])));
 }
