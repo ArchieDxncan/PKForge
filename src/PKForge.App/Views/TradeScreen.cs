@@ -43,7 +43,7 @@ internal sealed class TradeScreen
     private readonly BankMonPanel _rightPanel;
     private readonly Label _leftCaption = Caption();
     private readonly Label _rightCaption = Caption();
-    private readonly Image _link = PksmIcon.Icon("trade", 40, PksmIcon.Dark);
+    private readonly Image _link = PksmIcons.Icon("trade", 40, PksmIcons.Dark);
     private readonly Label _linkCaption = new()
     {
         TextColor = UiTokens.InkSoft, FontSize = UiTokens.TextSmall, HorizontalTextAlignment = TextAlignment.Center, Text = "Not linked",
@@ -89,9 +89,9 @@ internal sealed class TradeScreen
             ColumnSpacing = 8,
             RowSpacing = 4,
         };
-        var link = new VerticalStackLayout { Spacing = 6, VerticalOptions = LayoutOptions.Center, Children = { _link, _linkCaption } };
+        var linkColumn = new VerticalStackLayout { Spacing = 6, VerticalOptions = LayoutOptions.Center, Children = { _link, _linkCaption } };
         sides.Add(_left, 0, 0);
-        sides.Add(link, 1, 0);
+        sides.Add(linkColumn, 1, 0);
         sides.Add(_right, 2, 0);
         sides.Add(_leftCaption, 0, 1);
         sides.Add(_rightCaption, 2, 1);
@@ -170,14 +170,14 @@ internal sealed class TradeScreen
     {
         var (tint, text) = stage switch
         {
-            PokeldnStage.Waiting => (PksmIcon.Dark, "Not linked"),
-            PokeldnStage.Connected or PokeldnStage.Shown => (PksmIcon.Cyan, "Linked"),
-            PokeldnStage.Trading => (PksmIcon.White, "Trading…"),
-            PokeldnStage.Traded => (PksmIcon.Cyan, "Traded"),
-            _ => (PksmIcon.Dark, "Link lost"),
+            PokeldnStage.Waiting => (PksmIcons.Dark, "Not linked"),
+            PokeldnStage.Connected or PokeldnStage.Shown => (PksmIcons.Cyan, "Linked"),
+            PokeldnStage.Trading => (PksmIcons.White, "Trading…"),
+            PokeldnStage.Traded => (PksmIcons.Cyan, "Traded"),
+            _ => (PksmIcons.Dark, "Link lost"),
         };
         if (_linkCaption.Text == text) return;
-        _link.Source = PksmIcon.Source("trade", tint);
+        _link.Source = PksmIcons.Source("trade", tint);
         _linkCaption.Text = text;
     }
 
@@ -297,7 +297,7 @@ internal sealed class TradeScreen
     });
 
     /// <summary>The screen's own few Pokémon, read only, for the summary panels to decode.</summary>
-    private sealed class ScreenBank : IBankService
+    internal sealed class ScreenBank : IBankService
     {
         private readonly Dictionary<Guid, byte[]> _data = [];
         private readonly List<BankEntry> _entries = [];
