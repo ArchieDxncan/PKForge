@@ -36,7 +36,7 @@ internal static class LabOverlay
         {
             if (await made is not { } creation) return null;
             if (over || await EvolutionOverlay.FrontAsync(sprites, creation.Look) is not { } front || over) return null;
-            mon = new EvolutionMon(front);
+            mon = await Task.Run(() => new EvolutionMon(front));
             return $"{creation.Name} was created.";
         }
         StageOverlay.Scene scene = null!;

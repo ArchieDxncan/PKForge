@@ -34,7 +34,7 @@ internal static class PartnerOverlay
     public static Task<bool> PlayAsync(Grid host, PartnerChoice partner, ISpriteService sprites) => StageOverlay.PlayAsync(host, async () =>
     {
         if (await EvolutionOverlay.FrontAsync(sprites, new SpriteLook(partner.Species, partner.Form, partner.Shiny)) is not { } front) return null;
-        var mon = new EvolutionMon(front);
+        var mon = await Task.Run(() => new EvolutionMon(front));
         var line = Line(partner);
         return new StageOverlay.Scene(PartnerScenePaint.Length, EvolutionScenePaint.ScaleFor,
             (c, width, height, tick, dot) => PartnerScenePaint.Draw(c, width, height, mon, line.Length, tick, dot),

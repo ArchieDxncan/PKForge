@@ -38,8 +38,9 @@ internal static class TradeOverlay
         }
         var sentBall = await BallAsync(sprites, sent);
         var gotBall = await BallAsync(sprites, got);
-        var from = new EvolutionMon(sentFront);
-        var into = new EvolutionMon(gotFront);
+        // Made off the UI thread: building them reads every pixel, and the screen froze while it did.
+        var from = await Task.Run(() => new EvolutionMon(sentFront));
+        var into = await Task.Run(() => new EvolutionMon(gotFront));
         SoundEffects.Play(SoundCue.Transfer);
         return new StageOverlay.Scene(TradeScenePaint.Length, EvolutionScenePaint.ScaleFor,
             (c, width, height, tick, dot) => TradeScenePaint.Draw(c, width, height, from, sentBall, into, gotBall, line.Length, tick, dot),

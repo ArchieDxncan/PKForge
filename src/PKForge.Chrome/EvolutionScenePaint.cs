@@ -68,12 +68,15 @@ public sealed class EvolutionMon : IDisposable
 
     private SKImage Recolour(Func<int, int, SKColor, SKColor> map)
     {
-        using var copy = new SKBitmap(Width, Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+        // Written straight into the pixels (BGRA, unpremultiplied: an SKColor's own layout); SetPixel per pixel
+        // took seconds for a large sprite.
+        using var copy = new SKBitmap(new SKImageInfo(Width, Height, SKColorType.Bgra8888, SKAlphaType.Unpremul));
+        var pixels = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(copy.GetPixelSpan());
         for (var y = 0; y < Height; y++)
         for (var x = 0; x < Width; x++)
         {
             var c = _pixels[y * Width + x];
-            copy.SetPixel(x, y, c.Alpha == 0 ? SKColors.Transparent : map(x, y, c));
+            pixels[y * Width + x] = (uint)(c.Alpha == 0 ? SKColors.Transparent : map(x, y, c));
         }
         return SKImage.FromBitmap(copy);
     }

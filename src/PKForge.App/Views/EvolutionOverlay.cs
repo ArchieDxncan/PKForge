@@ -26,8 +26,8 @@ internal static class EvolutionOverlay
         var after = await FrontAsync(sprites, SpriteLook.Of(choice.Option.Species, choice.Option.Form, shiny));
         if (before is null || after is null || host.Handler is null) return null;
         StageOverlay.Stop();
-        var from = new EvolutionMon(before);
-        var into = new EvolutionMon(after);
+        var from = await Task.Run(() => new EvolutionMon(before));
+        var into = await Task.Run(() => new EvolutionMon(after));
         // The sound is opened last, so the scene's clock starts with it.
         var sound = await GameSound.Evolution.StartAsync();
         return new StageOverlay.Scene(sound is null ? EvolutionScenePaint.Length : EvolutionScenePaint.LengthWithSound,
