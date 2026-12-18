@@ -144,3 +144,28 @@ public sealed class PokeldnSavesTests
 
     private static string After(IReadOnlyList<string> args, string flag) => args[args.ToList().IndexOf(flag) + 1];
 }
+
+public sealed class PokeldnReceivedFolderTests
+{
+    [Fact]
+    public void The_received_folder_is_the_settings_one_else_in_documents()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "pkforge-received-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(home);
+        try
+        {
+            var settings = Path.Combine(home, "settings.json");
+            Assert.Equal(Path.Combine(home, "pokeldn", "Received"), PokeldnChoices.ReceivedFolder(settings, home));
+            Directory.CreateDirectory(Path.Combine(home, "Documents"));
+            Assert.Equal(Path.Combine(home, "Documents", "pokeldn", "Received"), PokeldnChoices.ReceivedFolder(settings, home));
+            File.WriteAllText(settings, """{"received": "~/Trades/In"}""");
+            Assert.Equal(Path.Combine(home, "Trades/In"), PokeldnChoices.ReceivedFolder(settings, home));
+            File.WriteAllText(settings, """{"received": "D:\\Mons"}""");
+            Assert.Equal("D:\\Mons", PokeldnChoices.ReceivedFolder(settings, home));
+        }
+        finally
+        {
+            Directory.Delete(home, recursive: true);
+        }
+    }
+}

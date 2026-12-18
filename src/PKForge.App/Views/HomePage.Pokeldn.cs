@@ -25,6 +25,9 @@ public sealed partial class HomePage
             var adapterProblems = adapter.Problems();
             var options = new[]
             {
+                new PadOption("Start a Trade", IconPath: "trade",
+                    Detail: "Trade with Sword/Shield from the PokeLDN bank: pick, offer, confirm, as between two Switches."),
+                new PadOption("PokeLDN Bank", IconPath: "bank", Detail: "What your trades brought, from pokeldn's Received folder."),
                 installed is null
                     ? new PadOption("Download pokeldn", IconPath: "download", Detail: "Needed for every trade and Switch save.")
                     : new PadOption($"pokeldn {installed}", IconPath: "check", Detail: "Ready. Update or delete it."),
@@ -44,15 +47,81 @@ public sealed partial class HomePage
             switch (index)
             {
                 case 0:
+                    if (await StartTradeAsync()) return;
+                    break;
+                case 1:
+                    await OpenPokeldnBankAsync(null);
+                    return;
+                case 2:
                     if (installed is null) await DownloadPokeldnAsync();
                     else await ManagePokeldnAsync();
                     break;
-                case 1: await ChooseKeysAsync(); break;
-                case 2: await ShowAdapterAsync(); break;
-                case 3: await TestAdapterAsync(); break;
-                case 4: await ShowSwitchSavesAsync(); break;
+                case 3: await ChooseKeysAsync(); break;
+                case 4: await ShowAdapterAsync(); break;
+                case 5: await TestAdapterAsync(); break;
+                case 6: await ShowSwitchSavesAsync(); break;
             }
         }
+    }
+
+    // ---- Trades PKForge plays itself ----
+
+    private const string LinkCodeKey = "pokeldn_link_code";
+
+    /// <summary>Start a Trade: how to reach the Switch, the Link Code, then pokeldn hosts and the PokeLDN bank opens
+    /// beside the Bank with the trade running. True when it started.</summary>
+    private async Task<bool> StartTradeAsync()
+    {
+        if (await TradeFlow.ExeAsync(_hostGrid) is not { } exe) return false;
+        if (await TradeFlow.PickLinkAsync(_hostGrid) is not { } link) return false;
+        var code = Preferences.Default.Get(LinkCodeKey, "");
+        while (true)
+        {
+            var shown = code.Length == 8 ? $"{code[..4]} {code[4..]}" : "None";
+            var choice = await PadMenu.PickAsync(_hostGrid, "Link Code",
+                "Your Switch searches with the same code from Y-Comm › Link Trade. With none, it finds this PC without one.",
+                new PadOption($"Start with code: {shown}", IconPath: "trade"),
+                new PadOption("Set the Link Code", IconPath: "rename", Detail: "8 digits; leave it empty for none."));
+            if (choice is not { } picked) return false;
+            if (picked == 0) break;
+            var typed = await TextPopup.ShowLineAsync(_hostGrid, "Link Code", "8 digits, as on the Switch", code, "Save", numeric: true);
+            if (typed is null) continue;
+            if (PokeldnTrade.LinkCode(typed) is { } valid)
+            {
+                code = valid;
+                Preferences.Default.Set(LinkCodeKey, code);
+            }
+            else await PadMenu.ShowAsync(_hostGrid, "Not a Link Code", "A Link Code is 8 digits.", "OK");
+        }
+        if (link == PokeldnLink.Wireless && !await TradeFlow.AdapterReadyAsync(_hostGrid)) return false;
+        OnlineTradeSession session;
+        try { session = OnlineTradeSession.Start(exe, link, code, link == PokeldnLink.Wireless ? Pokeldn.Keys : null); }
+        catch (Exception error) when (error is System.Net.Sockets.SocketException or IOException or ArgumentException or InvalidOperationException)
+        {
+            AppLog.Error("pokeldn", "The trade could not start", error);
+            await PadMenu.ShowAsync(_hostGrid, "The trade couldn't start", Domain.ErrorText.Plain(error), "OK");
+            return false;
+        }
+        await OpenPokeldnBankAsync(session);
+        _viewModel.Status = code.Length == 8
+            ? $"Trade open: on the Switch, Link Trade with code {code[..4]} {code[4..]}. Then offer from the PokeLDN bank."
+            : "Trade open: on the Switch, Link Trade with no code. Then offer from the PokeLDN bank.";
+        return true;
+    }
+
+    /// <summary>The PokeLDN bank beside the Bank, with <paramref name="trade"/> running on it when given.</summary>
+    private async Task OpenPokeldnBankAsync(OnlineTradeSession? trade)
+    {
+        var services = IPlatformApplication.Current!.Services;
+        var view = new PokeldnBankView(services.GetRequiredService<ISaveEngine>());
+        await view.ReloadAsync();
+        if (view.Count == 0 && trade is null)
+        {
+            await PadMenu.ShowAsync(_hostGrid, "The PokeLDN bank is empty",
+                $"Pokémon your trades bring land in pokeldn's Received folder ({view.Folder}) and show here.", "OK");
+            return;
+        }
+        await Navigation.PushAsync(PairedBoxPage.ForPokeldnBank(services, view, trade));
     }
 
     // ---- pokeldn itself ----

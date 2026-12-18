@@ -106,15 +106,28 @@ internal sealed class TransferSide(IBankService source, IGameDataService data, I
     public IBankService Source => Bank;
     public TransferBankView? Updates => Bank as TransferBankView;
     public NotInHomeView? Missing => Bank as NotInHomeView;
+    /// <summary>The PokeLDN bank: pokeldn's Received folder.</summary>
+    public PokeldnBankView? Received => Bank as PokeldnBankView;
     public override PairedSideKind Kind => PairedSideKind.Transfer;
-    public override string Title => Bank is NotInHomeView ? "Not in HOME" : "Transfer Bank";
+    public override string Title => Bank switch
+    {
+        NotInHomeView => "Not in HOME",
+        PokeldnBankView => "PokeLDN Bank",
+        _ => "Transfer Bank",
+    };
     public override string BoxName(int box) => Bank switch
     {
         TransferBankView updates => updates.BoxName(box),
         NotInHomeView missing => missing.BoxName(box),
+        PokeldnBankView received => received.BoxName(box),
         _ => $"Box {box + 1}",
     };
-    public override string CountText => Bank is NotInHomeView ? $"{Bank.Count} not in HOME" : $"{Bank.Count} to send to HOME";
+    public override string CountText => Bank switch
+    {
+        NotInHomeView => $"{Bank.Count} not in HOME",
+        PokeldnBankView => $"{Bank.Count} received",
+        _ => $"{Bank.Count} to send to HOME",
+    };
     public override bool ReadOnly => true;
 }
 

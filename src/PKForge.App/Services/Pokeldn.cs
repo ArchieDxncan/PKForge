@@ -69,6 +69,10 @@ public static class Pokeldn
     private static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     /// <summary>The trades' offers and received Pokémon, a folder per session.</summary>
+    /// <summary>pokeldn's Received folder, where its trades leave what came over: the PokeLDN bank's Pokémon.</summary>
+    public static string ReceivedFolder =>
+        PKForge.Domain.PokeldnChoices.ReceivedFolder(SettingsPath, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
     public static string TradesFolder => Path.Combine(FileSystem.AppDataDirectory, "pokeldn", "trades");
 
     /// <summary>The downloaded pokeldn.exe, or null when pokeldn has not been downloaded.</summary>
@@ -230,7 +234,7 @@ public static class Pokeldn
     /// leaves the session cleanly), and kills it if it has not ended 10 s later. Returns its exit code.
     /// </summary>
     public static async Task<int> RunAsync(string exe, IReadOnlyList<string> args, Action<string> onLine, CancellationToken token,
-        string? radio = null)
+        string? radio = null, IReadOnlyDictionary<string, string>? environment = null)
     {
         var start = new ProcessStartInfo(exe)
         {
@@ -253,6 +257,7 @@ public static class Pokeldn
         // The radio for local wireless (pokeldn/ldn/radios.py): "ldnd:" is the USB Wi-Fi adapter through ldnd's
         // pipe. LAN mode uses none.
         if (radio is not null) start.Environment["POKELDN_RADIO"] = radio;
+        foreach (var (name, value) in environment ?? new Dictionary<string, string>()) start.Environment[name] = value;
 
         using var process = new Process { StartInfo = start, EnableRaisingEvents = true };
         process.OutputDataReceived += (_, e) => { if (e.Data is not null) onLine(e.Data); };

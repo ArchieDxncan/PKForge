@@ -139,3 +139,37 @@ public sealed class PokeldnTradeTests
 
     private static string After(IReadOnlyList<string> args, string flag) => args[args.ToList().IndexOf(flag) + 1];
 }
+
+/// <summary>A trade PKForge plays itself, through pokeldn's online mode.</summary>
+public sealed class PokeldnOnlineHostTests
+{
+    [Fact]
+    public void Over_LAN_it_hosts_online_in_its_own_room_with_the_link_code()
+    {
+        var args = PokeldnTrade.OnlineHost(PokeldnLink.Lan, "1234 5678", "room", "got.pk8");
+        Assert.Equal(["--run", "bin/swsh_host.py", "--lan"], args.Take(3));
+        Assert.Contains("--online", args);
+        Assert.Equal("room", args[args.ToList().IndexOf("--online-code") + 1]);
+        Assert.Equal("12345678", args[args.ToList().IndexOf("--code") + 1]);
+        Assert.DoesNotContain("--offer-file", args);
+        Assert.DoesNotContain("--keys", args);
+    }
+
+    [Fact]
+    public void Without_a_code_none_is_passed_and_wireless_takes_the_keys()
+    {
+        var args = PokeldnTrade.OnlineHost(PokeldnLink.Wireless, "", "room", "got.pk8", "prod.keys");
+        Assert.DoesNotContain("--code", args);
+        Assert.DoesNotContain("--lan", args);
+        Assert.Equal("prod.keys", args[args.ToList().IndexOf("--keys") + 1]);
+        Assert.Throws<ArgumentException>(() => PokeldnTrade.OnlineHost(PokeldnLink.Wireless, "", "room", "got.pk8"));
+    }
+
+    [Theory]
+    [InlineData("12345678", "12345678")]
+    [InlineData("1234-5678", "12345678")]
+    [InlineData("", "")]
+    [InlineData("1234", null)]
+    [InlineData("1234567a", null)]
+    public void A_link_code_is_eight_digits_or_none(string typed, string? code) => Assert.Equal(code, PokeldnTrade.LinkCode(typed));
+}

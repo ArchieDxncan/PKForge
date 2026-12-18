@@ -32,6 +32,28 @@ public sealed record PokeldnChoices(string Keys, string Radio, string LdndExe, s
     }
 
     /// <summary>
+    /// pokeldn's Received folder, where its trades leave what came over (pokeldn/app/paths.py): the settings'
+    /// <c>received</c> when set (a leading <c>~</c> is <paramref name="home"/>), else <c>Documents/pokeldn/Received</c>
+    /// in <paramref name="home"/>, or <c>pokeldn/Received</c> in it when it has no Documents folder.
+    /// </summary>
+    public static string ReceivedFolder(string settingsPath, string home)
+    {
+        try
+        {
+            if (File.Exists(settingsPath) && JsonNode.Parse(File.ReadAllText(settingsPath)) is JsonObject json
+                && Text(json, "received") is { Length: > 0 } chosen)
+                return chosen == "~" || chosen.StartsWith("~/", StringComparison.Ordinal) || chosen.StartsWith("~\\", StringComparison.Ordinal)
+                    ? Path.Combine(home, chosen.Length > 2 ? chosen[2..] : "")
+                    : chosen;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+        }
+        var documents = Path.Combine(home, "Documents");
+        return Path.Combine(Directory.Exists(documents) ? documents : home, "pokeldn", "Received");
+    }
+
+    /// <summary>
     /// Writes the choices into pokeldn's settings file, keeping every other setting in it as it is (a new file
     /// holds only these; pokeldn fills in the rest). Written to a temporary file first, then swapped in.
     /// </summary>

@@ -126,7 +126,7 @@ internal static class TradeFlow
     }
 
     /// <summary>The downloaded pokeldn.exe; when there is none, says where to download it.</summary>
-    private static async Task<string?> ExeAsync(Grid host)
+    internal static async Task<string?> ExeAsync(Grid host)
     {
         if (Pokeldn.Exe is { } exe) return exe;
         await PadMenu.ShowAsync(host, "pokeldn is needed",
@@ -160,7 +160,7 @@ internal static class TradeFlow
 
     /// <summary>How to reach Sword/Shield: its LAN mode, or local wireless through the adapter (which says what it
     /// still needs). Null when none is picked.</summary>
-    private static async Task<PokeldnLink?> PickLinkAsync(Grid host)
+    internal static async Task<PokeldnLink?> PickLinkAsync(Grid host)
     {
         var missing = WirelessMissing();
         var choice = await PadMenu.PickAsync(host, $"{Game} trade", "How does PKForge reach your Switch?",
@@ -196,6 +196,23 @@ internal static class TradeFlow
         if (failed is null) return true;
         await PadMenu.ShowAsync(host, "The adapter didn't start", failed, new PadOption("OK"));
         return false;
+    }
+
+    /// <summary>One Bank-style Pokémon as a legal Sword/Shield .pk8, or why it can't go: its game must reach
+    /// Sword/Shield (<see cref="TradeGames"/>) and PKHeX must find it legal there.</summary>
+    internal static (byte[]? Pk8, string? Refusal) ForSwordShield(ISaveEngine engine, ILegalityService legality, BankEntry entry, byte[] data)
+    {
+        var nickname = entry.Info.Nickname;
+        if (!TradeGames.For(data, entry.Info.Format).Contains(TradeGames.SwordShield))
+            return (null, $"{nickname} can't go to {Game}: its own game is newer, or HOME doesn't link the two.");
+        var (bytes, format) = BankHomeForms.ForGame(entry, data, 8, Game);
+        using var session = engine.OpenBlankSession(8, Game);
+        if (!TransferService.TryImport(session, 0, 0, bytes, out var refusal, format))
+            return (null, refusal ?? TransferService.Refusal(bytes, nickname, session.Snapshot, Game, format));
+        var report = legality.Analyze(session, 0, 0);
+        if (!report.Valid)
+            return (null, $"{nickname} isn't legal in {Game}, so it can't be traded." + (report.Lines.Count > 0 ? $"\n{report.Lines[0]}" : ""));
+        return (session.ExportSlot(0, 0).Data, null);
     }
 
     /// <summary>Each Pokémon as a Sword/Shield .pk8 in <paramref name="folder"/>, or why one can't go.</summary>

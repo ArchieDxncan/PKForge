@@ -111,6 +111,38 @@ public static class PokeldnTrade
         return args;
     }
 
+    /// <summary>
+    /// A trade PKForge plays itself (pokeldn docs/online.md, In a launcher): pokeldn hosts Sword/Shield with
+    /// <c>--online</c>, so what it offers the console is what PKForge sends through the relay on this PC
+    /// (<see cref="PokeldnOnline.OnlinePartner"/>), and it confirms only once both sides have. <paramref name="room"/>
+    /// is the code of the online room only PKForge and this run share (<c>--online-code</c>); <paramref name="linkCode"/> the Link Code the Switch
+    /// searches with (empty: none). pokeldn's own received files go to <paramref name="received"/>.
+    /// </summary>
+    public static IReadOnlyList<string> OnlineHost(PokeldnLink link, string linkCode, string room, string received, string? keys = null)
+    {
+        var lan = link == PokeldnLink.Lan;
+        if (!lan && string.IsNullOrWhiteSpace(keys)) throw new ArgumentException("Local wireless needs the Switch's keys file.", nameof(keys));
+        if (LinkCode(linkCode) is not { } code) throw new ArgumentException("A Link Code is 8 digits.", nameof(linkCode));
+        var args = new List<string> { "--run", "bin/swsh_host.py" };
+        if (lan) args.Add("--lan");
+        args.AddRange(["--player-name", PlayerName, "--trainer-name", PlayerName, "--received", received,
+            "--seconds", OnlineSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture), "--online", "--online-code", room]);
+        if (code.Length > 0) args.AddRange(["--code", code]);
+        if (!lan) args.AddRange(["--keys", keys!]);
+        return args;
+    }
+
+    /// <summary>How long a trade PKForge plays stays open: an hour.</summary>
+    public const int OnlineSeconds = 3600;
+
+    /// <summary>A Link Code as pokeldn takes it: 8 digits, spaces and dashes dropped; empty for none; null when it
+    /// isn't one.</summary>
+    public static string? LinkCode(string? typed)
+    {
+        var code = new string((typed ?? "").Where(c => c is not (' ' or '-')).ToArray());
+        return code.Length == 0 || (code.Length == 8 && code.All(char.IsAsciiDigit)) ? code : null;
+    }
+
     /// <summary>Where trade <paramref name="n"/> (from 1) writes what it received: the path itself for the first,
     /// <c>name-2.pk8</c> and on after it (pokeldn/pokemon.py, <c>trade_path</c>).</summary>
     public static string ReceivedPath(string path, int n)

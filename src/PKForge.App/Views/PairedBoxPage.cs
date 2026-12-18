@@ -92,6 +92,30 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     /// <summary>The Bank beside the Pokémon not in HOME, by game.</summary>
     public static PairedBoxPage ForNotInHome(IServiceProvider services, NotInHomeView missing) => ForReadOnly(services, missing);
 
+    /// <summary>The Bank beside the PokeLDN bank (pokeldn's Received folder); with <paramref name="trade"/>, a trade
+    /// with the Switch runs while the page is open, and the PokeLDN bank's Pokémon can be offered in it.</summary>
+    public static PairedBoxPage ForPokeldnBank(IServiceProvider services, PokeldnBankView received, OnlineTradeSession? trade)
+    {
+        var page = ForReadOnly(services, received);
+        if (trade is not null)
+        {
+            page._trade = trade;
+            page._tradePanel = new OnlineTradePanel(page._hostGrid, trade, received, page.Say, page.RefreshRight);
+        }
+        return page;
+    }
+
+    private OnlineTradeSession? _trade;
+    private OnlineTradePanel? _tradePanel;
+
+    /// <summary>The right side read again (the PokeLDN bank after a trade) and shown.</summary>
+    private void RefreshRight() => MainThread.BeginInvokeOnMainThread(() =>
+    {
+        _right.Refresh();
+        ClampBoxes();
+        Repaint();
+    });
+
     private static PairedBoxPage ForReadOnly(IServiceProvider services, IBankService source) =>
         new(services, new TransferSide(source, services.GetRequiredService<IGameDataService>(),
             services.GetRequiredService<ISaveEngine>(), services.GetRequiredService<IMonSummaryService>()));
@@ -296,6 +320,13 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         if (_services.GetService<HomeTrackerService>() is { } tracking) tracking.Changed -= OnHomeSyncChanged;
         _bank.Bank.Changed -= OnBankChanged;
         if (_right is GameSide game) game.ViewModel.PropertyChanged -= OnGameChanged;
+        // Leaving the page (not opening a summary over it) ends a trade running on it.
+        if (_trade is { } trade)
+            Dispatcher.Dispatch(() =>
+            {
+                if (Navigation.NavigationStack.Contains(this) || trade.Ended is not null) return;
+                _ = trade.DisposeAsync().AsTask();
+            });
     }
 
     private int _bankRepaintQueued;
@@ -826,9 +857,27 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         if (HardcoreMode.Blocks(SaveAction.Duplicate, out var reason)) return reason;
         var added = _bank.Bank.Add(transfer.Source.GetData(entry.Id), entry.Info);
         if (added.Box != toBox || added.Slot != toSlot) _bank.Bank.Move(added.Id, toBox, toSlot);
-        return transfer.Missing is not null
-            ? $"{entry.Info.Nickname} copied to the Bank (its game keeps it)."
-            : $"{entry.Info.Nickname} copied to the Bank (the Transfer Bank keeps it).";
+        return transfer switch
+        {
+            { Missing: not null } => $"{entry.Info.Nickname} copied to the Bank (its game keeps it).",
+            { Received: not null } => $"{entry.Info.Nickname} copied to the Bank (the PokeLDN bank keeps it).",
+            _ => $"{entry.Info.Nickname} copied to the Bank (the Transfer Bank keeps it).",
+        };
+    }
+
+    /// <summary>Offers a PokeLDN bank Pokémon in the trade running here: made Sword/Shield's and checked first, so
+    /// one that wouldn't be legal there is never sent.</summary>
+    private async Task OfferForTradeAsync(PokeldnBankView received, BankEntry entry)
+    {
+        var engine = _services.GetRequiredService<ISaveEngine>();
+        var legality = _services.GetRequiredService<ILegalityService>();
+        var (pk8, refusal) = await Task.Run(() => TradeFlow.ForSwordShield(engine, legality, entry, received.GetData(entry.Id)));
+        if (pk8 is null)
+        {
+            await PadMenu.ShowAsync(_hostGrid, "It can't be traded", refusal ?? $"{entry.Info.Nickname} can't go to Sword/Shield.", "OK");
+            return;
+        }
+        _tradePanel!.Offer(entry, pk8);
     }
 
     /// <summary>Game → Bank (<paramref name="source"/> in grid slots): the Bank holds the copies
@@ -950,7 +999,14 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         };
         if (side.Kind == PairedSideKind.Game) options.Add(new("Edit…", IconPath: "editor", Detail: "In the game's full editor."));
         var transferEntry = side is TransferSide transferSide ? transferSide.Entry(box, slot) : null;
-        if (transferEntry is not null && side is TransferSide { Missing: not null })
+        if (transferEntry is not null && side is TransferSide { Received: not null })
+        {
+            if (_trade is { Ended: null })
+                options.Insert(0, new("Offer for trade", IconPath: "trade", Detail: "The Switch sees it; the trade goes ahead once you both press Trade."));
+            options.Add(new("Copy it to the Bank", IconPath: "bank", Detail: "The PokeLDN bank keeps it."));
+            options.Add(new("Export the .pk file", IconPath: "export", Detail: "Share it as a file."));
+        }
+        else if (transferEntry is not null && side is TransferSide { Missing: not null })
         {
             options.Add(new("Copy it to the Bank", IconPath: "bank", Detail: "Its game keeps it."));
             options.Add(new("Export the .pk file", IconPath: "export", Detail: "Share it as a file."));
@@ -992,6 +1048,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                     Detail: session is not null ? "Into the next empty slot of this box." : "An exact copy goes into the first free Bank slot."));
             if (canCopy && session is not null) options.Add(new("Copy to Bank", IconPath: "copy", Detail: "The original stays here."));
             options.Add(new("Export .pk file", IconPath: "export", Detail: "Share it as a file."));
+            if (bankEntry is not null && _right is TransferSide { Received: not null })
+                options.Add(new("Copy to the PokeLDN bank", IconPath: "copy", Detail: "To offer it in a trade. The Bank keeps it."));
             if (bankEntry is not null && Pokeldn.Available && !_bank.Bank.LockedBoxes.Contains(bankEntry.Box))
                 options.Add(new("Trade…", IconPath: "trade", Detail: "With a Switch game. What comes back takes its slot."));
             options.Add(new("More options…", IconPath: session is not null ? "game" : "bank",
@@ -1031,6 +1089,22 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                 break;
             case "Send to a game…" when side is TransferSide { Updates: { } sending } && transferEntry is not null && sending.ItemOf(transferEntry.Id) is { } item:
                 if (await HomeTrackerMenu.SendTransferAsync(_hostGrid, item, Say)) sending.Drop(item.Tracker);
+                break;
+            case "Copy to the PokeLDN bank" when bankEntry is not null && _right is TransferSide { Received: { } depositing }:
+                if (HardcoreMode.Blocks(SaveAction.Duplicate, out var noCopy)) { Say(noCopy); break; }
+                try
+                {
+                    await depositing.DepositAsync(_bank.Bank.GetData(bankEntry.Id), bankEntry.Info);
+                    RefreshRight();
+                    Say($"{bankEntry.Info.Nickname} copied to the PokeLDN bank.");
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    Say($"{bankEntry.Info.Nickname} couldn't be copied: {error.Message}");
+                }
+                break;
+            case "Offer for trade" when side is TransferSide { Received: { } offering } && transferEntry is not null && _trade is not null && _tradePanel is not null:
+                await OfferForTradeAsync(offering, transferEntry);
                 break;
             case "Hide it" when side is TransferSide { Missing: { } hiding } && transferEntry is not null && hiding.MissingOf(transferEntry.Id) is { } leaving:
                 _services.GetRequiredService<HomeTrackerService>().LeaveOut(leaving);
