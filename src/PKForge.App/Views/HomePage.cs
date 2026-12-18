@@ -129,7 +129,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var cobblemon = new DsCard("ball", "Cobblemon") { Tapped = () => _ = ShowCobblemonAsync() };
         // PokeLDN (Windows): pokeldn's setup, its USB Wi-Fi adapter and the Switch's FireRed/LeafGreen saves.
         _allCards = PokeldnCard() is { } pokeldn
-            ? [bank, home, cobblemon, saves, autopilot, park, events, pokeldn, settings]
+            ? [bank, home, cobblemon, pokeldn, saves, autopilot, park, events, settings]
             : [bank, home, cobblemon, saves, autopilot, park, events, settings];
         _optionalCards = [autopilot, events];
         foreach (var card in _allCards) BlockNativeFocus(card);
