@@ -8,7 +8,7 @@ namespace PKForge.App.Services;
 /// <summary>
 /// The PokeLDN bank, as the Bank screen reads a bank: every Pokémon file in pokeldn's Received folder
 /// (<see cref="Pokeldn.ReceivedFolder"/>), each game's in boxes of its own named after it, oldest first. Read only
-/// here: trades fill the folder, and a Pokémon traded away from it leaves it (<see cref="TakeOut"/>).
+/// here: trades fill the folder, and a Pokémon traded away from it leaves it, what came over taking its slot (<see cref="SwapInAsync"/>).
 /// </summary>
 public sealed class PokeldnBankView : IBankService
 {
@@ -36,6 +36,24 @@ public sealed class PokeldnBankView : IBankService
     public string? PathOf(Guid id)
     {
         lock (_items) return _items.TryGetValue(id, out var item) ? item.Path : null;
+    }
+
+    /// <summary>
+    /// A trade done: <paramref name="sent"/> leaves the bank and <paramref name="receivedPath"/> (kept already, by
+    /// <see cref="Keep"/>) takes its slot. The bank lays each game's Pokémon out by file time, so the new file takes
+    /// the old one's; it lands in the same slot when both are of one game (a Sword/Shield Pokémon for a Sword/Shield one).
+    /// </summary>
+    public async Task SwapInAsync(Guid sent, string? receivedPath)
+    {
+        if (receivedPath is not null && PathOf(sent) is { } sentPath)
+        {
+            try { File.SetLastWriteTimeUtc(receivedPath, File.GetLastWriteTimeUtc(sentPath)); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Warn("pokeldn", $"What came over keeps its own place in the PokeLDN bank: {error.Message}");
+            }
+        }
+        await TakeOutAsync(sent).ConfigureAwait(false);
     }
 
     /// <summary>A Pokémon traded away: its file leaves the folder for <see cref="TradedAwayFolder"/>, and the bank closes up.</summary>

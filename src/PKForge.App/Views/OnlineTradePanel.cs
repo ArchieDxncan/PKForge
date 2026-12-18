@@ -12,7 +12,7 @@ namespace PKForge.App.Views;
 /// The trade, as the games show it, once a Pokémon from the PokeLDN bank is offered (<see cref="OnlineTradeSession"/>):
 /// your offer on the left and the Switch's on the right, each on a <see cref="TradeCard"/>; what is happening in a line;
 /// Trade (asked once more, as the games do), Change offer and End trade. The trade goes ahead once both sides have
-/// pressed Trade; then the trade scene plays, what came over joins the PokeLDN bank, what went leaves it, and the
+/// pressed Trade; then the trade scene plays, what came over takes the place in the PokeLDN bank of what went, and the
 /// screen closes for the next pick. Before that, the PokeLDN bank's side panel shows the trade (<see cref="PaintSummary"/>).
 /// </summary>
 internal sealed class OnlineTradePanel
@@ -350,7 +350,8 @@ internal sealed class OnlineTradePanel
             if (sent is not null && got is not null)
                 await TradeOverlay.PlayAsync(_host, new TradeOverlay.Side(sent, _bank.GetData(sent.Id)), new TradeOverlay.Side(got, _bank.GetData(got.Id)),
                     $"{got.Info.Nickname} came over from {_session.Trainer ?? "your Switch"}!", _sprites);
-            if (sentFrom is not null) await _bankView.TakeOutAsync(sentFrom.Id);
+            // What came over takes the sent Pokémon's slot.
+            if (sentFrom is not null) await _bankView.SwapInAsync(sentFrom.Id, kept);
             else await _bankView.ReloadAsync();
             _refresh();
             _say(kept is null ? "Traded." : $"{got?.Info.Nickname ?? "It"} is in the PokeLDN bank. Pick another Pokémon to trade again, or end the trade.");
