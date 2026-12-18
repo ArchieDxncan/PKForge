@@ -1107,6 +1107,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             options.Add(new("Send to Poképark", IconPath: "park", Detail: "It comes to live in the park. HOME is not changed."));
         }
         if (!side.ReadOnly) options.Add(new("Release", IconPath: "release"));
+        // The PokeLDN bank's own Pokémon (files in pokeldn's Received folder) can go; the Transfer Bank's beside them can't.
+        if (side is TransferSide { Received: { } releasing } && transferEntry is not null && releasing.PathOf(transferEntry.Id) is not null)
+            options.Add(new("Release", IconPath: "release", Detail: "Its file is deleted. Can't be undone."));
 
         // Below HOME's own: the everyday actions of the classic screens' menus, and the way to
         // the rest of them.
@@ -1205,6 +1208,22 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             case "Export the .pk file" when side is TransferSide exporting && transferEntry is not null:
                 await ShareFileAsync(exporting.Source.GetData(transferEntry.Id),
                     $"{transferEntry.Info.Species:000} - {transferEntry.Info.Nickname}{BankEntryFiles.ExtensionFor(transferEntry.Info)}");
+                break;
+            case "Release" when side is TransferSide { Received: { } released } && transferEntry is not null:
+                if (!await PadMenu.ConfirmAsync(_hostGrid, $"Release {transferEntry.Info.Nickname}?",
+                        "Its file is deleted from pokeldn's Received folder. This can't be undone.", "Release"))
+                    break;
+                try
+                {
+                    await released.ReleaseAsync(transferEntry.Id);
+                    RefreshRight();
+                    Repaint();
+                    Say($"{transferEntry.Info.Nickname} was released.");
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    Say($"{transferEntry.Info.Nickname} couldn't be released: {error.Message}");
+                }
                 break;
             case "Release":
                 await ReleaseAsync(side, box, slot, name);

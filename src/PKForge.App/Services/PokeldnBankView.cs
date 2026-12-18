@@ -7,7 +7,7 @@ namespace PKForge.App.Services;
 
 /// <summary>
 /// The PokeLDN bank, as the Bank screen reads a bank: every Pokémon file in pokeldn's Received folder
-/// (<see cref="Pokeldn.ReceivedFolder"/>), each game's in boxes of its own named after it, oldest first; in a trade, the
+/// (<see cref="Pokeldn.ReceivedFolder"/>), filling the boxes in order, oldest first, as a bank does; in a trade, the
 /// Transfer Bank's boxes after them (<see cref="AttachTransfer"/>), so going left from the first box reaches them. Read only
 /// here: trades fill the folder, and a Pokémon traded away from it leaves it, what came over taking its slot (<see cref="SwapInAsync"/>).
 /// </summary>
@@ -167,34 +167,28 @@ public sealed class PokeldnBankView : IBankService
         return found;
     }
 
-    // Each game's Pokémon fill boxes of their own ("Sword/Shield 2" past the first), in release order; then the
-    // Transfer Bank's, when attached.
+    // The Pokémon fill the boxes in order, oldest first, as a bank does ("Box 1", "Box 2"); then the Transfer Bank's,
+    // when attached.
     private void Lay(IReadOnlyList<(string Path, byte[] Data, BankEntryInfo Info, string Game)> found)
     {
         _found = found;
         var items = new Dictionary<Guid, (string, byte[])>();
         var entries = new List<BankEntry>();
         var names = new List<string>();
-        var order = TradeGames.All.Select(g => g.Name).ToList();
-        foreach (var game in found.GroupBy(f => f.Game).OrderBy(g => order.IndexOf(g.Key) is var i and >= 0 ? i : int.MaxValue))
+        for (var i = 0; i < found.Count; i++)
         {
-            var mons = game.ToList();
-            for (var i = 0; i < mons.Count; i++)
-            {
-                var id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes("POKELDN|" + mons[i].Path)).AsSpan(0, 16));
-                items[id] = (mons[i].Path, mons[i].Data);
-                entries.Add(new BankEntry(id, names.Count + i / IBankService.SlotsPerBox, i % IBankService.SlotsPerBox, mons[i].Info,
-                    new DateTimeOffset(File.GetLastWriteTimeUtc(mons[i].Path))));
-            }
-            var boxes = (mons.Count + IBankService.SlotsPerBox - 1) / IBankService.SlotsPerBox;
-            for (var b = 0; b < boxes; b++) names.Add(b == 0 ? game.Key : $"{game.Key} {b + 1}");
+            var id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes("POKELDN|" + found[i].Path)).AsSpan(0, 16));
+            items[id] = (found[i].Path, found[i].Data);
+            entries.Add(new BankEntry(id, i / IBankService.SlotsPerBox, i % IBankService.SlotsPerBox, found[i].Info,
+                new DateTimeOffset(File.GetLastWriteTimeUtc(found[i].Path))));
         }
+        for (var b = 0; b < (found.Count + IBankService.SlotsPerBox - 1) / IBankService.SlotsPerBox; b++) names.Add($"Box {b + 1}");
         lock (_items)
         {
             _items.Clear();
             foreach (var (id, item) in items) _items[id] = item;
         }
-        if (names.Count == 0) names.Add("PokeLDN");
+        if (names.Count == 0) names.Add("Box 1");
         var ownBoxes = names.Count;
         if (_transfer is { Count: > 0 } transfer)
         {
