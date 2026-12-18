@@ -28,7 +28,7 @@ public sealed partial class HomePage
                 new PadOption("Setup", IconPath: "settings", Detail: SetupSummary()),
             };
             var choice = await PadMenu.ShowAtAsync(_hostGrid, "PokeLDN",
-                "Trades and FireRed/LeafGreen saves with your Switch, through pokeldn. Sword/Shield over LAN needs only pokeldn.",
+                "Trades and FireRed/LeafGreen saves with your Switch, through pokeldn.",
                 at, options);
             var index = Array.FindIndex(options, o => o.Label == choice);
             if (index < 0) return;
