@@ -25,6 +25,10 @@ public enum TradeCue
     GotCry,
     /// <summary>A sparkle over it.</summary>
     Sparkle,
+    /// <summary>The new Pokémon shows (evolved, or come over in a trade): a ringing chime as the music stops.</summary>
+    Chime,
+    /// <summary>The short fanfare after the chime, under the line that says what happened.</summary>
+    Fanfare,
 }
 
 /// <summary>
@@ -68,9 +72,54 @@ public static class TradeSounds
                     Sweep(0.05, 1568, 1568, Wave.Square, 0.2), Sweep(0.16, 2093, 2093, Wave.Square, 0.2, decay: 14))),
             // A high bell.
             TradeCue.Sparkle => Mix(Sweep(0.3, 2637, 2637, Wave.Sine, 0.22, decay: 13), Sweep(0.3, 3951, 3951, Wave.Sine, 0.12, decay: 18)),
+            // Three bells ringing up, one after another, left to ring out.
+            TradeCue.Chime => Mix(Bell(0, 1568, 0.3), Bell(0.09, 2093, 0.28), Bell(0.18, 2637, 0.26), Bell(0.27, 3136, 0.3, ring: 3.2)),
+            TradeCue.Fanfare => Fanfare(),
             _ => throw new ArgumentOutOfRangeException(nameof(cue), cue, "A cry is the Pokémon's own."),
         };
         return WavClip.Write(1, Rate, Pcm(samples));
+    }
+
+    /// <summary>A bell: a sine and its octave, struck after <paramref name="delay"/> seconds and dying away.</summary>
+    private static float[] Bell(double delay, double hz, double gain, double ring = 4.5) =>
+        Concat(Silence(delay), Mix(Sweep(1.2, hz, hz, Wave.Sine, gain, decay: ring), Sweep(0.6, hz * 2, hz * 2, Wave.Sine, gain * 0.3, decay: ring * 2)));
+
+    /// <summary>
+    /// A short fanfare of its own (about two seconds): a rising call, an answer and a held last note with a little
+    /// vibrato, a pulse-wave lead over a triangle bass, as a handheld would play it.
+    /// </summary>
+    private static float[] Fanfare()
+    {
+        const double beat = 0.13;
+        // The lead: (note, beats); 0 is a rest.
+        (double Hz, int Beats)[] lead =
+        [
+            (784, 1), (1047, 1), (1319, 1), (1568, 3), (0, 1),
+            (1397, 1), (1319, 1), (1175, 1), (1319, 2), (1047, 1),
+            (1175, 1), (1568, 1), (2093, 6),
+        ];
+        (double Hz, int Beats)[] bass =
+        [
+            (131, 3), (196, 3), (175, 3), (196, 3), (131, 2), (196, 2), (262, 6),
+        ];
+        return Mix(Line(lead, beat, Wave.Square, 0.16, vibratoLast: true), Line(bass, beat, Wave.Triangle, 0.3, vibratoLast: false));
+    }
+
+    private static float[] Line((double Hz, int Beats)[] notes, double beat, Wave wave, double gain, bool vibratoLast)
+    {
+        var parts = new List<float[]>();
+        for (var i = 0; i < notes.Length; i++)
+        {
+            var (hz, beats) = notes[i];
+            var seconds = beats * beat;
+            if (hz <= 0) { parts.Add(Silence(seconds)); continue; }
+            // Each note a touch short of its length, so they stay apart; the last one held and fading.
+            var last = i == notes.Length - 1;
+            var note = Sweep(seconds * (last ? 1 : 0.9), hz, hz, wave, gain, decay: last ? 1.6 : 2.5, tremolo: last && vibratoLast ? 6 : 0);
+            parts.Add(note);
+            if (!last) parts.Add(Silence(seconds * 0.1));
+        }
+        return Concat([.. parts]);
     }
 
     private enum Wave { Sine, Square, Triangle }

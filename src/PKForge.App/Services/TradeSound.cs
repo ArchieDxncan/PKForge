@@ -37,6 +37,19 @@ public static class TradeSound
         }
     }
 
+    /// <summary>Plays one of the made effects (the chime and fanfare, from <see cref="SceneMusic"/>), on the main thread.</summary>
+    public static void PlayEffect(TradeCue cue) => MainThread.BeginInvokeOnMainThread(() =>
+    {
+        try
+        {
+            if (PathOf(cue) is { } path) SoundEffects.PlayFile(path);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AppLog.Warn("sound", $"The {cue} sound did not play: {error.Message}");
+        }
+    });
+
     private static string? PathOf(TradeCue cue)
     {
         lock (Paths)
