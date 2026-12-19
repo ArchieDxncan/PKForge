@@ -89,7 +89,11 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             services.GetRequiredService<IMonSummaryService>(), title), saveLive: true);
         page._trade = trade;
         var panel = new OnlineTradePanel(page._hostGrid, trade, page.Say, page.RefreshRight, page.TradeEndedAsync);
-        panel.Changed += () => MainThread.BeginInvokeOnMainThread(() => page._panel?.InvalidateSurface());
+        panel.Changed += () => MainThread.BeginInvokeOnMainThread(() =>
+        {
+            page._panel?.InvalidateSurface();
+            page._tabs.InvalidateSurface();
+        });
         page._tradePanel = panel;
         return page;
     }
@@ -122,7 +126,11 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         var page = new PairedBoxPage(services, new EmptySide(), bankView: true, left: left);
         page._trade = trade;
         var panel = new OnlineTradePanel(page._hostGrid, trade, page.Say, page.RefreshRight, page.TradeEndedAsync);
-        panel.Changed += () => MainThread.BeginInvokeOnMainThread(() => page._panel?.InvalidateSurface());
+        panel.Changed += () => MainThread.BeginInvokeOnMainThread(() =>
+        {
+            page._panel?.InvalidateSurface();
+            page._tabs.InvalidateSurface();
+        });
         page._tradePanel = panel;
         return page;
     }
@@ -556,8 +564,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             // The bumpers page boxes; the triggers pick the cursor mode (never the other way round).
             case PadButton.L: ChangeBox(_cursor.Side, -1); return true;
             case PadButton.R: ChangeBox(_cursor.Side, 1); return true;
-            case PadButton.ZL: SetMode(PairedStorage.Next(_mode, -1)); return true;
-            case PadButton.ZR: SetMode(PairedStorage.Next(_mode, 1)); return true;
+            // A trade has no cursor modes: the triggers do nothing there.
+            case PadButton.ZL: if (_tradePanel is null) SetMode(PairedStorage.Next(_mode, -1)); return true;
+            case PadButton.ZR: if (_tradePanel is null) SetMode(PairedStorage.Next(_mode, 1)); return true;
             case PadButton.A: _ = ConfirmAsync(); return true;
             case PadButton.Y: _ = SwapAsync(); return true;
             case PadButton.B:
@@ -1930,6 +1939,14 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         canvas.DrawRect(bar, fill);
         using var font = new SKFont(BoxBrowserPage.PixelTypeface(), 30 * u);
         using var text = new SKPaint { Color = Pksm.Ink, IsAntialias = true };
+        // A trade has no cursor modes: the bar says who it is with, on the left.
+        if (_tradePanel is { } trading)
+        {
+            Array.Clear(_modeTabs);
+            using var partner = new SKPaint { Color = trading.Linked ? Pksm.Ink : PksmPaint.Mix(Pksm.Ink, Pksm.LogoDeck, 0.4f), IsAntialias = true };
+            canvas.DrawText(trading.PartnerLine, 28 * u, bar.MidY + font.Size * 0.35f, SKTextAlign.Left, font, partner);
+            return;
+        }
         var tab = 92 * u;
         var x0 = bar.MidX - tab * 1.5f;
         using var trigger = new SKFont(font.Typeface, 22 * u);

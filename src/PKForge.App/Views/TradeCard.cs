@@ -14,6 +14,8 @@ internal sealed class TradeCard(ISpriteService sprites, Action invalidate)
 {
     private Guid _otFor;
     private string? _ot;
+    // Its gender as the record has it (0 male, 1 female, else none), read with the trainer.
+    private int _gender = 2;
     // The sprite last drawn and its visible pixels (sprites carry see-through margins), read once per sprite.
     private SKBitmap? _boundsFor;
     private SKRectI _bounds;
@@ -51,10 +53,14 @@ internal sealed class TradeCard(ISpriteService sprites, Action invalidate)
         const float name = 40, text = 32, between = 22;
         // The sprite and its three lines sit together in the middle of the card, however long the lines are.
         var room4Text = room.Width - 36 - side - between;
-        var nick = SummaryInk.Fit(info.Nickname, name, room4Text);
+        // The gender sign after the name, in its own colour (blue or pink; none when genderless).
+        _ = Ot(entry, bank); // reads the trainer and the gender, once per Pokémon
+        var (sign, signInk) = GenderSign(_gender);
+        var signWidth = sign is null ? 0 : SummaryInk.Width(" " + sign, name);
+        var nick = SummaryInk.Fit(info.Nickname, name, room4Text - signWidth);
         var level = $"Lv. {info.Level}";
         var ot = Ot(entry, bank) is { Length: > 0 } trainer ? SummaryInk.Fit($"OT {trainer}", text, room4Text) : null;
-        var textWidth = Math.Max(SummaryInk.Width(nick, name), Math.Max(SummaryInk.Width(level, text), ot is null ? 0 : SummaryInk.Width(ot, text)));
+        var textWidth = Math.Max(SummaryInk.Width(nick, name) + signWidth, Math.Max(SummaryInk.Width(level, text), ot is null ? 0 : SummaryInk.Width(ot, text)));
         // Centred on what shows: the sprite's own pixels at the size they are drawn, not the room kept for them.
         var sprite = Sprite(info.Look);
         var source = sprite is null ? default : VisibleBounds(sprite);
@@ -72,6 +78,8 @@ internal sealed class TradeCard(ISpriteService sprites, Action invalidate)
         // Two lines or three, centred on the card's middle.
         var y = room.MidY - (ot is null ? gap / 2 : gap);
         SummaryInk.Draw(canvas, nick, x, SummaryInk.Center(y, name), name, EditorPaint.Value);
+        if (sign is not null)
+            SummaryInk.Draw(canvas, sign, x + SummaryInk.Width(nick + " ", name), SummaryInk.Center(y, name), name, signInk);
         y += gap;
         SummaryInk.Draw(canvas, level, x, SummaryInk.Center(y, text), text, EditorPaint.ExpInk);
         y += gap;
@@ -99,14 +107,30 @@ internal sealed class TradeCard(ISpriteService sprites, Action invalidate)
         return _bounds;
     }
 
-    /// <summary>The original trainer's name, read from the record once per Pokémon.</summary>
+    /// <summary>♂ in blue, ♀ in pink, as the summary has them; none for genderless Pokémon and eggs.</summary>
+    private static (string? Sign, SKColor Ink) GenderSign(int gender) => gender switch
+    {
+        0 => ("♂", Pksm.SignalBlue),
+        1 => ("♀", Pksm.Female),
+        _ => (null, default),
+    };
+
+    /// <summary>The original trainer's name and the gender, read from the record once per Pokémon.</summary>
     private string? Ot(BankEntry entry, IBankService? bank)
     {
         if (_otFor == entry.Id) return _ot;
         _otFor = entry.Id;
         _ot = null;
+        _gender = 2;
         if (bank is null) return null;
-        try { _ot = EntityBytes.Parse(entry, bank.GetData(entry.Id))?.OriginalTrainerName; }
+        try
+        {
+            if (EntityBytes.Parse(entry, bank.GetData(entry.Id)) is { } pk)
+            {
+                _ot = pk.OriginalTrainerName;
+                _gender = pk.IsEgg ? 2 : pk.Gender;
+            }
+        }
         catch (Exception error) when (error is KeyNotFoundException or InvalidOperationException or ArgumentException or IOException)
         {
             AppLog.Warn("trade", $"The original trainer could not be read: {error.Message}");

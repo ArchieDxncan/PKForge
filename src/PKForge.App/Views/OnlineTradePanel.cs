@@ -14,7 +14,7 @@ namespace PKForge.App.Views;
 /// a menu of Trade it (asked once more, as the games do), the summaries and Change offer. After Trade it the window
 /// waits for the Switch's decision: it confirms and the trade goes ahead, or it backs out or picks again and the menu
 /// comes back with what it offers now. The trade scene plays, what came over takes the place of what went, and the
-/// screen closes for the next pick; backing out of the page ends the trade. Before that, the PokeLDN bank's side panel shows the trade (<see cref="PaintSummary"/>).
+/// screen closes for the next pick; backing out of the page ends the trade. Before that, the side panel shows both offers (<see cref="PaintSummary"/>).
 /// </summary>
 internal sealed class OnlineTradePanel
 {
@@ -172,7 +172,7 @@ internal sealed class OnlineTradePanel
         };
         bottom.Add(TradeScreen.MessageBox(_status), 0, 0);
         bottom.Add(menu, 1, 0);
-        var title = _session.LinkCode.Length > 0 ? $"Trade · Link Code {_session.LinkCode[..4]} {_session.LinkCode[4..]}" : "Trade";
+        const string title = "Trade";
         var content = new VerticalStackLayout { Spacing = 10, Children = { Kit.HeaderBar(title), sides, bottom } };
         var window = Kit.OverlayWindow(_host, content, preferredMaxWidth: 980, padding: 16, scroll: true);
         window.WidthRequest = window.MaximumWidthRequest;
@@ -347,7 +347,7 @@ internal sealed class OnlineTradePanel
         var cancel = Kit.Capsule("Cancel", UiTokens.Ink1);
         cancel.HorizontalOptions = LayoutOptions.Center;
         cancel.Clicked += (_, _) => linked.TrySetResult(false);
-        var title = session.LinkCode.Length > 0 ? $"Link Trade · Link Code {session.LinkCode[..4]} {session.LinkCode[4..]}" : "Link Trade";
+        const string title = "Link Trade";
         // How long it has waited; after a minute with no Switch, what to look at.
         var clock = new Label { TextColor = UiTokens.InkSoft, FontSize = UiTokens.TextBody, HorizontalTextAlignment = TextAlignment.Center, Text = "Waiting 0:00" };
         var content = new VerticalStackLayout { Spacing = 12, Children = { Kit.HeaderBar(title), TradeScreen.MessageBox(status, hint, clock), cancel } };
@@ -493,7 +493,7 @@ internal sealed class OnlineTradePanel
         dontTrade.HorizontalOptions = LayoutOptions.Center;
         dontTrade.Clicked += (_, _) => DontTrade();
         _dontTrade = dontTrade;
-        var title = _session.LinkCode.Length > 0 ? $"Trade · Link Code {_session.LinkCode[..4]} {_session.LinkCode[4..]}" : "Trade";
+        const string title = "Trade";
         var content = new VerticalStackLayout { Spacing = 12, Children = { Kit.HeaderBar(title), TradeScreen.MessageBox(_waitStatus), dontTrade } };
         var window = Kit.OverlayWindow(_host, content, preferredMaxWidth: 620, padding: 16);
         var (background, text) = (dontTrade.BackgroundColor, dontTrade.TextColor);
@@ -611,9 +611,16 @@ internal sealed class OnlineTradePanel
         }
     }
 
+    /// <summary>Who the trade is with, for the page's top bar: linked with the Switch's player, not yet, or ended.</summary>
+    public string PartnerLine => _session.Ended is not null ? "The trade ended"
+        : _session.SwitchHere ? $"Linked with {Who}" : "Not linked yet";
+
+    /// <summary>Whether the Switch is linked, for the top bar's ink.</summary>
+    public bool Linked => _session.Ended is null && _session.SwitchHere;
+
     /// <summary>
-    /// The PokeLDN bank's side panel while the trade runs: the link and its code, what is happening, what the Switch
-    /// offers and the Pokémon under the cursor (<paramref name="selected"/>, of <paramref name="selectedBank"/>).
+    /// The side panel while the trade runs: what the Switch offers, and below it, on the same card, your offer (or the
+    /// Pokémon under the cursor, <paramref name="selected"/> of <paramref name="selectedBank"/>, before you offer one).
     /// </summary>
     public void PaintSummary(SKCanvas canvas, SKImageInfo surface, BankEntry? selected, IBankService selectedBank)
     {
@@ -625,37 +632,21 @@ internal sealed class OnlineTradePanel
         var width = EditorPaint.DesignWidth;
         var height = surface.Height / unit;
         var face = BoxBrowserPage.PixelTypeface();
-        const float text = 30;
         var who = Who;
 
-        EditorPaint.PaintSection(canvas, new SKRect(0, 28, width, 92), "Link Trade", face, 1);
-        var y = 92 + SummaryInk.Leading(text);
-        var link = _session.Ended is not null ? "The trade ended"
-            : _session.SwitchHere ? $"Linked with {who}" : "Not linked yet";
-        SummaryInk.Draw(canvas, link, 32, SummaryInk.Center(y, text), text, _session.SwitchHere ? EditorPaint.Value : EditorPaint.ExpInk);
-        var code = _session.LinkCode.Length > 0 ? $"Code {_session.LinkCode[..4]} {_session.LinkCode[4..]}" : "No Link Code";
-        SummaryInk.Draw(canvas, code, width - 32, SummaryInk.Center(y, text), text, EditorPaint.ExpInk, align: SKTextAlign.Right);
-        y += SummaryInk.Leading(text) * 0.6f;
-        foreach (var line in SummaryInk.Wrap(_status.Text ?? "", text, width - 64).Take(4))
-        {
-            y += SummaryInk.Leading(text);
-            SummaryInk.Draw(canvas, line, 32, SummaryInk.Center(y, text), text, EditorPaint.ExpInk);
-        }
-
-        // The two cards share what is left, the Switch's offer first.
-        var top = y + 40;
-        var card = Math.Clamp((height - top - 2 * 64 - 24) / 2, 120, 260);
+        // Two cards of one size, the Switch's offer first.
+        const float header = 64, gap = 12;
+        var top = 28f;
+        var card = Math.Clamp((height - top - 2 * header - gap - 24) / 2, 120, 300);
         var theirs = _theirsLegal == false ? $"{Capital(who)}'s offer · not legal by PKHeX" : $"{Capital(who)}'s offer";
-        EditorPaint.PaintSection(canvas, new SKRect(0, top, width, top + 64), theirs, face, 1);
-        _theirsCard.Paint(canvas, new SKRect(0, top + 64, width, top + 64 + card), _theirs, _bank,
+        EditorPaint.PaintSection(canvas, new SKRect(0, top, width, top + header), theirs, face, 1);
+        _theirsCard.Paint(canvas, new SKRect(0, top + header, width, top + header + card), _theirs, _bank,
             _session.SwitchHere ? "Nothing offered yet." : "Search on the Switch first.");
-        top += 64 + card + 12;
-        if (top + 64 + 120 <= height)
-        {
-            EditorPaint.PaintSection(canvas, new SKRect(0, top, width, top + 64), "Selected", face, 1);
-            _selectedCard.Paint(canvas, new SKRect(0, top + 64, width, Math.Min(height - 12, top + 64 + card)), selected, selectedBank,
-                "Move to a Pokémon to see it here.");
-        }
+        top += header + card + gap;
+        var (mine, mineBank, mineTitle) = _offered is not null ? (_offered, (IBankService)_bank, "Your offer") : (selected, selectedBank, "Your Pokémon");
+        EditorPaint.PaintSection(canvas, new SKRect(0, top, width, top + header), mineTitle, face, 1);
+        _selectedCard.Paint(canvas, new SKRect(0, top + header, width, Math.Min(height - 12, top + header + card)), mine, mineBank,
+            "Move to a Pokémon to see it here.");
         canvas.Restore();
     }
 
