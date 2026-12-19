@@ -444,6 +444,8 @@ internal sealed class OnlineTradePanel
         _theirs = read is null ? null : _bank.Put(new TradeScreen.Mon(record, read.Info));
         _theirsLegal = read?.Legal;
         if (read?.Holder is { } player) _player = player;
+        // A new offer puts the cursor on Trade it (Update draws it there once Trade it can be chosen).
+        if (read is not null) _focus = Array.IndexOf(_buttons, _trade);
         Reload();
         Update();
         if (read is not null && _overlay is null && _offered is null)
