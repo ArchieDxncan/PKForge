@@ -310,9 +310,18 @@ public static class EvolutionScenePaint
             if (Math.Abs(y) >= ry || inner == 0) continue;
             dot.Color = lit ?? (y < 0 ? p.Grid : p.Deck);
             c.DrawRect(cx - inner, cy + y, inner * 2, 1, dot);
+            // The light catches the top's rim, just inside the outline, following its curve.
+            if (y >= 0) continue;
+            dot.Color = p.Blue;
+            if (y == -ry + 1) c.DrawRect(cx - inner, cy + y, inner * 2, 1, dot);
+            else
+            {
+                var above = (int)MathF.Round(rx * MathF.Sqrt(MathF.Max(0f, 1f - (y - 1) * (y - 1) / (float)(ry * ry)))) - 2;
+                var edge = Math.Max(1, inner - Math.Max(0, above));
+                c.DrawRect(cx - inner, cy + y, edge, 1, dot);
+                c.DrawRect(cx + inner - edge, cy + y, edge, 1, dot);
+            }
         }
-        dot.Color = p.Blue;
-        c.DrawRect(cx - rx + 4, cy - ry + 1, rx * 2 - 8, 1, dot);
     }
 
     internal static void Plate(SKCanvas c, SKRectI b, Palette p, SKPaint dot)
