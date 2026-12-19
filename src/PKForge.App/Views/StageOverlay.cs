@@ -38,6 +38,13 @@ internal sealed class StageOverlay
 
         public int HoldAt { get; init; }
 
+        /// <summary>
+        /// Set for a scene that stays on its end (drawn on past <see cref="Length"/>) until this completes or a button
+        /// is pressed; a press before the end goes straight to it. Completed before the end, the scene still plays to
+        /// it and stays there a moment.
+        /// </summary>
+        public Task? HoldUntil { get; init; }
+
         /// <summary>Every frame since it started, the wait included (the tick stands still on <see cref="HoldAt"/>).</summary>
         public int Beat { get; set; }
     }
@@ -122,8 +129,31 @@ internal sealed class StageOverlay
         else EndOnItsOwn();
     }
 
-    /// <summary>If the screen stops painting (the page left), the scene still gives the buttons back.</summary>
-    private void EndOnItsOwn() =>
+    /// <summary>If the screen stops painting (the page left), the scene still gives the buttons back; a held scene
+    /// ends when what it holds for does.</summary>
+    private void EndOnItsOwn()
+    {
+        if (_scene.HoldUntil is { } hold)
+        {
+            _ = EndWithAsync(hold);
+            return;
+        }
+        EndAfterLength();
+    }
+
+    private async Task EndWithAsync(Task hold)
+    {
+        try { await hold; }
+        catch (Exception) { }
+        // It still plays to its end, and stays there a moment, when what it held for ended first.
+        var left = _scene.Length - (Beat - _waited);
+        var wait = Math.Max(0, left) / (double)EvolutionScenePaint.FramesPerSecond + (left > 0 ? 2.0 : 0);
+        if (wait > 0) await Task.Delay(TimeSpan.FromSeconds(wait));
+        while (!_done && Beat - _waited < _scene.Length) await Task.Delay(100);
+        _host.Dispatcher.Dispatch(Finish);
+    }
+
+    private void EndAfterLength() =>
         _host.Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(_scene.Length / (double)EvolutionScenePaint.FramesPerSecond + 0.5), Finish);
 
     private async Task WaitAsync(Task<string?> making)
@@ -144,7 +174,14 @@ internal sealed class StageOverlay
 
     private void Skip()
     {
-        if (!_waiting) Finish();
+        if (_waiting) return;
+        // A held scene goes to its end and stays there; a press there ends it.
+        if (_scene.HoldUntil is not null && Beat - _waited < _scene.Length)
+        {
+            _waited = Beat - _scene.Length;
+            return;
+        }
+        Finish();
     }
 
     private void Touch(object? sender, SKTouchEventArgs args)
@@ -167,7 +204,7 @@ internal sealed class StageOverlay
         if (_done) return;
         _scene.Beat = Beat;
         var tick = _waiting ? Math.Min(_scene.Beat, _scene.HoldAt) : _scene.Beat - _waited;
-        if (tick >= _scene.Length)
+        if (tick >= _scene.Length && _scene.HoldUntil is null)
         {
             // Queued, never run inside this paint: taking the view off the page while SkiaSharp
             // is still drawing it frees its bitmap under it (see PortalOverlay).

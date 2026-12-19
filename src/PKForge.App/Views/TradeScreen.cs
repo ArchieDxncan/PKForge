@@ -14,8 +14,10 @@ namespace PKForge.App.Views;
 /// the Switch now, the queue (ticked as trades finish) and Cancel, which says Finish once a trade is done.
 /// The right side fills in the moment pokeldn saves what the Switch shows, before anyone confirms; it
 /// changes if the Switch picks another. Between them the link: whether the Switch is linked and trading. When a
-/// trade completes the trade scene plays (<see cref="TradeOverlay"/>), the queue pairs what went with what came, and
-/// the next pair loads.
+/// trade completes the trade scene plays (<see cref="TradeOverlay"/>), timed with the Switch's and held on what came
+/// over until a press or the session's end; the queue pairs what went with what came, and the next pair loads. Once
+/// the session is over the screen shows the last trade as it stands, what came over on your side and what went on
+/// theirs, with only Finish under it (<see cref="FinishedAsync"/>).
 /// </summary>
 internal sealed class TradeScreen
 {
@@ -28,7 +30,7 @@ internal sealed class TradeScreen
     private readonly ISpriteService _sprites;
     private readonly IReadOnlyList<string> _steps;
     private readonly PokeldnRole _role;
-    private readonly string _game;
+    private readonly PKForge.Engine.TradeGame _game;
     private readonly ScreenBank _bank = new();
     private readonly BankEntry[] _offers;
     private BankEntry? _shown;
@@ -36,6 +38,11 @@ internal sealed class TradeScreen
     private string? _trainer;
     private int _traded;
     private readonly List<BankEntry?> _received = [];
+    // The last trade as it stands, once nothing is left to offer: what came over is yours, what went is theirs.
+    private BankEntry? _nowYours;
+    private BankEntry? _nowTheirs;
+    private readonly TaskCompletionSource _sessionEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly View _messageBox;
 
     private readonly SKCanvasView _left = new() { InputTransparent = true, HeightRequest = CardHeight };
     private readonly SKCanvasView _right = new() { InputTransparent = true, HeightRequest = CardHeight };
@@ -58,7 +65,7 @@ internal sealed class TradeScreen
 
     public CancellationTokenSource Cancellation { get; } = new();
 
-    private TradeScreen(Grid host, string title, PokeldnRole role, IReadOnlyList<string> steps, IReadOnlyList<Mon> offers, string game,
+    private TradeScreen(Grid host, string title, PokeldnRole role, IReadOnlyList<string> steps, IReadOnlyList<Mon> offers, PKForge.Engine.TradeGame game,
         ISpriteService sprites)
     {
         _host = host;
@@ -69,8 +76,8 @@ internal sealed class TradeScreen
         _offers = [.. offers.Select(o => _bank.Put(o))];
         _leftPanel = new TradeCard(sprites, () => MainThread.BeginInvokeOnMainThread(_left.InvalidateSurface));
         _rightPanel = new TradeCard(sprites, () => MainThread.BeginInvokeOnMainThread(_right.InvalidateSurface));
-        _left.PaintSurface += PaintGuard.Wrap("TradeScreen.Left", (_, e) => _leftPanel.Paint(e.Surface.Canvas, e.Info, Offer, _bank, "Nothing left to offer."));
-        _right.PaintSurface += PaintGuard.Wrap("TradeScreen.Right", (_, e) => _rightPanel.Paint(e.Surface.Canvas, e.Info, _shown, _bank,
+        _left.PaintSurface += PaintGuard.Wrap("TradeScreen.Left", (_, e) => _leftPanel.Paint(e.Surface.Canvas, e.Info, Offer ?? _nowYours, _bank, "Nothing left to offer."));
+        _right.PaintSurface += PaintGuard.Wrap("TradeScreen.Right", (_, e) => _rightPanel.Paint(e.Surface.Canvas, e.Info, _shown ?? _nowTheirs, _bank,
             _traded > 0 && _traded >= _offers.Length ? "All traded." : "Waiting for your Switch to choose…"));
         _queue.PaintSurface += PaintGuard.Wrap("TradeScreen.Queue", PaintQueue);
 
@@ -102,10 +109,11 @@ internal sealed class TradeScreen
         sides.Add(_leftCaption, 0, 1);
         sides.Add(_rightCaption, 2, 1);
 
+        _messageBox = MessageBox(_status, _hint);
         var content = new VerticalStackLayout
         {
             Spacing = 10,
-            Children = { Kit.HeaderBar(title), sides, MessageBox(_status, _hint), _queue, _stop },
+            Children = { Kit.HeaderBar(title), sides, _messageBox, _queue, _stop },
         };
         var window = Kit.OverlayWindow(host, content, preferredMaxWidth: 980, padding: 16, scroll: true);
         window.WidthRequest = window.MaximumWidthRequest;
@@ -116,7 +124,7 @@ internal sealed class TradeScreen
 
     /// <summary>Opens the screen over <paramref name="host"/> with the queued <paramref name="offers"/>, in order, and the
     /// four <paramref name="steps"/> on the Switch (<see cref="PokeldnGames.Steps"/>) for <paramref name="game"/>.</summary>
-    public static TradeScreen Show(Grid host, string title, PokeldnRole role, IReadOnlyList<string> steps, IReadOnlyList<Mon> offers, string game)
+    public static TradeScreen Show(Grid host, string title, PokeldnRole role, IReadOnlyList<string> steps, IReadOnlyList<Mon> offers, PKForge.Engine.TradeGame game)
     {
         var services = IPlatformApplication.Current!.Services;
         return new TradeScreen(host, title, role, steps, offers, game, services.GetRequiredService<ISpriteService>());
@@ -205,6 +213,9 @@ internal sealed class TradeScreen
     /// pokeldn's file of what came over: it stands in when what the Switch showed was not read in time.</summary>
     private async Task TradedAsync(int traded, string? received)
     {
+        // The Switch's trade animation starts now: the scene's ball opens as the Switch shows what came over, a moment
+        // early rather than late (pokeldn's times were marked up to 2 s late).
+        var opensAt = DateTime.UtcNow.AddSeconds(PKForge.Engine.TradeGames.ArrivalSeconds(_game) - 1.0);
         var sent = Offer;
         var got = _shown;
         var lastTraded = _traded;
@@ -215,6 +226,11 @@ internal sealed class TradeScreen
         _traded = traded;
         _shown = null;
         _shownLegal = null;
+        if (Offer is null && sent is not null && got is not null)
+        {
+            _nowYours = got;
+            _nowTheirs = sent;
+        }
         _stop.Text = "Finish";
         Load();
         if (sent is null || got is null)
@@ -224,7 +240,31 @@ internal sealed class TradeScreen
         }
         var line = $"{got.Info.Nickname} came over from {_trainer ?? "your Switch"}!";
         await TradeOverlay.PlayAsync(_host, new TradeOverlay.Side(sent, _bank.GetData(sent.Id)), new TradeOverlay.Side(got, _bank.GetData(got.Id)),
-            line, _sprites);
+            line, _sprites, opensAt, _sessionEnded.Task);
+    }
+
+    /// <summary>The trade session is over (pokeldn ended): a held trade scene ends.</summary>
+    public void SessionEnded() => _sessionEnded.TrySetResult();
+
+    /// <summary>
+    /// The finished screen, as the games end a trade: the last trade as it stands (what came over on your side, what went
+    /// on theirs), the link lit between, and only Finish under them; done when it is pressed (or B, or a tap outside).
+    /// </summary>
+    public async Task FinishedAsync()
+    {
+        await MainThread.InvokeOnMainThreadAsync(() =>
+        {
+            _messageBox.IsVisible = false;
+            _queue.IsVisible = _offers.Length > 1;
+            _leftCaption.IsVisible = false;
+            _rightCaption.IsVisible = false;
+            _linkCaption.IsVisible = false;
+            _link.Source = PksmIcons.Source("trade", PksmIcons.Cyan);
+            _stop.Text = "Finish";
+            Load();
+        });
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (Cancellation.Token.Register(() => finished.TrySetResult())) await finished.Task;
     }
 
     private void Load()
@@ -238,10 +278,10 @@ internal sealed class TradeScreen
     private void Captions()
     {
         _leftCaption.Text = Offer is null
-            ? $"All {_offers.Length} traded"
-            : _offers.Length > 1 ? $"Your offer · {_traded + 1} of {_offers.Length} · legal in {_game}" : $"Your offer · legal in {_game}";
+            ? _nowYours is null ? $"All {_offers.Length} traded" : ""
+            : _offers.Length > 1 ? $"Your offer · {_traded + 1} of {_offers.Length} · legal in {_game.Name}" : $"Your offer · legal in {_game.Name}";
         var whose = _trainer is null ? "Your Switch's offer" : $"{_trainer}'s offer";
-        _rightCaption.Text = _shown is null ? whose : _shownLegal switch
+        _rightCaption.Text = _shown is null ? _nowTheirs is null ? whose : "" : _shownLegal switch
         {
             true => $"{whose} · legal",
             false => $"{whose} · not legal by PKHeX",

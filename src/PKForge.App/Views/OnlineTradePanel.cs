@@ -354,7 +354,8 @@ internal sealed class OnlineTradePanel
                 AppLog.Warn("trade", $"No trade scene: {(sent is null ? "what was sent" : "what came over")} isn't known.");
             else
                 await TradeOverlay.PlayAsync(_host, new TradeOverlay.Side(sent, _bank.GetData(sent.Id)), new TradeOverlay.Side(got, _bank.GetData(got.Id)),
-                    $"{got.Info.Nickname} came over from {_session.Trainer ?? "your Switch"}!", _sprites);
+                    $"{got.Info.Nickname} came over from {_session.Trainer ?? "your Switch"}!", _sprites,
+                    DateTime.UtcNow.AddSeconds(PKForge.Engine.TradeGames.ArrivalSeconds(PKForge.Engine.TradeGames.SwordShield)), null);
             // What came over takes the sent Pokémon's slot.
             if (sentFrom is not null) await _bankView.SwapInAsync(sentFrom.Id, kept);
             else await _bankView.ReloadAsync();

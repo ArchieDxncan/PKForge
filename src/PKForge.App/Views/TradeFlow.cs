@@ -210,7 +210,7 @@ internal static class TradeFlow
         var dropped = false;
         var shown = await Task.Run(() => Shown(engine, outgoing, offers, game));
         var title = link == PokeldnLink.Lan ? $"{game.Name} LAN trade" : $"{game.Name} trade";
-        var overlay = TradeScreen.Show(host, title, lanRole, steps, shown, game.Name);
+        var overlay = TradeScreen.Show(host, title, lanRole, steps, shown, game);
 
         // A line from pokeldn (null: a look at the folder): what it says, and the trades finished so far.
         void Seen(PokeldnStatus? status)
@@ -274,6 +274,8 @@ internal static class TradeFlow
             await watch;
         }
         Seen(null);
+        // The session is over: a trade scene held on what came over ends.
+        overlay.SessionEnded();
         if (dropped && lastShown is not null && traded < offers.Count && !overlay.Cancellation.IsCancellationRequested
             && File.Exists(lastShown)
             && await PadMenu.ConfirmAsync(host, "Did the trade finish?",
@@ -286,9 +288,13 @@ internal static class TradeFlow
             AppLog.Info("pokeldn", $"Trade {counted} counted after the link dropped: the Switch finished it");
             await overlay.UpdateNowAsync(new PokeldnStatus(PokeldnStage.Traded, "Trade done.", counted, Path: lastShown), counted);
         }
-        // pokeldn ends as soon as the Switch leaves: the last trade's scene plays out (and the screen stays a moment)
-        // before it closes.
-        if (traded > 0 && !overlay.Cancellation.IsCancellationRequested) await Task.WhenAll(Task.Delay(1200), StageOverlay.WhenEnded);
+        // pokeldn ends as soon as the Switch leaves: the last trade's scene plays out, then the screen shows the trade as
+        // it stands, with Finish, until it is pressed.
+        if (traded > 0 && !overlay.Cancellation.IsCancellationRequested)
+        {
+            await StageOverlay.WhenEnded;
+            await overlay.FinishedAsync();
+        }
         overlay.Close();
         AppLog.Info("pokeldn", $"pokeldn ended with {exit} after {traded} trade(s)");
 

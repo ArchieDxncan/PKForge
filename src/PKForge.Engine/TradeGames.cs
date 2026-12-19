@@ -26,6 +26,22 @@ public static class TradeGames
     public static readonly IReadOnlyList<TradeGame> All =
         [FireRedLeafGreen, LetsGo, SwordShield, BrilliantDiamond, LegendsArceus, ScarletViolet, LegendsZA];
 
+    /// <summary>
+    /// Seconds from a trade's last step (when pokeldn says it is complete) to the Switch showing the Pokémon that came
+    /// over, at the end of its own trade animation: pokeldn's measurements (docs/hardware_esp32.md, marked by hand, up
+    /// to 2 s late). The trade scene opens its ball then.
+    /// </summary>
+    public static double ArrivalSeconds(TradeGame game) => game.Key switch
+    {
+        "frlg" => 22.7,
+        "lgpe" => 15.3,
+        "swsh" => 15.0,
+        "bdsp" => 18.6,
+        "pla" => 28.5,
+        "sv" => 19.8,
+        _ => 26.2,
+    };
+
     /// <summary>The generation <paramref name="game"/>'s records belong to.</summary>
     public static int Generation(TradeGame game) => game.Format switch
     {
