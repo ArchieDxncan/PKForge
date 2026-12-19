@@ -46,7 +46,8 @@ internal sealed class TradeCard(ISpriteService sprites, Action invalidate)
         }
 
         var info = entry.Info;
-        var side = Math.Min(room.Height - 24, room.Width * 0.42f);
+        // Room for the sprite: three quarters of the card's height, so it sits inside the card with space around it.
+        var side = Math.Min(room.Height * 0.75f, room.Width * 0.42f);
         const float name = 40, text = 32, between = 22;
         // The sprite and its three lines sit together in the middle of the card, however long the lines are.
         var room4Text = room.Width - 36 - side - between;
@@ -57,7 +58,9 @@ internal sealed class TradeCard(ISpriteService sprites, Action invalidate)
         // Centred on what shows: the sprite's own pixels at the size they are drawn, not the room kept for them.
         var sprite = Sprite(info.Look);
         var source = sprite is null ? default : VisibleBounds(sprite);
-        var k = sprite is null || source.Width <= 0 ? 0 : Math.Max(1, MathF.Floor(Math.Min(side / source.Width, side / source.Height)));
+        // The scale comes from the sprite's whole frame, so every Pokémon keeps its own size as the games draw it (a
+        // Sobble small, a Wailord large) rather than each filling the card.
+        var k = sprite is null || source.Width <= 0 ? 0 : Math.Max(1, MathF.Floor(Math.Min(side / sprite.Width, side / sprite.Height)));
         var drawn = k == 0 ? new SKSize(side, side) : new SKSize(source.Width * k, source.Height * k);
         var left = room.MidX - (drawn.Width + between + textWidth) / 2;
         if (sprite is not null && k > 0)

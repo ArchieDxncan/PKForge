@@ -1107,7 +1107,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             return;
         }
         var format = game.Format;
-        _tradePanel!.Offer(record, entry.Info, "the PokeLDN bank", async got =>
+        _tradePanel!.Offer(record, entry.Info, async got =>
         {
             // What came over joins pokeldn's Bank and takes the offered one's slot.
             var kept = received.Keep(got, "." + format.ToLowerInvariant(), "PKForge trade");
@@ -1143,7 +1143,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         }
         var bank = _services.GetRequiredService<IBankService>();
         var save = Game;
-        _tradePanel!.Offer(export.Data, info, Game.ConnectedName,
+        _tradePanel!.Offer(export.Data, info,
             got => TradeFlow.IntoSaveSlotAsync(save, bank, engine, game, box, slot, nickname, got, game.Format), TradeFlow.Receiver(session));
     }
 
@@ -1786,21 +1786,14 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         }
     }
 
-    /// <summary>The trade screen's menu: end the trade, or leave (which ends it too).</summary>
+    /// <summary>The trade screen's menu: leave, which ends the trade (backing out with B does too).</summary>
     private async Task TradeQuitMenuAsync(OnlineTradeSession trade)
     {
-        var options = new List<PadOption>();
-        if (trade.Ended is null) options.Add(new("End trade", IconPath: "trade", Detail: "pokeldn stops and the Switch is told the trade is over."));
-        options.Add(new("Leave", IconPath: "back", Detail: trade.Ended is null ? "The trade ends too." : null));
-        switch (await PadMenu.ShowAsync(_hostGrid, "Link Trade", null, [.. options]))
+        var leave = new PadOption("Leave", IconPath: "back", Detail: trade.Ended is null ? "The trade ends too." : null);
+        if (await PadMenu.ShowAsync(_hostGrid, "Link Trade", null, leave) == "Leave")
         {
-            case "End trade":
-                await trade.StopAsync();
-                break;
-            case "Leave":
-                SoundEffects.Play(SoundCue.StorageLeave);
-                await Navigation.PopAsync();
-                break;
+            SoundEffects.Play(SoundCue.StorageLeave);
+            await Navigation.PopAsync();
         }
     }
 

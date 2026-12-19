@@ -724,7 +724,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 "Start a Live Trade plays Sword/Shield, Brilliant Diamond/Shining Pearl, Legends Arceus, Scarlet/Violet and Legends Z-A.", "OK");
             return;
         }
-        if (await TradeFlow.StartLiveAsync(_hostGrid, exe, trading.Game) is not { } trade) return;
+        // The Switch trades with the save's own trainer, as it would with that game.
+        if (await TradeFlow.StartLiveAsync(_hostGrid, exe, trading.Game, TradeFlow.Receiver(session)) is not { } trade) return;
         StorageScreens.OpenGame = OpenSaveAsync;
         await Navigation.PushAsync(PairedBoxPage.ForGameLive(services!, trade));
         _viewModel.Status = $"{trading.Game.Name}: pick a Pokémon in your save and choose Offer for trade.";

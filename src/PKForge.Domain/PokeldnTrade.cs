@@ -32,6 +32,11 @@ public static class PokeldnTrade
     /// <summary>The name pokeldn's player shows on the console's trade screen.</summary>
     public const string PlayerName = "PKForge";
 
+    /// <summary>The trainer name the Switch is shown for PKForge: <paramref name="trainer"/> (a save's own trainer, as the
+    /// games keep it, up to 12 characters) when there is one, else <see cref="PlayerName"/>.</summary>
+    public static string TrainerName(string? trainer) =>
+        trainer?.Trim('\0', ' ') is { Length: > 0 } name ? (name.Length > 12 ? name[..12] : name) : PlayerName;
+
     /// <summary>How long a session stays up, in seconds: pokeldn's own default for both roles.</summary>
     public const int Seconds = 900;
 
@@ -121,14 +126,15 @@ public static class PokeldnTrade
     /// is the code of the online room only PKForge and this run share (<c>--online-code</c>); <paramref name="linkCode"/> the Link Code the Switch
     /// searches with (empty: none). pokeldn's own received files go to <paramref name="received"/>.
     /// </summary>
-    public static IReadOnlyList<string> OnlineHost(PokeldnLink link, string linkCode, string room, string received, string? keys = null)
+    public static IReadOnlyList<string> OnlineHost(PokeldnLink link, string linkCode, string room, string received, string? keys = null,
+        string? trainer = null)
     {
         var lan = link == PokeldnLink.Lan;
         if (!lan && string.IsNullOrWhiteSpace(keys)) throw new ArgumentException("Local wireless needs the Switch's keys file.", nameof(keys));
         if (LinkCode(linkCode) is not { } code) throw new ArgumentException("A Link Code is 8 digits.", nameof(linkCode));
         var args = new List<string> { "--run", "bin/swsh_host.py" };
         if (lan) args.Add("--lan");
-        args.AddRange(["--player-name", PlayerName, "--trainer-name", PlayerName, "--received", received,
+        args.AddRange(["--player-name", PlayerName, "--trainer-name", TrainerName(trainer), "--received", received,
             "--seconds", OnlineSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture), "--online", "--online-code", room]);
         if (code.Length > 0) args.AddRange(["--code", code]);
         if (!lan) args.AddRange(["--channel", WirelessChannel, "--keys", keys!]);

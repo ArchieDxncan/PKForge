@@ -102,4 +102,14 @@ public sealed class PokeldnGamesTests
         Assert.Equal("capture.jsonl", args[at + 1]);
         Assert.DoesNotContain("--capture", PokeldnGames.OnlineHost("sv", "got", "shown", "prod.keys", "12345678", "room"));
     }
+
+    [Fact]
+    public void A_live_trade_from_a_save_trades_as_its_trainer()
+    {
+        static string Name(IReadOnlyList<string> args) => args[args.ToList().IndexOf("--trainer-name") + 1];
+        Assert.Equal("Archie", Name(PokeldnGames.OnlineHost("sv", "got", "shown", "prod.keys", "12345678", "room", trainer: "Archie")));
+        Assert.Equal(PokeldnTrade.PlayerName, Name(PokeldnGames.OnlineHost("sv", "got", "shown", "prod.keys", "12345678", "room")));
+        Assert.Equal(PokeldnTrade.PlayerName, Name(PokeldnGames.OnlineHost("za", "got", "shown", "prod.keys", "12345678", "room", trainer: " ")));
+        Assert.Equal("Archie", Name(PokeldnTrade.OnlineHost(PokeldnLink.Lan, "", "room", "got.pk8", trainer: "Archie")));
+    }
 }

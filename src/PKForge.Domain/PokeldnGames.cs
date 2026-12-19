@@ -48,25 +48,26 @@ public static class PokeldnGames
     /// A live trade (Start a Live Trade): pokeldn hosts <paramref name="game"/> (Brilliant Diamond/Shining Pearl, Legends
     /// Arceus, Scarlet/Violet or Legends Z-A) with <c>--online</c>, so what it offers the Switch is what PKForge sends
     /// through the relay, in the online room <paramref name="room"/> only they share (pokeldn docs/online.md, In a launcher).
-    /// With <paramref name="capture"/>, pokeldn writes every message to and from the Switch there, one JSON line each.
+    /// With <paramref name="capture"/>, pokeldn writes every message to and from the Switch there, one JSON line each;
+    /// <paramref name="trainer"/> is the name the Switch is shown for its partner (a save's trainer; else PKForge).
     /// </summary>
     public static IReadOnlyList<string> OnlineHost(string game, string received, string shown, string keys, string code, string room,
-        string? capture = null)
+        string? capture = null, string? trainer = null)
     {
         if (game is not ("bdsp" or "pla" or "sv" or "za")) throw new ArgumentException($"PKForge doesn't play live trades with '{game}'.", nameof(game));
         ArgumentException.ThrowIfNullOrWhiteSpace(room);
-        var args = Arguments(game, PokeldnRole.Host, [], received, shown, keys, code, null, room);
+        var args = Arguments(game, PokeldnRole.Host, [], received, shown, keys, code, null, room, trainer);
         if (capture is not null) args.AddRange(["--capture", capture]);
         return args;
     }
 
     private static List<string> Arguments(string game, PokeldnRole role, IReadOnlyList<string> offers, string received,
-        string shown, string keys, string code, string? version, string? onlineRoom)
+        string shown, string keys, string code, string? version, string? onlineRoom, string? trainer = null)
     {
         if (onlineRoom is null) ArgumentOutOfRangeException.ThrowIfZero(offers.Count);
         ArgumentException.ThrowIfNullOrWhiteSpace(keys);
         code = CodeFor(game, code);
-        var name = PokeldnTrade.PlayerName;
+        var name = PokeldnTrade.TrainerName(trainer);
         var ids = $"{TrainerId}:{SecretId}";
         string Out(string ext) => Path.Combine(received, $"{game}.{ext}");
         var host = role == PokeldnRole.Host;

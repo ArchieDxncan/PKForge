@@ -534,7 +534,7 @@ internal static class TradeFlow
     /// local wireless through the adapter; the Link Code, then pokeldn hosts and this waits for the Switch to join. The
     /// running session, or null when it was backed out of or couldn't start (having said why).
     /// </summary>
-    internal static async Task<OnlineTradeSession?> StartLiveAsync(Grid host, string exe, TradeGame game)
+    internal static async Task<OnlineTradeSession?> StartLiveAsync(Grid host, string exe, TradeGame game, string? trainer = null)
     {
         PokeldnLink link;
         if (game == TradeGames.SwordShield)
@@ -555,7 +555,7 @@ internal static class TradeFlow
         if (await AskCodeAsync(host, game) is not { } code) return null;
         if (link == PokeldnLink.Wireless && !await AdapterReadyAsync(host)) return null;
         OnlineTradeSession session;
-        try { session = OnlineTradeSession.Start(exe, game, link, code, link == PokeldnLink.Wireless ? Pokeldn.Keys : null); }
+        try { session = OnlineTradeSession.Start(exe, game, link, code, link == PokeldnLink.Wireless ? Pokeldn.Keys : null, trainer); }
         catch (Exception error) when (error is System.Net.Sockets.SocketException or IOException or ArgumentException or InvalidOperationException)
         {
             AppLog.Error("pokeldn", "The live trade could not start", error);

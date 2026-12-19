@@ -75,8 +75,10 @@ public sealed class OnlineTradeSession : IAsyncDisposable
     /// <summary>A trade completed: what came over. Any thread.</summary>
     public event Action<byte[]>? Traded;
 
-    /// <summary>Starts the relay and pokeldn; the session runs until <see cref="StopAsync"/> or pokeldn exits.</summary>
-    public static OnlineTradeSession Start(string exe, PKForge.Engine.TradeGame game, PokeldnLink link, string linkCode, string? keys)
+    /// <summary>Starts the relay and pokeldn; the session runs until <see cref="StopAsync"/> or pokeldn exits. The Switch
+    /// sees <paramref name="trainer"/> (a save's trainer) as its partner, else PKForge.</summary>
+    public static OnlineTradeSession Start(string exe, PKForge.Engine.TradeGame game, PokeldnLink link, string linkCode, string? keys,
+        string? trainer = null)
     {
         var swordShield = game == PKForge.Engine.TradeGames.SwordShield;
         if (!swordShield)
@@ -91,8 +93,8 @@ public sealed class OnlineTradeSession : IAsyncDisposable
         var folder = Path.Combine(Pokeldn.TradesFolder, "online-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture));
         Directory.CreateDirectory(folder);
         var args = swordShield
-            ? PokeldnTrade.OnlineHost(link, linkCode, session.RoomCode, Path.Combine(folder, "received.pk8"), keys)
-            : PokeldnGames.OnlineHost(game.Key, folder, Path.Combine(folder, "shown"), keys!, linkCode, session.RoomCode, AppLog.NewCapture(game.Key));
+            ? PokeldnTrade.OnlineHost(link, linkCode, session.RoomCode, Path.Combine(folder, "received.pk8"), keys, trainer)
+            : PokeldnGames.OnlineHost(game.Key, folder, Path.Combine(folder, "shown"), keys!, linkCode, session.RoomCode, AppLog.NewCapture(game.Key), trainer);
         // pokeldn's online partner finds PKForge's only through this PC's relay (pokeldn/online/relays.py).
         var environment = new Dictionary<string, string> { ["POKELDN_RELAYS"] = session._relay.Url };
         session._pokeldn = Pokeldn.RunAsync(exe, args, session.OnLine, session._stop.Token,

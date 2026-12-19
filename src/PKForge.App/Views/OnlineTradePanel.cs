@@ -11,9 +11,10 @@ namespace PKForge.App.Views;
 /// <summary>
 /// The trade, as the games show it, once a Pokémon from the PokeLDN bank is offered (<see cref="OnlineTradeSession"/>):
 /// your offer on the left and the Switch's on the right, each on a <see cref="TradeCard"/>; what is happening in a line;
-/// Trade (asked once more, as the games do), Change offer and End trade. The trade goes ahead once both sides have
-/// pressed Trade; then the trade scene plays, what came over takes the place in the PokeLDN bank of what went, and the
-/// screen closes for the next pick. Before that, the PokeLDN bank's side panel shows the trade (<see cref="PaintSummary"/>).
+/// a menu of Trade it (asked once more, as the games do), the summaries and Change offer. After Trade it the window
+/// waits for the Switch's decision: it confirms and the trade goes ahead, or it backs out or picks again and the menu
+/// comes back with what it offers now. The trade scene plays, what came over takes the place of what went, and the
+/// screen closes for the next pick; backing out of the page ends the trade. Before that, the PokeLDN bank's side panel shows the trade (<see cref="PaintSummary"/>).
 /// </summary>
 internal sealed class OnlineTradePanel
 {
@@ -38,7 +39,14 @@ internal sealed class OnlineTradePanel
     private Label _status = null!;
     private Button _trade = null!;
     private Button _change = null!;
-    private Button _end = null!;
+    // The wait after Trade it, for the Switch's decision: its own window, with Don't trade.
+    private Grid? _waitOverlay;
+    private PadOverlay? _waitPad;
+    private Label? _waitStatus;
+    private Button? _dontTrade;
+    // The Switch's offer as it stood when Trade it was confirmed: a change or withdrawal after it is their decision.
+    private byte[]? _acceptedTheirs;
+    private int _acceptedRound;
     private Button _mineSummary = null!;
     private Button _theirSummary = null!;
     private bool _summaryOpen;
@@ -46,9 +54,7 @@ internal sealed class OnlineTradePanel
     private Grid? _overlay;
     private PadOverlay? _pad;
     private BankEntry? _offered;
-    // Where the offer came from, for its caption, and what takes it in when its trade completes (what came over, as
-    // the game's record and its format; returns the status line).
-    private string? _offeredFromLabel;
+    // What takes in what came over when the offer's trade completes (the game's record; returns the status line).
     private Func<byte[], Task<string>>? _arrive;
     // Who what comes over arrives with (the save's trainer), recorded when it evolves on arriving.
     private string? _receiver;
@@ -105,17 +111,15 @@ internal sealed class OnlineTradePanel
             TextColor = UiTokens.Ink0, FontFamily = DsChrome.PixelFont, FontSize = 15, LineBreakMode = LineBreakMode.WordWrap,
             HorizontalTextAlignment = TextAlignment.Center,
         };
-        _trade = Kit.Capsule("Trade", UiTokens.Green, primary: true, icon: "trade");
+        _trade = MenuButton("Trade it", UiTokens.Green, primary: true, icon: "trade");
         _trade.Clicked += async (_, _) => await TradeAsync();
-        _change = Kit.Capsule("Change offer", UiTokens.Ink1);
-        _change.Clicked += (_, _) => ChangeOffer();
-        _end = Kit.Capsule("End trade", UiTokens.Ink1);
-        _end.Clicked += async (_, _) => await EndAsync();
-        _mineSummary = Kit.Capsule("Check summary", UiTokens.Ink1);
-        _mineSummary.Clicked += async (_, _) => await SummaryAsync(_offered);
-        _theirSummary = Kit.Capsule("Check their Pokémon", UiTokens.Ink1);
+        _theirSummary = MenuButton("Check the other Pokémon's summary", UiTokens.Ink1);
         _theirSummary.Clicked += async (_, _) => await SummaryAsync(_theirs);
-        _buttons = [_trade, _mineSummary, _theirSummary, _change, _end];
+        _mineSummary = MenuButton("Check summary", UiTokens.Ink1);
+        _mineSummary.Clicked += async (_, _) => await SummaryAsync(_offered);
+        _change = MenuButton("Change offer", UiTokens.Ink1);
+        _change.Clicked += (_, _) => ChangeOffer();
+        _buttons = [_trade, _theirSummary, _mineSummary, _change];
         _resting = [.. _buttons.Select(b => (b.BackgroundColor, b.TextColor))];
     }
 
@@ -129,16 +133,14 @@ internal sealed class OnlineTradePanel
 
     /// <summary>
     /// Offers <paramref name="record"/>, the session game's own record (<paramref name="info"/> when PKHeX can't describe
-    /// it), sent as that game's console sends it, and opens the trade. <paramref name="from"/> names where it came from;
-    /// <paramref name="arrive"/> takes in what comes over once the trade completes, where the offered one was;
+    /// it), sent as that game's console sends it, and opens the trade. <paramref name="arrive"/> takes in what comes over once the trade completes, where the offered one was;
     /// <paramref name="receiver"/> is who it arrives with (a save's trainer), when known.
     /// </summary>
-    public void Offer(byte[] record, BankEntryInfo info, string? from, Func<byte[], Task<string>> arrive, string? receiver = null)
+    public void Offer(byte[] record, BankEntryInfo info, Func<byte[], Task<string>> arrive, string? receiver = null)
     {
         _receiver = receiver;
         info = _engine.TryDescribeEntity(record, info.SourceName, Game.Format) ?? info;
         _offered = _bank.Put(new TradeScreen.Mon(record, info));
-        _offeredFromLabel = from;
         _arrive = arrive;
         _session.Partner.Offer(PKForge.Engine.LiveTradeWire.ToWire(Game, record));
         Open();
@@ -161,20 +163,41 @@ internal sealed class OnlineTradePanel
         sides.Add(_right, 1, 0);
         sides.Add(_leftCaption, 0, 1);
         sides.Add(_rightCaption, 1, 1);
-        var buttons = new HorizontalStackLayout { Spacing = 10, HorizontalOptions = LayoutOptions.Center, Children = { _trade, _mineSummary, _theirSummary, _change, _end } };
+        // What is happening on the left, the menu on the right, as the games lay out their trade screen.
+        var menu = new VerticalStackLayout { Spacing = 8, VerticalOptions = LayoutOptions.Center };
+        foreach (var button in _buttons) menu.Add(button);
+        var bottom = new Grid
+        {
+            ColumnDefinitions = [new ColumnDefinition(GridLength.Star), new ColumnDefinition(new GridLength(MenuWidth))],
+            ColumnSpacing = 12,
+        };
+        bottom.Add(TradeScreen.MessageBox(_status), 0, 0);
+        bottom.Add(menu, 1, 0);
         var title = _session.LinkCode.Length > 0 ? $"Trade · Link Code {_session.LinkCode[..4]} {_session.LinkCode[4..]}" : "Trade";
-        var content = new VerticalStackLayout { Spacing = 10, Children = { Kit.HeaderBar(title), sides, TradeScreen.MessageBox(_status), buttons } };
+        var content = new VerticalStackLayout { Spacing = 10, Children = { Kit.HeaderBar(title), sides, bottom } };
         var window = Kit.OverlayWindow(_host, content, preferredMaxWidth: 980, padding: 16, scroll: true);
         window.WidthRequest = window.MaximumWidthRequest;
         _overlay = Kit.AttachOverlay(_host, window, ChangeOffer);
         _focus = 0;
         _pad = new PadOverlay(ChangeOffer, PressFocused, button => button switch
         {
-            PadButton.Left => MoveFocus(-1),
-            PadButton.Right => MoveFocus(1),
+            PadButton.Up or PadButton.Left => MoveFocus(-1),
+            PadButton.Down or PadButton.Right => MoveFocus(1),
             _ => false,
         });
         ShowFocus();
+    }
+
+    /// <summary>How wide the trade menu's column is.</summary>
+    private const double MenuWidth = 340;
+
+    /// <summary>One line of the trade menu: as wide as the menu, its text from the left.</summary>
+    private static Button MenuButton(string text, Color accent, bool primary = false, string? icon = null)
+    {
+        var button = Kit.Capsule(text, accent, primary, icon);
+        button.HorizontalOptions = LayoutOptions.Fill;
+        button.LineBreakMode = LineBreakMode.TailTruncation;
+        return button;
     }
 
     private bool MoveFocus(int step)
@@ -206,7 +229,6 @@ internal sealed class OnlineTradePanel
         else if (_buttons[_focus] == _mineSummary) _ = SummaryAsync(_offered);
         else if (_buttons[_focus] == _theirSummary) _ = SummaryAsync(_theirs);
         else if (_buttons[_focus] == _change) ChangeOffer();
-        else _ = EndAsync();
     }
 
     private void Close()
@@ -226,6 +248,7 @@ internal sealed class OnlineTradePanel
             // A trade under way finishes its scene first; then the whole trade screen closes.
             if (_trading) return;
             Close();
+            HideWaiting();
             _status.Text = ended;
             Repaint();
             _say(ended);
@@ -242,14 +265,34 @@ internal sealed class OnlineTradePanel
         if (theirs.Refused.Length > 0 && _offered is not null && _session.Partner.MyOffer is null)
         {
             _offered = null;
-            _offeredFromLabel = null;
             _arrive = null;
             Close();
+            HideWaiting();
             _ = PadMenu.ShowAsync(_host, "pokeldn refused it", theirs.Refused, "OK");
             return;
         }
         // pokeldn hosts under PKForge's name: the Switch's own trainer comes from pokeldn's log.
         var who = Who;
+        // Waiting after Trade it: the Switch confirming goes ahead (the trade itself closes the wait); backing out or
+        // picking again is its decision too, and the menu comes back with what it offers now.
+        if (_waitOverlay is not null && !_trading && _session.Partner.Round == _acceptedRound)
+        {
+            var same = theirs.Offer is { } now && _acceptedTheirs is not null && now.AsSpan().SequenceEqual(_acceptedTheirs);
+            if (!same)
+            {
+                if (_session.Partner.MyAccepted) _session.Partner.Unaccept();
+                _acceptedTheirs = null;
+                HideWaiting();
+                Open();
+                _say(theirs.Offer is null ? $"{Capital(who)} didn't trade. Waiting for them to choose again…"
+                    : $"{Capital(who)} changed their offer. Look at it, then choose Trade it again.");
+            }
+            else if (_waitStatus is not null && _dontTrade is not null)
+            {
+                _waitStatus.Text = theirs.Accepted ? "Trading…" : $"Waiting for {who}'s decision…";
+                _dontTrade.IsEnabled = _dontTrade.IsVisible = !theirs.Accepted;
+            }
+        }
         var mine = _offered?.Info.Nickname ?? "your Pokémon";
         var accepted = _session.Partner.MyAccepted;
         _status.Text = _trading ? "Trading…"
@@ -262,12 +305,13 @@ internal sealed class OnlineTradePanel
             : accepted ? $"Waiting for {who} to confirm…"
             : theirs.Accepted ? $"{who} wants to trade. Trade your {mine} for {_theirs?.Info.Nickname ?? "it"}?"
             : $"{who} offers {_theirs?.Info.Nickname ?? "a Pokémon"}. Trade your {mine} for it?";
-        _trade.Text = accepted ? "Don't trade" : "Trade";
-        _trade.IsEnabled = !_trading && theirs.Offer is not null && _offered is not null && !(accepted && theirs.Accepted);
+        _trade.IsEnabled = !_trading && theirs.Offer is not null && _theirs is not null && _offered is not null && !accepted;
         _change.IsEnabled = !_trading && !(accepted && theirs.Accepted);
         _mineSummary.IsEnabled = !_trading && _offered is not null;
         _theirSummary.IsEnabled = !_trading && _theirs is not null;
-        _leftCaption.Text = _offeredFromLabel is null ? "Your offer" : $"Your offer · from {_offeredFromLabel}";
+        // What can't be chosen now isn't in the menu at all.
+        foreach (var button in _buttons) button.IsVisible = button.IsEnabled;
+        _leftCaption.Text = "Your offer";
         _rightCaption.Text = _theirs is null ? $"{Capital(who)}'s offer" : _theirsLegal switch
         {
             false => $"{Capital(who)}'s offer · not legal by PKHeX",
@@ -413,17 +457,10 @@ internal sealed class OnlineTradePanel
         Repaint();
     }
 
-    /// <summary>Trade: asked once more, as the games do; pressed again before the Switch confirms, it takes the confirmation back.</summary>
+    /// <summary>Trade it: asked once more, as the games do; then the wait for the Switch's decision (<see cref="ShowWaiting"/>).</summary>
     private async Task TradeAsync()
     {
-        if (_asking || _trading || _offered is null) return;
-        if (_session.Partner.MyAccepted)
-        {
-            if (!_session.Partner.Theirs.Accepted) _session.Partner.Unaccept();
-            Update();
-            return;
-        }
-        if (_theirs is null) return;
+        if (_asking || _trading || _offered is null || _theirs is null || _session.Partner.MyAccepted) return;
         _asking = true;
         try
         {
@@ -438,14 +475,64 @@ internal sealed class OnlineTradePanel
                 return;
             }
             _session.Partner.Accept();
-            AppLog.Info("trade", $"Confirmed on PKForge: {_offered.Info.Nickname} for {_theirs.Info.Nickname} (round {_session.Partner.Round})");
+            _acceptedTheirs = now;
+            _acceptedRound = _session.Partner.Round;
+            AppLog.Info("trade", $"Confirmed on PKForge: {_offered.Info.Nickname} for {_theirs.Info.Nickname} (round {_acceptedRound})");
             SoundEffects.Play(SoundCue.Confirm);
+            Close();
+            ShowWaiting();
         }
         finally
         {
             _asking = false;
             Update();
         }
+    }
+
+    /// <summary>The wait after Trade it: what the Switch's player decides, with Don't trade (A or B) until they have.</summary>
+    private void ShowWaiting()
+    {
+        if (_waitOverlay is not null) return;
+        _waitStatus = new Label
+        {
+            TextColor = UiTokens.Ink0, FontFamily = DsChrome.PixelFont, FontSize = 15, LineBreakMode = LineBreakMode.WordWrap,
+            HorizontalTextAlignment = TextAlignment.Center, Text = $"Waiting for {Who}'s decision…",
+        };
+        var dontTrade = Kit.Capsule("Don't trade", UiTokens.Ink1);
+        dontTrade.HorizontalOptions = LayoutOptions.Center;
+        dontTrade.Clicked += (_, _) => DontTrade();
+        _dontTrade = dontTrade;
+        var title = _session.LinkCode.Length > 0 ? $"Trade · Link Code {_session.LinkCode[..4]} {_session.LinkCode[4..]}" : "Trade";
+        var content = new VerticalStackLayout { Spacing = 12, Children = { Kit.HeaderBar(title), TradeScreen.MessageBox(_waitStatus), dontTrade } };
+        var window = Kit.OverlayWindow(_host, content, preferredMaxWidth: 620, padding: 16);
+        var (background, text) = (dontTrade.BackgroundColor, dontTrade.TextColor);
+        _waitOverlay = Kit.AttachOverlay(_host, window, DontTrade);
+        _waitPad = new PadOverlay(DontTrade, DontTrade);
+        Kit.SetButtonFocus(dontTrade, true, background, text);
+    }
+
+    private void HideWaiting()
+    {
+        if (_waitOverlay is null) return;
+        _host.Remove(_waitOverlay);
+        _waitOverlay = null;
+        _waitPad?.Dispose();
+        _waitPad = null;
+        _waitStatus = null;
+        _dontTrade = null;
+    }
+
+    /// <summary>Don't trade, before the Switch has decided: the confirmation goes back and the menu returns.</summary>
+    private void DontTrade()
+    {
+        if (_waitOverlay is null || _trading || _session.Partner.Theirs.Accepted) return;
+        if (_session.Partner.MyAccepted) _session.Partner.Unaccept();
+        AppLog.Info("trade", "Took back Trade it on PKForge");
+        SoundEffects.Play(SoundCue.Back);
+        _acceptedTheirs = null;
+        HideWaiting();
+        Open();
+        Update();
     }
 
     /// <summary>The full summary of one side's Pokémon (<paramref name="mon"/>, from the trade window's own bank), over the trade.</summary>
@@ -469,19 +556,9 @@ internal sealed class OnlineTradePanel
         if (_trading || (_session.Partner.MyAccepted && _session.Partner.Theirs.Accepted)) return;
         if (_offered is not null) _session.Partner.Withdraw();
         _offered = null;
-        _offeredFromLabel = null;
         _arrive = null;
         Close();
         _say("Offer taken back. Pick another Pokémon and choose Offer for trade.");
-    }
-
-    private async Task EndAsync()
-    {
-        if (_trading) return;
-        if (!await PadMenu.ConfirmAsync(_host, "End the trade?", "pokeldn stops and the Switch is told the trade is over.", "End trade")) return;
-        Close();
-        await _session.StopAsync();
-        _say("The trade ended.");
     }
 
     /// <summary>A trade completed: what came over takes the offered one's place, then the scene plays.</summary>
@@ -512,6 +589,7 @@ internal sealed class OnlineTradePanel
                 }
             }
             Close();
+            HideWaiting();
             // What came over is the record itself: it stands in when the Switch's offer was not read in time.
             if (got is null && _engine.TryDescribeEntity(record, Capital(Who), Game.Format) is { } info)
                 got = _bank.Put(new TradeScreen.Mon(record, info));
@@ -528,12 +606,11 @@ internal sealed class OnlineTradePanel
                 said = $"{said} {evolved.Message}";
             }
             _refresh();
-            _say($"{said} Pick another Pokémon to trade again, or end the trade.");
+            _say($"{said} Pick another Pokémon to trade again, or back out to end the trade.");
         }
         finally
         {
             _offered = null;
-            _offeredFromLabel = null;
             _arrive = null;
             _theirs = null;
             _theirsShown = null;
