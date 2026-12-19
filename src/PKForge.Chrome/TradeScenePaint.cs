@@ -17,11 +17,11 @@ public static class TradeScenePaint
     private const int StandAt = 3;
     /// <summary>The opening: the camera pans across to the stage, the Pokémon on it coming in from the left.</summary>
     private const int ArriveAt = 26;
-    // Called back into its ball a second after it has arrived, as Scarlet and Violet do.
-    private const int FlashAt = 60;
-    private const int ShrinkAt = 80;
-    private const int WobbleAt = 96;
-    private const int RiseAt = 128;
+    // Called back into its ball two seconds after it has arrived, as Scarlet and Violet do.
+    private const int FlashAt = 90;
+    private const int ShrinkAt = 110;
+    private const int WobbleAt = 126;
+    private const int RiseAt = 158;
     /// <summary>The rise: sucked up off the stage into the pipe's opening, then up the pipe, the camera tilting with it.</summary>
     private const int Suck = 12, Climb = 46;
     private const int LinkAt = RiseAt + Suck + Climb;
@@ -40,7 +40,7 @@ public static class TradeScenePaint
     /// </summary>
     public sealed record Timing(int FallAt, int OpenAt, int CrossFrames)
     {
-        /// <summary>When the machine starts swapping the balls over: three fifths of the way to the ball opening, where
+        /// <summary>When the machine starts swapping the balls over: a little over three fifths of the way to the ball opening, where
         /// the Switch's own balls pass. The way out takes up the time before it, the way back the time after.</summary>
         public int SwapAt => Math.Clamp((int)Math.Round(OpenAt * SwapShare), LinkAt + CrossFrom + MinLeg, FallAt - Swap - MinLeg);
 
@@ -234,7 +234,7 @@ public static class TradeScenePaint
     private static int Leg(Timing timing) => (timing.OutLeg + timing.BackLeg) / 2;
 
     /// <summary>Where the swap falls, as a share of the time to the ball opening.</summary>
-    private const double SwapShare = 0.6;
+    private const double SwapShare = 0.616;
 
     /// <summary>The shortest a ball's way along the pipe can be.</summary>
     private const int MinLeg = 30;

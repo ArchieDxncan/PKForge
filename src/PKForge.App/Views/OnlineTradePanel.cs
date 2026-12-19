@@ -39,7 +39,7 @@ internal sealed class OnlineTradePanel
     private Label _status = null!;
     private Button _trade = null!;
     private Button _change = null!;
-    // The wait after Trade it, for the Switch's decision: its own window, with Don't trade.
+    // The wait after Trade it, for the Switch's decision: its own window, with Cancel.
     private Grid? _waitOverlay;
     private PadOverlay? _waitPad;
     private Label? _waitStatus;
@@ -168,20 +168,19 @@ internal sealed class OnlineTradePanel
         // What is happening on the left, the menu on the right, as the games lay out their trade screen.
         // The menu keeps room for all four lines, so the window never changes size as lines come and go; the message
         // box is two lines tall (two sentences, one a line) beside the menu's first two.
+        // Both are measured by unseen copies of the menu's own lines, so they fit however tall the buttons draw.
         var menu = new VerticalStackLayout { Spacing = MenuGap, VerticalOptions = LayoutOptions.Start };
         foreach (var button in _buttons) menu.Add(button);
         var bottom = new Grid
         {
             ColumnDefinitions = [new ColumnDefinition(GridLength.Star), new ColumnDefinition(new GridLength(MenuWidth))],
             ColumnSpacing = 12,
-            HeightRequest = _buttons.Length * MenuLine + (_buttons.Length - 1) * MenuGap,
         };
         var message = TradeScreen.MessageBox(_status);
         _status.MaxLines = 2;
-        message.HeightRequest = 2 * MenuLine + MenuGap;
-        message.VerticalOptions = LayoutOptions.Start;
-        bottom.Add(message, 0, 0);
-        bottom.Add(menu, 1, 0);
+        message.VerticalOptions = LayoutOptions.Fill;
+        bottom.Add(new Grid { VerticalOptions = LayoutOptions.Start, Children = { Spacer(2), message } }, 0, 0);
+        bottom.Add(new Grid { Children = { Spacer(_buttons.Length), menu } }, 1, 0);
         var header = Kit.HeaderBar(Title);
         _title = (header as Border)?.Content as Label;
         var content = new VerticalStackLayout { Spacing = 10, Children = { header, sides, bottom } };
@@ -202,8 +201,16 @@ internal sealed class OnlineTradePanel
     /// <summary>How wide the trade menu's column is.</summary>
     private const double MenuWidth = 340;
 
-    /// <summary>How tall each line of the trade menu is, and the gap between them.</summary>
-    private const double MenuLine = 40, MenuGap = 8;
+    /// <summary>The gap between the trade menu's lines.</summary>
+    private const double MenuGap = 8;
+
+    /// <summary>Room for <paramref name="lines"/> of the trade menu, unseen: what the menu and message box are sized by.</summary>
+    private static View Spacer(int lines)
+    {
+        var stack = new VerticalStackLayout { Spacing = MenuGap, Opacity = 0, InputTransparent = true, IsEnabled = false };
+        for (var i = 0; i < lines; i++) stack.Add(MenuButton("Trade it", UiTokens.Green, primary: i == 0, icon: i == 0 ? "trade" : null));
+        return stack;
+    }
 
     /// <summary>The trade window's title, which names who the trade is with once that is known.</summary>
     private Label? _title;
@@ -211,7 +218,7 @@ internal sealed class OnlineTradePanel
     private string Title => $"Trading with {Who}";
 
     /// <summary>The line said while the trade goes through, as the games say it.</summary>
-    private const string Communicating = "Communicating.\nPlease stand by…";
+    private const string Communicating = "Communicating. Please stand by…";
 
     /// <summary>A Pokémon's cry, as the games play it when one is put up for trade (when cries are on).</summary>
     private static void Cry(BankEntry? entry)
@@ -226,7 +233,6 @@ internal sealed class OnlineTradePanel
     {
         var button = Kit.Capsule(text, accent, primary, icon);
         button.HorizontalOptions = LayoutOptions.Fill;
-        button.HeightRequest = MenuLine;
         button.LineBreakMode = LineBreakMode.TailTruncation;
         return button;
     }
@@ -329,7 +335,7 @@ internal sealed class OnlineTradePanel
         // Two lines at most, one sentence each.
         _status.Text = _trading ? Communicating
             : !_session.SwitchHere && _session.Status?.Text == PokeldnTrade.SwitchLeft ? $"{Capital(who)} left.\nWaiting for them to join again…"
-            : !_session.SwitchHere ? "Waiting for the Switch to link.\nHelp shows how to link it."
+            : !_session.SwitchHere ? "Waiting for the Switch to link."
             : _offered is null && theirs.Offer is null ? $"Linked with {who}.\nPick a Pokémon and choose Trade it."
             : _offered is null ? $"{Capital(who)} offers {_theirs?.Info.Nickname ?? "a Pokémon"}.\nPick yours and choose Trade it."
             : theirs.Offer is null ? $"Waiting for {who} to choose a Pokémon…"
@@ -354,14 +360,6 @@ internal sealed class OnlineTradePanel
         ShowFocus();
         Repaint();
     }
-
-    /// <summary>The steps on the Switch to link with <paramref name="session"/>, for the Link Trade guide.</summary>
-    internal static IReadOnlyList<string> LinkSteps(OnlineTradeSession session) =>
-        session.Game != PKForge.Engine.TradeGames.SwordShield
-            ? PokeldnGames.Steps(session.Game.Key, PokeldnRole.Host, session.LinkCode)
-            : session.LinkCode.Length > 0
-                ? ["Turn on LAN mode: Options, then L, R and the Left Stick together.", $"Y-Comm › Link Trade › Set Link Code {session.LinkCode[..4]} {session.LinkCode[4..]}, then search.", "Offer and confirm on the trade screen."]
-                : ["Turn on LAN mode: Options, then L, R and the Left Stick together.", "Y-Comm › Link Trade, then search with no Link Code.", "Offer and confirm on the trade screen."];
 
     private static string WaitingText(OnlineTradeSession session) =>
         session.Game != PKForge.Engine.TradeGames.SwordShield
@@ -525,7 +523,7 @@ internal sealed class OnlineTradePanel
         Update();
     }
 
-    /// <summary>The wait after Trade it: what the Switch's player decides, with Don't trade (A or B) until they have.</summary>
+    /// <summary>The wait after Trade it: what the Switch's player decides, with Cancel (A or B) until they have.</summary>
     private void ShowWaiting()
     {
         if (_waitOverlay is not null) return;
@@ -534,7 +532,7 @@ internal sealed class OnlineTradePanel
             TextColor = UiTokens.Ink0, FontFamily = DsChrome.PixelFont, FontSize = 15, LineBreakMode = LineBreakMode.WordWrap,
             HorizontalTextAlignment = TextAlignment.Center, Text = $"Waiting for {Who}'s decision…",
         };
-        var dontTrade = Kit.Capsule("Don't trade", UiTokens.Ink1);
+        var dontTrade = Kit.Capsule("Cancel", UiTokens.Ink1);
         dontTrade.HorizontalOptions = LayoutOptions.Center;
         dontTrade.Clicked += (_, _) => DontTrade();
         _dontTrade = dontTrade;
@@ -557,7 +555,7 @@ internal sealed class OnlineTradePanel
         _dontTrade = null;
     }
 
-    /// <summary>Don't trade, before the Switch has decided: the confirmation goes back and the menu returns.</summary>
+    /// <summary>Cancel, before the Switch has decided: the confirmation goes back and the menu returns.</summary>
     private void DontTrade()
     {
         if (_waitOverlay is null || _trading || _session.Partner.Theirs.Accepted) return;

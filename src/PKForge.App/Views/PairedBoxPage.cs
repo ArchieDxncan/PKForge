@@ -246,7 +246,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         _right.Refresh();
         _bank.Refresh();
         ClampBoxes();
-        Repaint();
+        // What is under the cursor may have changed (a trade puts what came over there): read it again.
+        LoadInfo();
     });
 
     private static PairedBoxPage ForReadOnly(IServiceProvider services, IBankService source) =>
@@ -1795,7 +1796,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
 
     private Task HelpAsync()
     {
-        if (_trade is { } trade) return TradeHelpAsync(trade);
+        if (_trade is not null) return TradeHelpAsync();
         var desktop = PlatformFeatures.IsDesktop;
         var text = string.Join("\n",
             $"{(desktop ? "LT / RT" : "ZL / ZR")}: cursor mode (Swap, Normal, Range)",
@@ -1845,18 +1846,14 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
 
     /// <summary>The trade screen's menu: leave, which ends the trade (backing out with B does too).</summary>
     /// <summary>
-    /// The Link Trade guide, paged like the games' own help (the Poké Portal's, the Union Room's): linking the Switch,
-    /// making a trade, the controls, and what's good to know.
+    /// The Link Trade guide, paged like the games' own help (the Poké Portal's, the Union Room's): making a trade, the
+    /// controls, and what's good to know.
     /// </summary>
-    private async Task TradeHelpAsync(OnlineTradeSession trade)
+    private async Task TradeHelpAsync()
     {
         var desktop = PlatformFeatures.IsDesktop;
-        var steps = OnlineTradePanel.LinkSteps(trade);
         var pages = new (string Title, string Text)[]
         {
-            ("Linking up",
-                $"PKForge joins in as another player nearby, so {trade.Game.Name} links with it the way it links with a friend.\n"
-                + string.Join("\n", steps.Select((step, i) => $"{i + 1}. {step}"))),
             ("Making a trade", string.Join("\n",
                 "1. Pick a Pokémon in your boxes and choose Trade it: it goes up on the left.",
                 "2. The other player's offer shows on the right. Check its summary before you agree.",
@@ -1871,7 +1868,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                 $"{(desktop ? "Menu" : "+")}: leave the trade")),
             ("Good to know", string.Join("\n",
                 "Change offer puts up another Pokémon; the other player then decides again.",
-                "Don't trade backs out while waiting for their decision.",
+                "Cancel backs out while waiting for their decision.",
                 "An offer PKHeX finds not legal is marked under it. The game may refuse it.",
                 "Pokémon that evolve by trade evolve as they come over.",
                 "Keep the Switch close to the Wi-Fi adapter until the trade finishes.")),
@@ -2096,7 +2093,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         var title = side.Title.ToUpperInvariant();
         while (title.Length > 4 && font.MeasureText(title) > w - 8 * u) title = title[..^2] + "…";
         var baseline = h / 2 + font.Size * 0.38f;
-        if (index == PairedSpot.Left) PksmPaint.ShadowText(canvas, title, 4 * u, baseline, font, Pksm.Ink, Pksm.LogoVoid);
+        // In the outer top corner: the left for the left column (the save's box on the live trade screen too).
+        if (index == PairedSpot.Left || _saveLive) PksmPaint.ShadowText(canvas, title, 4 * u, baseline, font, Pksm.Ink, Pksm.LogoVoid);
         else PksmPaint.ShadowText(canvas, title, w - 4 * u, baseline, font, Pksm.Ink, Pksm.LogoVoid, SKTextAlign.Right);
     }
 

@@ -38,7 +38,7 @@ public static class TradeGames
         "swsh" => 15.0,
         "bdsp" => 18.6,
         "pla" => 28.5,
-        "sv" => 18.3,
+        "sv" => 17.8,
         _ => 26.2,
     };
 
