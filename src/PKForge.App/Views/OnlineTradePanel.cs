@@ -38,6 +38,9 @@ internal sealed class OnlineTradePanel
     private readonly Button _trade;
     private readonly Button _change;
     private readonly Button _end;
+    private readonly Button _mineSummary;
+    private readonly Button _theirSummary;
+    private bool _summaryOpen;
 
     private Grid? _overlay;
     private PadOverlay? _pad;
@@ -81,7 +84,11 @@ internal sealed class OnlineTradePanel
         _change.Clicked += (_, _) => ChangeOffer();
         _end = Kit.Capsule("End trade", UiTokens.Ink1);
         _end.Clicked += async (_, _) => await EndAsync();
-        _buttons = [_trade, _change, _end];
+        _mineSummary = Kit.Capsule("Check summary", UiTokens.Ink1);
+        _mineSummary.Clicked += async (_, _) => await SummaryAsync(_offered);
+        _theirSummary = Kit.Capsule("Check their Pokémon", UiTokens.Ink1);
+        _theirSummary.Clicked += async (_, _) => await SummaryAsync(_theirs);
+        _buttons = [_trade, _mineSummary, _theirSummary, _change, _end];
         _resting = [.. _buttons.Select(b => (b.BackgroundColor, b.TextColor))];
         session.Changed += () => MainThread.BeginInvokeOnMainThread(Update);
         session.Traded += record => MainThread.BeginInvokeOnMainThread(() => _ = TradedAsync(record));
@@ -121,7 +128,7 @@ internal sealed class OnlineTradePanel
         sides.Add(_right, 1, 0);
         sides.Add(_leftCaption, 0, 1);
         sides.Add(_rightCaption, 1, 1);
-        var buttons = new HorizontalStackLayout { Spacing = 10, HorizontalOptions = LayoutOptions.Center, Children = { _trade, _change, _end } };
+        var buttons = new HorizontalStackLayout { Spacing = 10, HorizontalOptions = LayoutOptions.Center, Children = { _trade, _mineSummary, _theirSummary, _change, _end } };
         var title = _session.LinkCode.Length > 0 ? $"Trade · Link Code {_session.LinkCode[..4]} {_session.LinkCode[4..]}" : "Trade";
         var content = new VerticalStackLayout { Spacing = 10, Children = { Kit.HeaderBar(title), sides, TradeScreen.MessageBox(_status), buttons } };
         var window = Kit.OverlayWindow(_host, content, preferredMaxWidth: 980, padding: 16, scroll: true);
@@ -163,6 +170,8 @@ internal sealed class OnlineTradePanel
     {
         if (!_buttons[_focus].IsEnabled) return;
         if (_buttons[_focus] == _trade) _ = TradeAsync();
+        else if (_buttons[_focus] == _mineSummary) _ = SummaryAsync(_offered);
+        else if (_buttons[_focus] == _theirSummary) _ = SummaryAsync(_theirs);
         else if (_buttons[_focus] == _change) ChangeOffer();
         else _ = EndAsync();
     }
@@ -214,6 +223,8 @@ internal sealed class OnlineTradePanel
         _trade.Text = accepted ? "Don't trade" : "Trade";
         _trade.IsEnabled = !_trading && theirs.Offer is not null && _offered is not null && !(accepted && theirs.Accepted);
         _change.IsEnabled = !_trading && !(accepted && theirs.Accepted);
+        _mineSummary.IsEnabled = !_trading && _offered is not null;
+        _theirSummary.IsEnabled = !_trading && _theirs is not null;
         _leftCaption.Text = _offeredFrom is null ? "Your offer" : "Your offer · from the PokeLDN bank";
         _rightCaption.Text = _theirs is null ? $"{Capital(who)}'s offer" : _theirsLegal switch
         {
@@ -359,6 +370,21 @@ internal sealed class OnlineTradePanel
             _asking = false;
             Update();
         }
+    }
+
+    /// <summary>The full summary of one side's Pokémon (<paramref name="mon"/>, from the trade window's own bank), over the trade.</summary>
+    private async Task SummaryAsync(BankEntry? mon)
+    {
+        if (mon is null || _summaryOpen) return;
+        _summaryOpen = true;
+        try
+        {
+            var summaries = IPlatformApplication.Current!.Services.GetRequiredService<IMonSummaryService>();
+            var where = ReferenceEquals(mon, _theirs) ? $"{Capital(_session.Trainer ?? "your Switch")}'s offer" : "Your offer";
+            var deck = new SummaryDeck(1, _ => true, 0, (_, legality) => SummaryLoaders.FromBank(_bank, _engine, summaries, mon, legality), where);
+            await MonSummaryScreen.ShowAsync(_host, _sprites, deck);
+        }
+        finally { _summaryOpen = false; }
     }
 
     /// <summary>Takes the offer back and goes back to the PokeLDN bank to pick another; the trade stays open.</summary>
