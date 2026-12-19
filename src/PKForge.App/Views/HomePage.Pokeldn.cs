@@ -22,6 +22,7 @@ public sealed partial class HomePage
             var options = new[]
             {
                 new PadOption("Start a Trade", IconPath: "trade"),
+                new PadOption("Start a Live Trade", IconPath: "trade", Detail: "Experimental"),
                 new PadOption("PokeLDN Bank", IconPath: "bank"),
                 new PadOption("FireRed/LeafGreen on the Switch", IconPath: "sdcard", Detail: "Back up the Switch's save, edit it here, put it back."),
                 new PadOption("Setup", IconPath: "settings", Detail: SetupSummary()),
@@ -38,10 +39,13 @@ public sealed partial class HomePage
                     if (await StartTradeAsync()) return;
                     break;
                 case 1:
+                    if (await StartLiveTradeAsync()) return;
+                    break;
+                case 2:
                     await OpenPokeldnBankAsync(null);
                     return;
-                case 2: await ShowSwitchSavesAsync(); break;
-                case 3: await ShowPokeldnSetupAsync(); break;
+                case 3: await ShowSwitchSavesAsync(); break;
+                case 4: await ShowPokeldnSetupAsync(); break;
             }
         }
     }
@@ -131,6 +135,33 @@ public sealed partial class HomePage
         }
         await Navigation.PushAsync(PairedBoxPage.ForPokeldnPick(services, view, game));
         _viewModel.Status = $"Pick a Pokémon in the PokeLDN bank and choose Trade it: PKForge then links with {game.Name}.";
+        return true;
+    }
+
+    /// <summary>
+    /// Start a Live Trade (experimental): Sword/Shield over LAN, played by PKForge itself. pokeldn hosts with the Link
+    /// Code, and the PokeLDN bank opens once the Switch links, to offer from as the game would. True when it started.
+    /// </summary>
+    private async Task<bool> StartLiveTradeAsync()
+    {
+        if (await TradeFlow.ExeAsync(_hostGrid) is not { } exe) return false;
+        if (!await PadMenu.ConfirmAsync(_hostGrid, "Start a Live Trade",
+                "Sword/Shield only, over LAN: turn on LAN mode on the Switch (Options, then L, R and the Left Stick together) and keep it on the same network as this PC.",
+                "Continue"))
+            return false;
+        if (await TradeFlow.AskCodeAsync(_hostGrid, global::PKForge.Engine.TradeGames.SwordShield) is not { } code) return false;
+        OnlineTradeSession session;
+        try { session = OnlineTradeSession.Start(exe, PokeldnLink.Lan, code, null); }
+        catch (Exception error) when (error is System.Net.Sockets.SocketException or IOException or ArgumentException or InvalidOperationException)
+        {
+            AppLog.Error("pokeldn", "The live trade could not start", error);
+            await PadMenu.ShowAsync(_hostGrid, "The trade couldn't start", Domain.ErrorText.Plain(error), "OK");
+            return false;
+        }
+        // The PokeLDN bank opens once the Switch has linked: until then there is no one to offer to.
+        if (!await OnlineTradePanel.WaitForSwitchAsync(_hostGrid, session)) return false;
+        await OpenPokeldnBankAsync(session);
+        _viewModel.Status = "Linked: pick a Pokémon in the PokeLDN bank and choose Offer for trade.";
         return true;
     }
 

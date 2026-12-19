@@ -323,7 +323,7 @@ internal static class TradeFlow
     }
 
     /// <summary>The Link Code the Switch searches with (kept for next time): "" for none; null when backed out.</summary>
-    private static async Task<string?> AskCodeAsync(Grid host, TradeGame game)
+    internal static async Task<string?> AskCodeAsync(Grid host, TradeGame game)
     {
         var code = Preferences.Default.Get(LinkCodeKey, "");
         while (true)
