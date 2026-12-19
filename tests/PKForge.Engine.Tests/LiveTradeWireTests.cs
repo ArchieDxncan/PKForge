@@ -41,6 +41,23 @@ public sealed class LiveTradeWireTests
 
     [Theory]
     [MemberData(nameof(Games))]
+    public void A_box_Pokemon_goes_over_with_its_stats_worked_out(string key)
+    {
+        var game = Game(key);
+        var pk = Pikachu(game);
+        var stored = new byte[pk.SIZE_STORED];
+        pk.WriteDecryptedDataStored(stored);
+        var back = LiveTradeWire.FromWire(game, LiveTradeWire.ToWire(game, stored));
+        Assert.NotNull(back);
+        var arrived = EntityFormat.GetFromBytes(back)!;
+        if (game == TradeGames.BrilliantDiamond) return; // BD/SP's console takes the stored record
+        Assert.Equal(pk.Stat_HPMax, arrived.Stat_HPMax);
+        Assert.Equal(pk.Stat_HPMax, arrived.Stat_HPCurrent);
+        Assert.Equal(25, arrived.Stat_Level);
+    }
+
+    [Theory]
+    [MemberData(nameof(Games))]
     public void What_goes_over_is_encrypted_and_reads_back_as_the_same_Pokemon(string key)
     {
         var game = Game(key);

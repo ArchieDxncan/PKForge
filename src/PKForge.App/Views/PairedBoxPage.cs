@@ -88,7 +88,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         var page = new PairedBoxPage(services, new GameSide(game, services.GetRequiredService<ISaveSessionService>(),
             services.GetRequiredService<IMonSummaryService>(), title), saveLive: true);
         page._trade = trade;
-        page._tradePanel = new OnlineTradePanel(page._hostGrid, trade, page.Say, page.RefreshRight, page.TradeEndedAsync);
+        var panel = new OnlineTradePanel(page._hostGrid, trade, page.Say, page.RefreshRight, page.TradeEndedAsync);
+        panel.Changed += () => MainThread.BeginInvokeOnMainThread(() => page._panel?.InvalidateSurface());
+        page._tradePanel = panel;
         return page;
     }
 

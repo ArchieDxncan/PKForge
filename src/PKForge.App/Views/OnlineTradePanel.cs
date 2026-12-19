@@ -482,15 +482,16 @@ internal sealed class OnlineTradePanel
         var record = PKForge.Engine.LiveTradeWire.FromWire(Game, wire) ?? wire;
         _trading = true;
         var sent = _offered;
-        // It evolves as the game evolves a Pokémon arriving in a trade (Haunter into Gengar...), before it is kept.
-        var partner = sent?.Info.Species ?? 0;
-        var receiver = _receiver;
-        var evolved = await Task.Run(() => TradeFlow.EvolveArrival(_engine, record, Game.Format, partner, receiver));
-        if (evolved is not null) record = evolved.Record;
         var arrive = _arrive;
         var got = _theirs;
         try
         {
+            // It evolves as the game evolves a Pokémon arriving in a trade (Haunter into Gengar...), before it is kept.
+            var partner = sent?.Info.Species ?? 0;
+            var receiver = _receiver;
+            var arrived = record;
+            var evolved = await Task.Run(() => TradeFlow.EvolveArrival(_engine, arrived, Game.Format, partner, receiver));
+            if (evolved is not null) record = evolved.Record;
             var said = "Traded.";
             if (arrive is not null)
             {

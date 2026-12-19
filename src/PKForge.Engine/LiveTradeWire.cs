@@ -38,6 +38,8 @@ public static class LiveTradeWire
             entity.WriteEncryptedDataStored(stored);
             return stored;
         }
+        // A box Pokémon carries no battle stats: they are worked out, as a game does putting it in the party.
+        if (!entity.PartyStatsPresent) entity.ResetPartyStats();
         var party = new byte[entity.SIZE_PARTY];
         entity.WriteEncryptedDataParty(party);
         if (game == TradeGames.ScarletViolet) return [.. ScarletPrefix, .. party];
