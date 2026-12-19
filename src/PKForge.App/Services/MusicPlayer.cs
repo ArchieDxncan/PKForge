@@ -54,6 +54,42 @@ public sealed class MusicPlayer : IMusicPlayer, IDisposable
     private const float SteppedBack = 0.25f;
     private float _level = 1;
     private bool _steppedBack;
+    // Set aside (the trade's own music plays): faded to silence and paused, its place kept, then faded back.
+    private float _aside = 1;
+    private bool _setAside, _pausedAside;
+    private int _asideFade;
+
+    /// <summary>Fades the music out and pauses it where it is (<paramref name="aside"/>), or fades it back in from there.</summary>
+    public void SetAside(bool aside)
+    {
+        if (_setAside == aside) return;
+        _setAside = aside;
+        _ = FadeAsideAsync(aside);
+    }
+
+    private async Task FadeAsideAsync(bool aside)
+    {
+        var fade = ++_asideFade;
+        if (!aside && _pausedAside)
+        {
+            _pausedAside = false;
+            if (!_pausedInBackground) _player?.Start();
+        }
+        var from = _aside;
+        var to = aside ? 0f : 1f;
+        for (var step = 1; step <= FadeSteps; step++)
+        {
+            await Task.Delay(FadeStepMs);
+            if (fade != _asideFade) return;
+            _aside = from + (to - from) * step / FadeSteps;
+            if (_player is { } player) Apply(player, _level);
+        }
+        if (aside && _player is { IsPlaying: true } playing)
+        {
+            playing.Pause();
+            _pausedAside = true;
+        }
+    }
 
     /// <summary>Lowers the music under a short sound (an achievement), then brings it back.</summary>
     public void StepBack(bool on)
@@ -67,7 +103,7 @@ public sealed class MusicPlayer : IMusicPlayer, IDisposable
     private void Apply(AudioVoice player, float level)
     {
         _level = level;
-        var gain = level * MusicPlaces.Gain(Volume) * (_steppedBack ? SteppedBack : 1);
+        var gain = level * MusicPlaces.Gain(Volume) * (_steppedBack ? SteppedBack : 1) * _aside;
         player.SetVolume(gain);
     }
 

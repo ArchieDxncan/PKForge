@@ -1,3 +1,4 @@
+using PKForge.Domain;
 using SkiaSharp;
 
 namespace PKForge.Chrome;
@@ -5,8 +6,8 @@ namespace PKForge.Chrome;
 /// <summary>
 /// The trade scene, played when a trade completes, timed with the Switch's own: on the evolution scene's stage
 /// (<see cref="EvolutionScenePaint"/>) the Pokémon sent away stands a moment, flashes and shrinks into its ball, the
-/// ball rocks and shoots up out of the band; along the link the ball travels away, the link runs, and the other ball
-/// travels in; it falls onto the stage, bounces, rocks and opens just as the Switch shows what came over, and the
+/// ball rocks and shoots up out of the band; on two link cables the balls cross, each on its own, fast, slowing as
+/// they pass each other and speeding away again, and the link runs on; the other ball falls in onto the stage, bounces, rocks and opens just as the Switch shows what came over, and the
 /// Pokémon grows out of the light into colour, hops and sparkles while the line says what came. It then stays there,
 /// sparkling, for as long as it is drawn. Drawn in art pixels at 30 frames a second, stepped like a game's effect;
 /// the colours are the theme's, the balls each Pokémon's own (a drawn ball when there is no art).
@@ -30,7 +31,7 @@ public static class TradeScenePaint
     /// link between <c>LinkAt</c> and the fall takes up whatever time is left. <see cref="Length"/> is where the scene
     /// has said its line and settled; past it, it holds, sparkling.
     /// </summary>
-    public sealed record Timing(int FallAt, int OpenAt, int OutFrames, int InFrames)
+    public sealed record Timing(int FallAt, int OpenAt, int CrossFrames)
     {
         public int RestAt => FallAt + RestAfterFall;
         public int ColourAt => OpenAt + ColourAfterOpen;
@@ -45,9 +46,39 @@ public static class TradeScenePaint
         var open = Math.Max(LinkAt + 70 + FallToOpen, (int)Math.Round(openSeconds * EvolutionScenePaint.FramesPerSecond));
         var fall = open - FallToOpen;
         var link = fall - LinkAt;
-        // A third of the link each way, at most four seconds a ball; the link runs on its own between.
-        var travel = Math.Clamp(link * 3 / 10, 24, 120);
-        return new Timing(fall, open, travel, travel);
+        // The balls cross in about two thirds of the link, at most six seconds; the link runs on after.
+        var cross = Math.Clamp(link * 6 / 10, 48, 180);
+        return new Timing(fall, open, cross);
+    }
+
+    /// <summary>When the link's balls start along their cables, in link frames (once the cables have opened).</summary>
+    private const int CrossFrom = 6;
+
+    /// <summary>
+    /// The sounds the scene asks for and the frames they start on: the cry of the Pokémon sent away as it stands,
+    /// the recall, the ball's rocks, the rise, the link, the balls passing, the other ball's fall and bounces, its
+    /// rocks, the ball opening, the cry of what came over as it shows in colour, and its sparkles.
+    /// </summary>
+    public static IReadOnlyList<(int Tick, TradeCue Cue)> Cues(Timing timing)
+    {
+        var pass = LinkAt + CrossFrom + timing.CrossFrames / 2;
+        List<(int, TradeCue)> cues =
+        [
+            (StandAt + 3, TradeCue.SentCry),
+            (ShrinkAt, TradeCue.Recall),
+            (WobbleAt + 2, TradeCue.Rock), (WobbleAt + 10, TradeCue.Rock), (WobbleAt + 18, TradeCue.Rock),
+            (RiseAt, TradeCue.Rise),
+            (LinkAt, TradeCue.Link),
+            // The whoosh is loudest as the balls pass.
+            (pass - 10, TradeCue.Pass),
+            (timing.FallAt, TradeCue.Fall),
+            (timing.FallAt + 10, TradeCue.Land), (timing.FallAt + 14, TradeCue.Land), (timing.FallAt + 17, TradeCue.Land),
+            (timing.RestAt + 2, TradeCue.Rock), (timing.RestAt + 10, TradeCue.Rock), (timing.RestAt + 18, TradeCue.Rock),
+            (timing.OpenAt, TradeCue.Open),
+            (timing.ColourAt + 1, TradeCue.GotCry),
+        ];
+        for (var i = 0; i < 5; i++) cues.Add((timing.ColourAt + 2 + i * 7, TradeCue.Sparkle));
+        return cues;
     }
 
     private static readonly SKSamplingOptions Nearest = new(SKFilterMode.Nearest, SKMipmapMode.None);
@@ -158,19 +189,61 @@ public static class TradeScenePaint
     }
 
     /// <summary>
-    /// The link, <paramref name="t"/> frames in: a lane opens across the band with its light running; the ball sent away
-    /// travels along it and out of the far end, the lane runs on its own with lights passing, and the other ball travels
-    /// in from that end to the middle, where it goes up in a burst to fall onto the stage.
+    /// The link, <paramref name="t"/> frames in: two cables open across the band with their light running; the ball sent
+    /// away comes in along the upper one from the left, the other ball along the lower one from the right, fast, slowing
+    /// as they pass each other in the middle and speeding away out of the far ends; then the link runs on with lights
+    /// passing until the cables close, and the other ball falls onto the stage from above.
     /// </summary>
     private static void Link(SKCanvas c, int width, SKRectI band, int t, Timing timing, SKImage? sentBall, SKImage? gotBall,
         EvolutionScenePaint.Palette p, SKPaint dot)
     {
-        var y = band.MidY;
-        var mid = width / 2f;
+        var upper = band.MidY - 9;
+        var lower = band.MidY + 9;
         var closing = timing.LinkFrames - t;
         Stream(c, width, band, t, Math.Min(t, closing), p, dot);
-        // The lane opens from the middle out over a few frames, and closes the same way.
+        // The cables open from the middle out over a few frames, and close the same way.
         var half = Math.Min(width / 2, Math.Min(t + 1, Math.Max(0, closing)) * width / 8);
+        Cable(c, width, upper, half, t, 1, p, dot);
+        Cable(c, width, lower, half, t, -1, p, dot);
+
+        var u = (t - CrossFrom) / (float)timing.CrossFrames;
+        if (u is >= 0 and < 1)
+        {
+            var along = Crossing(u);
+            var sentX = -16 + (width + 32) * along;
+            var gotX = width + 16 - (width + 32) * along;
+            Glow(c, sentX, upper, -1, p, dot);
+            Ball(c, sentBall, sentX, upper, p, dot);
+            Glow(c, gotX, lower, 1, p, dot);
+            Ball(c, gotBall, gotX, lower, p, dot);
+            return;
+        }
+        if (u < 0 || half < width / 2) return;
+        // After: lights pass along the cables, each its own way, as the trade goes over.
+        for (var i = 0; i < 3; i++)
+        {
+            var phase = (t * 3 + i * 47) % (width + 64) - 32;
+            if (i % 2 == 0) Glow(c, phase, upper, -1, p, dot);
+            else Glow(c, width - phase, lower, 1, p, dot);
+        }
+    }
+
+    /// <summary>
+    /// How far along its cable a ball is at <paramref name="u"/> (0 to 1) of the crossing: fast from the end, slowing
+    /// to a quarter of its pace as the two pass in the middle, then fast away again.
+    /// </summary>
+    public static float Crossing(float u)
+    {
+        const float slowest = 0.22f;
+        var d = Math.Clamp(u, 0f, 1f) - 0.5f;
+        return 0.5f + slowest * d + 4f * (1f - slowest) * d * d * d;
+    }
+
+    /// <summary>One link cable across the band at <paramref name="y"/>, <paramref name="half"/> either side of the
+    /// middle, its dashes running <paramref name="way"/> (1: to the right).</summary>
+    private static void Cable(SKCanvas c, int width, int y, int half, int t, int way, EvolutionScenePaint.Palette p, SKPaint dot)
+    {
+        if (half <= 0) return;
         dot.Color = p.Void;
         c.DrawRect(width / 2 - half, y - 4, half * 2, 9, dot);
         dot.Color = p.Grid;
@@ -178,49 +251,12 @@ public static class TradeScenePaint
         dot.Color = p.Blue;
         c.DrawRect(width / 2 - half, y - 3, half * 2, 1, dot);
         c.DrawRect(width / 2 - half, y + 3, half * 2, 1, dot);
-        // Dashes running both ways along it.
+        dot.Color = p.Cyan;
         for (var x = -16; x < width + 16; x += 16)
         {
-            var right = x + t * 4 % 16;
-            var left = x - t * 4 % 16 + 8;
-            dot.Color = p.Cyan;
-            if (Math.Abs(right - width / 2) < half) c.DrawRect(right, y - 2, 4, 1, dot);
-            if (Math.Abs(left - width / 2) < half) c.DrawRect(left, y + 2, 4, 1, dot);
+            var dash = x + way * (t * 4 % 16);
+            if (Math.Abs(dash - width / 2) < half) c.DrawRect(dash, y, 4, 1, dot);
         }
-        if (t < 4) return;
-
-        var outEnd = 4 + timing.OutFrames;
-        var inStart = timing.LinkFrames - 8 - timing.InFrames;
-        if (t < outEnd)
-        {
-            // Away: from the middle, easing in, out of the right-hand end.
-            var along = (t - 4) / (float)timing.OutFrames;
-            var x = mid + (mid + 16) * along * along;
-            Glow(c, x, y, -1, p, dot);
-            Ball(c, sentBall, x, y, p, dot);
-            return;
-        }
-        if (t < inStart)
-        {
-            // Between: lights pass along the lane, both ways, as the trade goes over.
-            for (var i = 0; i < 3; i++)
-            {
-                var phase = (t * 3 + i * 47) % (width + 64) - 32;
-                Glow(c, i % 2 == 0 ? phase : width - phase, y, i % 2 == 0 ? -1 : 1, p, dot);
-            }
-            return;
-        }
-        if (t < timing.LinkFrames - 8)
-        {
-            // In: from the right-hand end to the middle, slowing to a stop.
-            var along = (t - inStart) / (float)timing.InFrames;
-            var x = mid + (mid + 16) * (1 - along) * (1 - along);
-            Glow(c, x, y, 1, p, dot);
-            Ball(c, gotBall, x, y, p, dot);
-            return;
-        }
-        // At the middle it goes up in a burst, to fall onto the stage.
-        Burst(c, (int)mid, y, t - (timing.LinkFrames - 8), 12, p, dot);
     }
 
     /// <summary>

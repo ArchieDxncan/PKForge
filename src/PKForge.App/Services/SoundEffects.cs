@@ -58,6 +58,18 @@ public static class SoundEffects
         null;
 #endif
 
+    /// <summary>Plays a prepared WAV at <paramref name="path"/> (the trade scene's own sounds), when sound effects are on.</summary>
+    public static void PlayFile(string path)
+    {
+        if (!On || Volume == 0) return;
+        try { Player?.Play(path, Volume / 100f); }
+        catch (Exception error)
+        {
+            // A sound must never break what it accompanies.
+            AppLog.Warn("sfx", $"{Path.GetFileName(path)} did not play: {error.Message}");
+        }
+    }
+
     /// <summary>Plays <paramref name="cue"/>'s sound, when sound effects are on and the pack has one.
     /// The same sound asked for again within a few milliseconds (one press seen twice) plays once.</summary>
     public static void Play(SoundCue cue)

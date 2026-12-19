@@ -12,7 +12,8 @@ namespace PKForge.App.Views;
 /// The trade scene (<see cref="TradeScenePaint"/>) over the trade screen once a trade completes: what was sent goes
 /// into its ball and away down the link, and what came over arrives in its own ball and comes out as the Switch shows
 /// it. It then stays on what came over, sparkling, until a button is pressed or the trade session ends; a press
-/// before then goes straight there. With Animations Off it does not play.
+/// before then goes straight there. The two Pokémon cry and the scene's sounds play as it goes (<see cref="TradeSound"/>),
+/// over the trade's music (<see cref="TradeMusic"/>). With Animations Off it does not play.
 /// </summary>
 internal static class TradeOverlay
 {
@@ -22,14 +23,16 @@ internal static class TradeOverlay
     /// <summary>Plays the scene over <paramref name="host"/>, its ball opening at <paramref name="opensAtUtc"/> (when the
     /// Switch shows what came over) and staying on what came over until a press or <paramref name="holdUntil"/> (null: it ends on its own); completes
     /// when it ends, or at once when it does not play.</summary>
-    public static Task PlayAsync(Grid host, Side sent, Side got, string line, ISpriteService sprites, DateTime opensAtUtc, Task? holdUntil)
+    public static async Task PlayAsync(Grid host, Side sent, Side got, string line, ISpriteService sprites, DateTime opensAtUtc, Task? holdUntil)
     {
         if (!MotionSetting.Any)
         {
             AppLog.Info("trade", "No trade scene: Animations is Off.");
-            return Task.CompletedTask;
+            return;
         }
-        return StageOverlay.PlayAsync(host, () => MakeAsync(host, sent, got, line, sprites, opensAtUtc, holdUntil));
+        var music = TradeMusic.Begin();
+        try { await StageOverlay.PlayAsync(host, () => MakeAsync(host, sent, got, line, sprites, opensAtUtc, holdUntil)); }
+        finally { music.End(); }
     }
 
     private static async Task<StageOverlay.Scene?> MakeAsync(Grid host, Side sent, Side got, string line, ISpriteService sprites,
@@ -44,14 +47,22 @@ internal static class TradeOverlay
         }
         var sentBall = await BallAsync(sprites, sent);
         var gotBall = await BallAsync(sprites, got);
+        await TradeSound.WarmAsync();
         // Made off the UI thread: building them reads every pixel, and the screen froze while it did.
         var from = await Task.Run(() => new EvolutionMon(sentFront));
         var into = await Task.Run(() => new EvolutionMon(gotFront));
         // Timed from now, when it starts: its ball opens as the Switch shows what came over.
         var timing = TradeScenePaint.TimedFor((opensAtUtc - DateTime.UtcNow).TotalSeconds);
-        SoundEffects.Play(SoundCue.Transfer);
+        // Its sounds, each once as the scene reaches it (one well behind, after a stall, is left out).
+        var cues = TradeScenePaint.Cues(timing).OrderBy(cue => cue.Tick).ToArray();
+        var next = 0;
         return new StageOverlay.Scene(timing.Length, EvolutionScenePaint.ScaleFor,
-            (c, width, height, tick, dot) => TradeScenePaint.Draw(c, width, height, timing, from, sentBall, into, gotBall, line.Length, tick, dot),
+            (c, width, height, tick, dot) =>
+            {
+                for (; next < cues.Length && cues[next].Tick <= tick; next++)
+                    if (tick - cues[next].Tick < 6) TradeSound.Play(cues[next].Cue, sent.Entry.Info, got.Entry.Info);
+                return TradeScenePaint.Draw(c, width, height, timing, from, sentBall, into, gotBall, line.Length, tick, dot);
+            },
             line, null,
             () =>
             {
