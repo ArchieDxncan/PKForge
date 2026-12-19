@@ -92,4 +92,14 @@ public sealed class PokeldnGamesTests
         Assert.Throws<ArgumentException>(() => PokeldnGames.Arguments("swsh", PokeldnRole.Host, ["a"], "rx", "s", "k"));
         Assert.Throws<ArgumentException>(() => PokeldnGames.Arguments("pla", PokeldnRole.Host, ["a"], "rx", "s", ""));
     }
+
+    [Fact]
+    public void A_live_trade_can_keep_a_capture()
+    {
+        var args = PokeldnGames.OnlineHost("sv", "got", "shown", "prod.keys", "12345678", "room", "capture.jsonl");
+        var at = args.ToList().IndexOf("--capture");
+        Assert.True(at > 0);
+        Assert.Equal("capture.jsonl", args[at + 1]);
+        Assert.DoesNotContain("--capture", PokeldnGames.OnlineHost("sv", "got", "shown", "prod.keys", "12345678", "room"));
+    }
 }

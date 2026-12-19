@@ -92,7 +92,7 @@ public sealed class OnlineTradeSession : IAsyncDisposable
         Directory.CreateDirectory(folder);
         var args = swordShield
             ? PokeldnTrade.OnlineHost(link, linkCode, session.RoomCode, Path.Combine(folder, "received.pk8"), keys)
-            : PokeldnGames.OnlineHost(game.Key, folder, Path.Combine(folder, "shown"), keys!, linkCode, session.RoomCode);
+            : PokeldnGames.OnlineHost(game.Key, folder, Path.Combine(folder, "shown"), keys!, linkCode, session.RoomCode, AppLog.NewCapture(game.Key));
         // pokeldn's online partner finds PKForge's only through this PC's relay (pokeldn/online/relays.py).
         var environment = new Dictionary<string, string> { ["POKELDN_RELAYS"] = session._relay.Url };
         session._pokeldn = Pokeldn.RunAsync(exe, args, session.OnLine, session._stop.Token,

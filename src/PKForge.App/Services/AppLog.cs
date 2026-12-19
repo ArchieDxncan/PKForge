@@ -90,6 +90,25 @@ public static class AppLog
     }
 
     /// <summary>
+    /// Where pokeldn writes this live trade's capture (every message to and from the Switch): in the logs folder, so a log
+    /// export carries it; only the newest two are kept.
+    /// </summary>
+    public static string NewCapture(string game)
+    {
+        Directory.CreateDirectory(Folder);
+        try
+        {
+            foreach (var old in Directory.EnumerateFiles(Folder, "pokeldn-capture-*.jsonl").Order().SkipLast(1))
+                File.Delete(old);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Warn("pokeldn", $"An old capture could not be removed: {error.Message}");
+        }
+        return Path.Combine(Folder, $"pokeldn-capture-{DateTime.Now:yyyyMMdd-HHmmss}-{game}.jsonl");
+    }
+
+    /// <summary>
     /// Packs the logs, crash reports, device details and the given extra texts (the scan
     /// report) into one zip in the cache folder, ready for the share sheet.
     /// </summary>
@@ -103,7 +122,19 @@ public static class AppLog
             if (Directory.Exists(Folder))
             {
                 foreach (var file in Directory.EnumerateFiles(Folder).Where(f => !f.EndsWith(".seen", StringComparison.Ordinal)))
-                    zip.CreateEntryFromFile(file, Path.GetFileName(file), CompressionLevel.Optimal);
+                {
+                    // A capture pokeldn is still writing is read as it stands.
+                    try
+                    {
+                        using var source = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                        using var entry = zip.CreateEntry(Path.GetFileName(file), CompressionLevel.Optimal).Open();
+                        source.CopyTo(entry);
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        AddText(zip, Path.GetFileName(file) + ".unreadable.txt", error.Message);
+                    }
+                }
             }
             foreach (var (name, text) in extras)
                 AddText(zip, name, text);

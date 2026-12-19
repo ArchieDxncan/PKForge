@@ -48,12 +48,16 @@ public static class PokeldnGames
     /// A live trade (Start a Live Trade): pokeldn hosts <paramref name="game"/> (Brilliant Diamond/Shining Pearl, Legends
     /// Arceus, Scarlet/Violet or Legends Z-A) with <c>--online</c>, so what it offers the Switch is what PKForge sends
     /// through the relay, in the online room <paramref name="room"/> only they share (pokeldn docs/online.md, In a launcher).
+    /// With <paramref name="capture"/>, pokeldn writes every message to and from the Switch there, one JSON line each.
     /// </summary>
-    public static IReadOnlyList<string> OnlineHost(string game, string received, string shown, string keys, string code, string room)
+    public static IReadOnlyList<string> OnlineHost(string game, string received, string shown, string keys, string code, string room,
+        string? capture = null)
     {
         if (game is not ("bdsp" or "pla" or "sv" or "za")) throw new ArgumentException($"PKForge doesn't play live trades with '{game}'.", nameof(game));
         ArgumentException.ThrowIfNullOrWhiteSpace(room);
-        return Arguments(game, PokeldnRole.Host, [], received, shown, keys, code, null, room);
+        var args = Arguments(game, PokeldnRole.Host, [], received, shown, keys, code, null, room);
+        if (capture is not null) args.AddRange(["--capture", capture]);
+        return args;
     }
 
     private static List<string> Arguments(string game, PokeldnRole role, IReadOnlyList<string> offers, string received,
