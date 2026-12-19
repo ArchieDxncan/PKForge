@@ -116,7 +116,8 @@ public static class EvolutionScenePaint
     private const int ChargeAt = 4;
     private const int FlickerAt = 16;
     private const int FlashAt = 52;
-    private const int RevealAt = 58;
+    /// <summary>The frame the evolved Pokémon appears on, with the evolution sound's chime.</summary>
+    public const int RevealAt = 58;
     private const int BaseRadius = 46;
     private const int LettersPerFrame = 3;
     // How long each look holds while the two silhouettes trade places: slow, then fast.

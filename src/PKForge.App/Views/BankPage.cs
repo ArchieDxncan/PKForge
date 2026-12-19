@@ -1907,8 +1907,8 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             RepaintGrid();
         }
         _boxViewModel.Status = outcome.Message;
-        // Stored: with Animations on Full the evolution scene says it; otherwise the box does.
-        if (outcome.Success && MotionSetting.Decorative)
+        // Stored: the evolution scene says it (on Full and Reduced); with Animations Off the box does.
+        if (outcome.Success && MotionSetting.Any)
         {
             await EvolutionOverlay.PlayAsync(_hostGrid, choice, _sprites);
             return;

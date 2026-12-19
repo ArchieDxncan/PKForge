@@ -9,8 +9,8 @@ namespace PKForge.App.Views;
 /// The evolution scene (<see cref="EvolutionScenePaint"/>) played over a page once an evolution
 /// has been written: the silhouettes trade places, the stage flashes, the new Pokémon appears
 /// in colour and the line says what happened. It lasts three seconds, five with its sound
-/// (<see cref="GameSound.Evolution"/>), which stops with it. With the Animations setting not on
-/// Full the caller says it in words.
+/// (<see cref="GameSound.Evolution"/>), which stops with it. It plays on Full and Reduced; with
+/// Animations Off the caller says it in words.
 /// </summary>
 internal static class EvolutionOverlay
 {

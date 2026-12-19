@@ -3905,8 +3905,8 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         var ok = await _viewModel.RunMutationAsync(s => service.Evolve(s, box, slot, choice.Request), slot,
             changeDescription: "Evolve", action: SaveAction.EditMon);
         _canvas.InvalidateSurface();
-        // Written: with Animations on Full the evolution scene says it; otherwise the box does.
-        if (ok && MotionSetting.Decorative)
+        // Written: the evolution scene says it (on Full and Reduced); with Animations Off the box does.
+        if (ok && MotionSetting.Any)
         {
             await EvolutionOverlay.PlayAsync(_hostGrid, choice, _sprites);
             return;

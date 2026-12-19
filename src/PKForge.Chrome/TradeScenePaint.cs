@@ -75,7 +75,8 @@ public static class TradeScenePaint
             (timing.FallAt + 10, TradeCue.Land), (timing.FallAt + 14, TradeCue.Land), (timing.FallAt + 17, TradeCue.Land),
             (timing.RestAt + 2, TradeCue.Rock), (timing.RestAt + 10, TradeCue.Rock), (timing.RestAt + 18, TradeCue.Rock),
             (timing.OpenAt, TradeCue.Open),
-            (timing.ColourAt + 1, TradeCue.GotCry),
+            // Just after the evolution music's chime, which rings as it shows in colour.
+            (timing.ColourAt + 18, TradeCue.GotCry),
         ];
         for (var i = 0; i < 5; i++) cues.Add((timing.ColourAt + 2 + i * 7, TradeCue.Sparkle));
         return cues;

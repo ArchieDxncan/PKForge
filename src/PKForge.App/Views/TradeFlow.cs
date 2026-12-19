@@ -134,11 +134,11 @@ internal static class TradeFlow
         }
     }
 
-    /// <summary>The evolution scene for what evolved on arriving (in words with Animations not on Full).</summary>
+    /// <summary>The evolution scene for what evolved on arriving (in words with Animations Off).</summary>
     internal static async Task PlayEvolutionAsync(Grid host, TradeEvolved evolved)
     {
         var choice = new EvolutionChoice(new EvolutionRequest(evolved.Option.Id), evolved.Plan, evolved.Option);
-        if (MotionSetting.Decorative && IPlatformApplication.Current?.Services.GetService<ISpriteService>() is { } sprites)
+        if (MotionSetting.Any && IPlatformApplication.Current?.Services.GetService<ISpriteService>() is { } sprites)
             await EvolutionOverlay.PlayAsync(host, choice, sprites);
         else
             await PadMenu.ShowAsync(host, "Congratulations!", evolved.Message, "OK");
