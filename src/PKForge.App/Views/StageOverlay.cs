@@ -45,6 +45,9 @@ internal sealed class StageOverlay
         /// </summary>
         public Task? HoldUntil { get; init; }
 
+        /// <summary>Painted behind the scene's art, so nothing behind it shows through (the trade's); none leaves it clear.</summary>
+        public SKColor? Backdrop { get; init; }
+
         /// <summary>Every frame since it started, the wait included (the tick stands still on <see cref="HoldAt"/>).</summary>
         public int Beat { get; set; }
     }
@@ -200,7 +203,7 @@ internal sealed class StageOverlay
     private void PaintFrame(SKPaintSurfaceEventArgs args)
     {
         var canvas = args.Surface.Canvas;
-        canvas.Clear(SKColors.Transparent);
+        canvas.Clear(_scene.Backdrop ?? SKColors.Transparent);
         if (_done) return;
         _scene.Beat = Beat;
         var tick = _waiting ? Math.Min(_scene.Beat, _scene.HoldAt) : _scene.Beat - _waited;

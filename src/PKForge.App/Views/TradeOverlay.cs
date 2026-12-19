@@ -1,8 +1,10 @@
 using PKForge.App.Services;
+using PKForge.App.Theme;
 using PKForge.Chrome;
 using PKForge.Domain;
 using PKForge.Engine;
 using SkiaSharp;
+using SkiaSharp.Views.Maui;
 
 namespace PKForge.App.Views;
 
@@ -57,7 +59,7 @@ internal static class TradeOverlay
                 into.Dispose();
                 sentBall?.Dispose();
                 gotBall?.Dispose();
-            }) { HoldUntil = holdUntil };
+            }) { HoldUntil = holdUntil, Backdrop = UiTokens.ScrimSolid.ToSKColor() };
     }
 
     /// <summary>The summary screen's sprite, as the evolution scene takes it; when neither it nor the box sprite is
