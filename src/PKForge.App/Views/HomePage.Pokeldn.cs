@@ -173,7 +173,7 @@ public sealed partial class HomePage
         if (await LatestPokeldnAsync() is not { } release) return;
         var size = release.Bytes > 0 ? $", {release.Bytes >> 20} MB" : "";
         if (!await PadMenu.ConfirmAsync(_hostGrid, "Download pokeldn?",
-                $"pokeldn is a free program by Decryptu that trades with Switch games. PKForge downloads its Windows release ({release.Version}{size}) from GitHub and keeps it in its own folder.",
+                $"pokeldn is a free program by Decryptu that trades with Switch games. PKForge downloads its own Windows build ({release.Version}{size}) from GitHub and keeps it in its own folder.",
                 "Download"))
             return;
         await InstallPokeldnAsync(release);
@@ -227,7 +227,7 @@ public sealed partial class HomePage
 
     private async Task InstallPokeldnAsync(Pokeldn.Release release)
     {
-        var overlay = LoadingOverlay.Show(_hostGrid, $"pokeldn {release.Version}", "From github.com/Decryptu/pokeldn");
+        var overlay = LoadingOverlay.Show(_hostGrid, $"pokeldn {release.Version}", "From github.com/ArchieDxncan/pokeldn");
         try
         {
             await Task.Run(() => Pokeldn.InstallAsync(release, overlay.Report, overlay.Cancellation.Token));

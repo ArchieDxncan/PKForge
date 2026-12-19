@@ -8,14 +8,16 @@ namespace PKForge.App.Services;
 
 /// <summary>
 /// pokeldn (github.com/Decryptu/pokeldn), a separate program that trades with Switch games over local wireless
-/// or, for Sword/Shield, over the game's LAN mode. PKForge downloads its own copy from Settings (pokeldn's GitHub releases) and runs it as a child process, as
+/// or, for Sword/Shield, over the game's LAN mode. PKForge downloads its own copy from Settings and runs it as a child process, as
 /// pokeldn's app runs its own sessions (<c>pokeldn.exe --run bin/….py</c>), and copies none of its code
-/// (it is AGPL-3.0; PKForge is GPL-3.0). Windows only.
+/// (it is AGPL-3.0; PKForge is GPL-3.0). Windows only. The copy comes from PKForge's fork (github.com/ArchieDxncan/pokeldn),
+/// built by its PKForge release workflow: upstream with the fixes PKForge's live trades need, e.g. a Scarlet/Violet trade
+/// whose offer changed.
 /// </summary>
 public static class Pokeldn
 {
     public const string FileName = "pokeldn.exe";
-    private const string Repository = "Decryptu/pokeldn";
+    private const string Repository = "ArchieDxncan/pokeldn";
     private const string LatestUrl = $"https://api.github.com/repos/{Repository}/releases/latest";
     private const string AssetName = "pokeldn-windows-x64.zip";
     private const string VersionFile = "pkforge-version.txt";
