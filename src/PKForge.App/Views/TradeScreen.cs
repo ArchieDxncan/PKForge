@@ -74,7 +74,8 @@ internal sealed class TradeScreen
         _sprites = sprites;
         _steps = steps;
         _offers = [.. offers.Select(o => _bank.Put(o))];
-        _leftPanel = new TradeCard(sprites, () => MainThread.BeginInvokeOnMainThread(_left.InvalidateSurface));
+        // Your offer faces right, toward the other's, as the games' trade screens have them.
+        _leftPanel = new TradeCard(sprites, () => MainThread.BeginInvokeOnMainThread(_left.InvalidateSurface)) { FacesRight = true };
         _rightPanel = new TradeCard(sprites, () => MainThread.BeginInvokeOnMainThread(_right.InvalidateSurface));
         _left.PaintSurface += PaintGuard.Wrap("TradeScreen.Left", (_, e) => _leftPanel.Paint(e.Surface.Canvas, e.Info, Offer ?? _nowYours, _bank, "Nothing left to offer."));
         _right.PaintSurface += PaintGuard.Wrap("TradeScreen.Right", (_, e) => _rightPanel.Paint(e.Surface.Canvas, e.Info, _shown ?? _nowTheirs, _bank,

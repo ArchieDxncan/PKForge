@@ -81,10 +81,11 @@ internal sealed class OnlineTradePanel
         _sprites = services.GetRequiredService<ISpriteService>();
         _engine = services.GetRequiredService<ISaveEngine>();
         _legality = services.GetRequiredService<ILegalityService>();
-        _leftPanel = new TradeCard(_sprites, () => MainThread.BeginInvokeOnMainThread(_left.InvalidateSurface));
+        // Your offer faces right, toward the other's, as the games' trade screens have them.
+        _leftPanel = new TradeCard(_sprites, () => MainThread.BeginInvokeOnMainThread(_left.InvalidateSurface)) { FacesRight = true };
         _rightPanel = new TradeCard(_sprites, () => MainThread.BeginInvokeOnMainThread(_right.InvalidateSurface));
         _theirsCard = new TradeCard(_sprites, Repaint);
-        _selectedCard = new TradeCard(_sprites, Repaint);
+        _selectedCard = new TradeCard(_sprites, Repaint) { FacesRight = true };
         BuildViews();
         session.Changed += () => MainThread.BeginInvokeOnMainThread(Update);
         session.Traded += record => MainThread.BeginInvokeOnMainThread(() => _ = TradedAsync(record));

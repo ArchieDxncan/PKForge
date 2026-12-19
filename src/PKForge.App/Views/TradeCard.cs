@@ -12,6 +12,9 @@ namespace PKForge.App.Views;
 /// </summary>
 internal sealed class TradeCard(ISpriteService sprites, Action invalidate)
 {
+    /// <summary>The sprite turned to face right (the sprites face left as drawn): your side, facing the other.</summary>
+    public bool FacesRight { get; init; }
+
     private Guid _otFor;
     private string? _ot;
     // Its gender as the record has it (0 male, 1 female, else none), read with the trainer.
@@ -70,8 +73,19 @@ internal sealed class TradeCard(ISpriteService sprites, Action invalidate)
         var drawn = k == 0 ? new SKSize(side, side) : new SKSize(source.Width * k, source.Height * k);
         var left = room.MidX - (drawn.Width + between + textWidth) / 2;
         if (sprite is not null && k > 0)
+        {
+            var target = SKRect.Create(left, room.MidY - drawn.Height / 2, drawn.Width, drawn.Height);
+            canvas.Save();
+            if (FacesRight)
+            {
+                canvas.Translate(target.MidX, 0);
+                canvas.Scale(-1, 1);
+                canvas.Translate(-target.MidX, 0);
+            }
             canvas.DrawImage(SpriteImages.Of(sprite), SKRect.Create(source.Left, source.Top, source.Width, source.Height),
-                SKRect.Create(left, room.MidY - drawn.Height / 2, drawn.Width, drawn.Height), new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None), null);
+                target, new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None), null);
+            canvas.Restore();
+        }
 
         var x = left + drawn.Width + between;
         var gap = SummaryInk.Leading(text);
