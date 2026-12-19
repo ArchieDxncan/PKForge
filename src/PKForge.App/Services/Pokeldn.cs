@@ -257,6 +257,8 @@ public static class Pokeldn
         // legal Pokémon and leaves the HOME tracker empty, as pokeldn does by default.
         start.Environment["PYTHONUNBUFFERED"] = "1";
         start.Environment["POKELDN_MANAGED_RUN"] = "1";
+        // PKForge's pokeldn says what happens as JSON lines too (PokeldnTrade.Read); an older one ignores this.
+        start.Environment["POKELDN_EVENTS"] = "1";
         start.Environment["POKELDN_HOME_TRACKER"] = "empty";
         start.Environment["POKELDN_ALLOW_ILLEGAL"] = "0";
         // The radio for local wireless (pokeldn/ldn/radios.py): "ldnd:" is the USB Wi-Fi adapter through ldnd's

@@ -174,6 +174,29 @@ public static class PokeldnTrade
         catch (System.Text.Json.JsonException) { return null; }
     }
 
+    private const string EventPrefix = "[event] ";
+
+    /// <summary>The status an event line's JSON gives: the Switch joining or leaving, or a trade completing.</summary>
+    private static PokeldnStatus? Event(string json)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object || !root.TryGetProperty("event", out var kind)) return null;
+            return kind.GetString() switch
+            {
+                "joined" => new(PokeldnStage.Connected, "Your Switch joined. Pick a Pokémon on the trade screen."),
+                "left" => new(PokeldnStage.Waiting, SwitchLeft),
+                "done" when root.TryGetProperty("kind", out var what) && what.GetString() == "trade"
+                    && root.TryGetProperty("count", out var count) && count.TryGetInt32(out var n)
+                    => new(PokeldnStage.Traded, $"Trade {n} done.", n),
+                _ => null,
+            };
+        }
+        catch (Exception error) when (error is System.Text.Json.JsonException or InvalidOperationException) { return null; }
+    }
+
     /// <summary>What <see cref="Read"/> says when the Switch has left a host's session.</summary>
     public const string SwitchLeft = "Your Switch left. Waiting for it to join again…";
 
@@ -182,6 +205,10 @@ public static class PokeldnTrade
     {
         var text = line.Trim();
         if (text.Length == 0) return null;
+
+        // PKForge's pokeldn (github.com/ArchieDxncan/pokeldn) says the same things as one JSON line each with
+        // POKELDN_EVENTS=1 (pokeldn/events.py); the log lines below stay for a pokeldn without them.
+        if (text.StartsWith(EventPrefix, StringComparison.Ordinal)) return Event(text[EventPrefix.Length..]);
 
         // The host (bin/swsh_host.py).
         if (text.StartsWith("[sw] up at ", StringComparison.Ordinal))

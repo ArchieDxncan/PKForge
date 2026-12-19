@@ -225,4 +225,17 @@ public sealed class PokeldnOnlineHostTests
     [InlineData("[sw] 192.168.1.5 seated at LDN node 1 ('Archie')", "Archie")]
     public void The_Switchs_name_is_read_from_pythons_bytes(string line, string name) =>
         Assert.Equal(name, PokeldnTrade.Read(line)?.Trainer);
+
+    [Fact]
+    public void It_reads_pokeldns_event_lines()
+    {
+        Assert.Equal(PokeldnStage.Connected, PokeldnTrade.Read("[event] {\"event\": \"joined\", \"game\": \"sv\", \"ip\": \"169.254.6.2\"}")?.Stage);
+        var left = PokeldnTrade.Read("[event] {\"event\": \"left\", \"game\": \"pla\"}");
+        Assert.Equal((PokeldnStage.Waiting, PokeldnTrade.SwitchLeft), (left?.Stage, left?.Text));
+        var done = PokeldnTrade.Read("[event] {\"event\": \"done\", \"kind\": \"trade\", \"count\": 2}");
+        Assert.Equal((PokeldnStage.Traded, (int?)2), (done?.Stage, done?.Trade));
+        Assert.Null(PokeldnTrade.Read("[event] {\"event\": \"confirm\", \"game\": \"sv\", \"round\": 1}"));
+        Assert.Null(PokeldnTrade.Read("[event] {\"event\": \"done\", \"kind\": \"raid\", \"count\": 1}"));
+        Assert.Null(PokeldnTrade.Read("[event] not json"));
+    }
 }
