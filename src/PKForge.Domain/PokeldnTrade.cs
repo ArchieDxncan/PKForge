@@ -161,6 +161,9 @@ public static class PokeldnTrade
         return Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(path)}-{n}{Path.GetExtension(path)}");
     }
 
+    /// <summary>What <see cref="Read"/> says when the Switch has left a host's session.</summary>
+    public const string SwitchLeft = "Your Switch left. Waiting for it to join again…";
+
     /// <summary>What a pokeldn log line says, or null for the many lines that only matter to a log.</summary>
     public static PokeldnStatus? Read(string line)
     {
@@ -188,7 +191,12 @@ public static class PokeldnTrade
 
         // The other games' hosts: the console joining and leaving (bin/bdsp_host.py, pla_host.py, sv_host.py, za_host.py).
         const string joined = "Your Switch joined. Pick a Pokémon on the trade screen.";
-        const string left = "Your Switch left. Waiting for it to join again…";
+        const string left = SwitchLeft;
+        // Sword/Shield and Legends Arceus say so as they close after a trade; Arceus also as it lets a console go.
+        if (text.StartsWith("[sw] the console left after the trade", StringComparison.Ordinal)
+            || text.StartsWith("[pla] the console left after the trade", StringComparison.Ordinal)
+            || (text.StartsWith("[pla] -> ", StringComparison.Ordinal) && text.Contains("the console is leaving", StringComparison.Ordinal)))
+            return new(PokeldnStage.Waiting, left);
         if (text.StartsWith("[bh] ", StringComparison.Ordinal) && text.Contains("*** CONSOLE ASSOCIATED ***", StringComparison.Ordinal))
             return new(PokeldnStage.Connected, joined);
         if (text.StartsWith("[bh] ", StringComparison.Ordinal) && text.Contains(" the console left its seat", StringComparison.Ordinal))

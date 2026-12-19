@@ -1090,7 +1090,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         var bank = _services.GetRequiredService<IBankService>();
         var save = Game;
         _tradePanel!.Offer(export.Data, info, Game.ConnectedName,
-            got => TradeFlow.IntoSaveSlotAsync(save, bank, engine, game, box, slot, nickname, got, game.Format));
+            got => TradeFlow.IntoSaveSlotAsync(save, bank, engine, game, box, slot, nickname, got, game.Format), TradeFlow.Receiver(session));
     }
 
     /// <summary>Game → Bank (<paramref name="source"/> in grid slots): the Bank holds the copies

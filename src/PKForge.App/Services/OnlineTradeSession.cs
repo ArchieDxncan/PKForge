@@ -118,7 +118,9 @@ public sealed class OnlineTradeSession : IAsyncDisposable
             return;
         }
         AppLog.Info("pokeldn", $"The trade session's pokeldn ended with {exit}");
-        Ended ??= _stop.IsCancellationRequested ? "The trade ended." : exit == 0 ? "pokeldn closed the trade." : $"pokeldn stopped (exit {exit}).";
+        Ended ??= _stop.IsCancellationRequested ? "The trade ended."
+            : Status?.Text == PokeldnTrade.SwitchLeft ? $"{(Trainer is { Length: > 0 } name ? name : "Your Switch")} left, so the trade ended."
+            : exit == 0 ? "pokeldn closed the trade." : $"pokeldn stopped (exit {exit}).";
         Partner.Close("pokeldn ended");
         Changed?.Invoke();
     }

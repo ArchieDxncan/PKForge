@@ -69,9 +69,9 @@ internal static class TradeFlow
     /// returning the status line. Returns the status line, or null when nothing was tried.
     /// </summary>
     public static Task<string?> FromSaveAsync(Grid host, IBankService bank, string nickname, string source, byte[] data, string? format,
-        TradeGame game, bool? leafGreen, Func<byte[], string, Task<string>> settle) =>
+        TradeGame game, bool? leafGreen, Func<byte[], string, Task<string>> settle, string? receiver = null) =>
         RunAsync(host, bank, [new Outgoing(nickname, source, () => (data, format), _ => (data, format, null))], fromTransfer: null, [game],
-            preset: game, presetLeafGreen: leafGreen, toSave: async received =>
+            preset: game, presetLeafGreen: leafGreen, receiver: receiver, toSave: async received =>
             {
                 var files = ReceivedFiles(received);
                 if (files.Count == 0) return $"Traded {nickname}, but what came over could not be found: anything there is in {received}.";
@@ -102,7 +102,46 @@ internal static class TradeFlow
         var game = trading.Game;
         var export = session.ExportSlot(box, slot);
         return await FromSaveAsync(host, bank, nickname, save.ConnectedName, export.Data, export.Format, game, trading.LeafGreen,
-            (got, format) => IntoSaveSlotAsync(save, bank, engine, game, box, slot, nickname, got, format));
+            (got, format) => IntoSaveSlotAsync(save, bank, engine, game, box, slot, nickname, got, format), Receiver(session));
+    }
+
+    /// <summary>The save's trainer, who a Pokémon arriving in it arrived with; null when it can't be read.</summary>
+    internal static string? Receiver(ISaveEngineSession session)
+    {
+        try { return session.GetTrainer().Name is { Length: > 0 } name ? name : null; }
+        catch (Exception error) when (error is InvalidOperationException or NotSupportedException or ArgumentException) { return null; }
+    }
+
+    /// <summary>
+    /// What came over in a trade (<paramref name="record"/>, of <paramref name="format"/>), evolved as its game evolves
+    /// a Pokémon arriving for <paramref name="partner"/> (the species it was traded for): Haunter into Gengar, Onix
+    /// holding a Metal Coat into Steelix, Karrablast for Shelmet. <paramref name="receiver"/> is who it arrived with.
+    /// Null when it doesn't evolve (or can't be read).
+    /// </summary>
+    internal static TradeEvolved? EvolveArrival(ISaveEngine engine, byte[] record, string format, int partner, string? receiver)
+    {
+        if (IPlatformApplication.Current?.Services.GetService<IEvolutionService>() is not { } evolutions) return null;
+        try
+        {
+            var evolved = TradeEvolution.Evolve(engine, evolutions, record, format, partner, receiver);
+            if (evolved is not null) AppLog.Info("trade", $"On arriving: {evolved.Message}");
+            return evolved;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or IndexOutOfRangeException or NotSupportedException)
+        {
+            AppLog.Error("trade", "What came over couldn't be checked for a trade evolution", error);
+            return null;
+        }
+    }
+
+    /// <summary>The evolution scene for what evolved on arriving (in words with Animations not on Full).</summary>
+    internal static async Task PlayEvolutionAsync(Grid host, TradeEvolved evolved)
+    {
+        var choice = new EvolutionChoice(new EvolutionRequest(evolved.Option.Id), evolved.Plan, evolved.Option);
+        if (MotionSetting.Decorative && IPlatformApplication.Current?.Services.GetService<ISpriteService>() is { } sprites)
+            await EvolutionOverlay.PlayAsync(host, choice, sprites);
+        else
+            await PadMenu.ShowAsync(host, "Congratulations!", evolved.Message, "OK");
     }
 
     /// <summary>
@@ -134,7 +173,7 @@ internal static class TradeFlow
     private static async Task<string?> RunAsync(Grid host, IBankService bank, IReadOnlyList<Outgoing> outgoing,
         (TransferBankView View, HomeTrackerService Tracking)? fromTransfer, IReadOnlyList<TradeGame> wired,
         TradeGame? preset = null, PokeldnBankView? pokeldnBank = null, bool? presetLeafGreen = null,
-        Func<string, Task<string>>? toSave = null)
+        Func<string, Task<string>>? toSave = null, string? receiver = null)
     {
         if (outgoing.Count == 0) return null;
         if (outgoing.Count > 6) return "A trade session takes at most 6 Pokémon: mark fewer.";
@@ -305,6 +344,7 @@ internal static class TradeFlow
         }
         overlay.Close();
         AppLog.Info("pokeldn", $"pokeldn ended with {exit} after {traded} trade(s)");
+        if (traded > 0) await EvolveArrivalsAsync(host, engine, outgoing, received, receiver);
 
         var sourceName = $"{game.Name} (trade)";
         if (traded > 0 && toSave is not null) return await toSave(received);
@@ -316,6 +356,38 @@ internal static class TradeFlow
                 : await Task.Run(() => SettleBank(bank, engine, outgoing, received, traded, sourceName));
         if (overlay.Cancellation.IsCancellationRequested) return "Trade stopped. Nothing was traded.";
         return last is { Stage: PokeldnStage.Failed } ? last.Text : "No trade happened. Nothing changed.";
+    }
+
+    /// <summary>
+    /// What came over in each trade of a run evolves as its game evolves it on arriving, in its file (the n-th file came
+    /// over for the n-th Pokémon sent), before anything takes it in; each evolution's scene plays.
+    /// </summary>
+    private static async Task EvolveArrivalsAsync(Grid host, ISaveEngine engine, IReadOnlyList<Outgoing> outgoing, string received, string? receiver)
+    {
+        var files = ReceivedFiles(received);
+        for (var i = 0; i < files.Count; i++)
+        {
+            var path = files[i];
+            var sent = i < outgoing.Count ? outgoing[i] : outgoing[^1];
+            var evolved = await Task.Run<TradeEvolved?>(() =>
+            {
+                var (data, format) = sent.Original();
+                var partner = engine.TryDescribeEntity(data, sent.Source, format)?.Species ?? 0;
+                byte[] got;
+                try { got = File.ReadAllBytes(path); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+                var arrived = EvolveArrival(engine, got, Path.GetExtension(path).TrimStart('.').ToUpperInvariant(), partner, receiver);
+                if (arrived is null) return null;
+                try { File.WriteAllBytes(path, arrived.Record); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    AppLog.Error("trade", "The evolved Pokémon couldn't be written", error);
+                    return null;
+                }
+                return arrived;
+            });
+            if (evolved is not null) await PlayEvolutionAsync(host, evolved);
+        }
     }
 
     /// <summary>The Pokémon files a run received so far, oldest first (pokeldn writes each as its trade finishes).</summary>

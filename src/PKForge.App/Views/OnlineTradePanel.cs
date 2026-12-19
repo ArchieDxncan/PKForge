@@ -48,6 +48,8 @@ internal sealed class OnlineTradePanel
     // the game's record and its format; returns the status line).
     private string? _offeredFromLabel;
     private Func<byte[], Task<string>>? _arrive;
+    // Who what comes over arrives with (the save's trainer), recorded when it evolves on arriving.
+    private string? _receiver;
     private byte[]? _theirsShown;
     private BankEntry? _theirs;
     private bool? _theirsLegal;
@@ -112,10 +114,12 @@ internal sealed class OnlineTradePanel
     /// <summary>
     /// Offers <paramref name="record"/>, the session game's own record (<paramref name="info"/> when PKHeX can't describe
     /// it), sent as that game's console sends it, and opens the trade. <paramref name="from"/> names where it came from;
-    /// <paramref name="arrive"/> takes in what comes over once the trade completes, where the offered one was.
+    /// <paramref name="arrive"/> takes in what comes over once the trade completes, where the offered one was;
+    /// <paramref name="receiver"/> is who it arrives with (a save's trainer), when known.
     /// </summary>
-    public void Offer(byte[] record, BankEntryInfo info, string? from, Func<byte[], Task<string>> arrive)
+    public void Offer(byte[] record, BankEntryInfo info, string? from, Func<byte[], Task<string>> arrive, string? receiver = null)
     {
+        _receiver = receiver;
         info = _engine.TryDescribeEntity(record, info.SourceName, Game.Format) ?? info;
         _offered = _bank.Put(new TradeScreen.Mon(record, info));
         _offeredFromLabel = from;
@@ -130,7 +134,8 @@ internal sealed class OnlineTradePanel
         if (_overlay is not null) return;
         // The cards, captions, status and buttons are this panel's own and outlive a window: each still sits in the last
         // one's layout, and a view can have only one parent (WinUI throws), so they leave it before the new window.
-        foreach (var view in new View[] { _left, _right, _leftCaption, _rightCaption, _status, .. _buttons })
+        View[] reused = [_left, _right, _leftCaption, _rightCaption, _status, .. _buttons];
+        foreach (var view in reused)
             if (view.Parent is Layout layout) layout.Remove(view);
         var sides = new Grid
         {
@@ -228,6 +233,7 @@ internal sealed class OnlineTradePanel
         var mine = _offered?.Info.Nickname ?? "your Pokémon";
         var accepted = _session.Partner.MyAccepted;
         _status.Text = _trading ? "Trading…"
+            : !_session.SwitchHere && _session.Status?.Text == PokeldnTrade.SwitchLeft ? $"{Capital(who)} left. Waiting for them to join again from Link Trade…"
             : !_session.SwitchHere ? WaitingText()
             : _offered is null && theirs.Offer is null ? $"Linked with {who}. Pick a Pokémon on the left and choose Offer for trade."
             : _offered is null ? $"{Capital(who)} offers {_theirs?.Info.Nickname ?? "a Pokémon"}. Pick yours on the left and choose Offer for trade."
@@ -278,8 +284,20 @@ internal sealed class OnlineTradePanel
         cancel.HorizontalOptions = LayoutOptions.Center;
         cancel.Clicked += (_, _) => linked.TrySetResult(false);
         var title = session.LinkCode.Length > 0 ? $"Link Trade · Link Code {session.LinkCode[..4]} {session.LinkCode[4..]}" : "Link Trade";
-        var content = new VerticalStackLayout { Spacing = 12, Children = { Kit.HeaderBar(title), TradeScreen.MessageBox(status, hint), cancel } };
+        // How long it has waited; after a minute with no Switch, what to look at.
+        var clock = new Label { TextColor = UiTokens.InkSoft, FontSize = UiTokens.TextBody, HorizontalTextAlignment = TextAlignment.Center, Text = "Waiting 0:00" };
+        var content = new VerticalStackLayout { Spacing = 12, Children = { Kit.HeaderBar(title), TradeScreen.MessageBox(status, hint, clock), cancel } };
         var window = Kit.OverlayWindow(host, content, preferredMaxWidth: 620, padding: 16);
+        var started = DateTime.UtcNow;
+        var timer = host.Dispatcher.CreateTimer();
+        timer.Interval = TimeSpan.FromSeconds(1);
+        timer.Tick += (_, _) =>
+        {
+            var waited = DateTime.UtcNow - started;
+            clock.Text = $"Waiting {(int)waited.TotalMinutes}:{waited.Seconds:00}";
+            if (waited >= StillWaitingAfter && session.Status?.Stage is not PokeldnStage.Failed) hint.Text = StillWaiting(session);
+        };
+        timer.Start();
         var overlay = Kit.AttachOverlay(host, window, () => linked.TrySetResult(false));
         using var pad = new PadOverlay(() => linked.TrySetResult(false), () => { });
         void Changed() => MainThread.BeginInvokeOnMainThread(() =>
@@ -298,6 +316,7 @@ internal sealed class OnlineTradePanel
         try { result = await linked.Task; }
         finally
         {
+            timer.Stop();
             session.Changed -= Changed;
             host.Remove(overlay);
         }
@@ -309,6 +328,15 @@ internal sealed class OnlineTradePanel
         }
         return result;
     }
+
+    /// <summary>How long the wait for the Switch goes before it says what to look at.</summary>
+    private static readonly TimeSpan StillWaitingAfter = TimeSpan.FromMinutes(1);
+
+    /// <summary>A minute with no Switch: what to look at, then the step again.</summary>
+    private static string StillWaiting(OnlineTradeSession session) =>
+        session.Link == PokeldnLink.Lan
+            ? $"Nothing yet after a minute. Is LAN mode on (Options, then L, R and the Left Stick together), and is the Switch on the same network as this PC?\n{WaitingText(session)}"
+            : $"Nothing yet after a minute. Is the Switch searching with the same Link Code, near the USB Wi-Fi adapter?\n{WaitingText(session)}";
 
     private static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
@@ -433,6 +461,11 @@ internal sealed class OnlineTradePanel
         var record = PKForge.Engine.LiveTradeWire.FromWire(Game, wire) ?? wire;
         _trading = true;
         var sent = _offered;
+        // It evolves as the game evolves a Pokémon arriving in a trade (Haunter into Gengar...), before it is kept.
+        var partner = sent?.Info.Species ?? 0;
+        var receiver = _receiver;
+        var evolved = await Task.Run(() => TradeFlow.EvolveArrival(_engine, record, Game.Format, partner, receiver));
+        if (evolved is not null) record = evolved.Record;
         var arrive = _arrive;
         var got = _theirs;
         try
@@ -457,6 +490,12 @@ internal sealed class OnlineTradePanel
                 await TradeOverlay.PlayAsync(_host, new TradeOverlay.Side(sent, _bank.GetData(sent.Id)), new TradeOverlay.Side(got, _bank.GetData(got.Id)),
                     $"{got.Info.Nickname} came over from {Who}!", _sprites,
                     DateTime.UtcNow.AddSeconds(PKForge.Engine.TradeGames.ArrivalSeconds(Game)), null);
+            if (evolved is not null)
+            {
+                await StageOverlay.WhenEnded;
+                await TradeFlow.PlayEvolutionAsync(_host, evolved);
+                said = $"{said} {evolved.Message}";
+            }
             _refresh();
             _say($"{said} Pick another Pokémon to trade again, or end the trade.");
         }

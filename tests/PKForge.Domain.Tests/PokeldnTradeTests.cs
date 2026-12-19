@@ -146,6 +146,19 @@ public sealed class PokeldnTradeTests
 /// <summary>A trade PKForge plays itself, through pokeldn's online mode.</summary>
 public sealed class PokeldnOnlineHostTests
 {
+    [Theory]
+    [InlineData("[sw] the console left after the trade; closing")]
+    [InlineData("[pla] the console left after the trade; closing")]
+    [InlineData("[pla] -> 192.168.0.2: session leave response (type 4); the console is leaving")]
+    [InlineData("[sv] 192.168.0.2: left the lobby")]
+    public void It_reads_the_Switch_leaving(string line)
+    {
+        var status = PokeldnTrade.Read(line);
+        Assert.NotNull(status);
+        Assert.Equal(PokeldnStage.Waiting, status.Stage);
+        Assert.Equal(PokeldnTrade.SwitchLeft, status.Text);
+    }
+
     [Fact]
     public void Over_LAN_it_hosts_online_in_its_own_room_with_the_link_code()
     {
