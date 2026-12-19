@@ -64,7 +64,6 @@ internal sealed class OnlineTradePanel
     private byte[]? _theirsShown;
     private BankEntry? _theirs;
     private bool? _theirsLegal;
-    private bool _asking;
     private bool _trading;
     // The pad's cursor on the buttons: Left/Right move it, A presses the button under it.
     private Button[] _buttons = [];
@@ -112,7 +111,7 @@ internal sealed class OnlineTradePanel
             HorizontalTextAlignment = TextAlignment.Center,
         };
         _trade = MenuButton("Trade it", UiTokens.Green, primary: true, icon: "trade");
-        _trade.Clicked += async (_, _) => await TradeAsync();
+        _trade.Clicked += (_, _) => TradeIt();
         _theirSummary = MenuButton("Check the other Pokémon's summary", UiTokens.Ink1);
         _theirSummary.Clicked += async (_, _) => await SummaryAsync(_theirs);
         _mineSummary = MenuButton("Check summary", UiTokens.Ink1);
@@ -226,7 +225,7 @@ internal sealed class OnlineTradePanel
     private void PressFocused()
     {
         if (!_buttons[_focus].IsEnabled) return;
-        if (_buttons[_focus] == _trade) _ = TradeAsync();
+        if (_buttons[_focus] == _trade) TradeIt();
         else if (_buttons[_focus] == _mineSummary) _ = SummaryAsync(_offered);
         else if (_buttons[_focus] == _theirSummary) _ = SummaryAsync(_theirs);
         else if (_buttons[_focus] == _change) ChangeOffer();
@@ -458,36 +457,27 @@ internal sealed class OnlineTradePanel
         Repaint();
     }
 
-    /// <summary>Trade it: asked once more, as the games do; then the wait for the Switch's decision (<see cref="ShowWaiting"/>).</summary>
-    private async Task TradeAsync()
+    /// <summary>Trade it: PKForge confirms at once (the menu's choice is the confirmation), then waits for the Switch's
+    /// decision (<see cref="ShowWaiting"/>).</summary>
+    private void TradeIt()
     {
-        if (_asking || _trading || _offered is null || _theirs is null || _session.Partner.MyAccepted) return;
-        _asking = true;
-        try
+        if (_trading || _offered is null || _theirs is null || _session.Partner.MyAccepted) return;
+        // Only what is on screen is agreed to: an offer the Switch changed a moment ago is shown first.
+        if (_session.Partner.Theirs.Offer is not { } now || _theirsShown is null || !now.AsSpan().SequenceEqual(_theirsShown))
         {
-            var warning = _theirsLegal == false ? "\nPKHeX finds what the Switch offers not legal." : "";
-            if (!await PadMenu.ConfirmAsync(_host, "Trade?", $"Trade your {_offered.Info.Nickname} for {_theirs.Info.Nickname}?{warning}", "Trade"))
-                return;
-            // The Switch may have changed its offer while this was asked (the same Pokémon sent again is no change).
-            if (_session.Partner.Theirs.Offer is not { } now || _theirsShown is null || !now.AsSpan().SequenceEqual(_theirsShown))
-            {
-                AppLog.Info("trade", "Not confirmed: the Switch changed its offer while Trade? was asked");
-                _say($"{Capital(Who)} changed their offer. Look at it, then press Trade again.");
-                return;
-            }
-            _session.Partner.Accept();
-            _acceptedTheirs = now;
-            _acceptedRound = _session.Partner.Round;
-            AppLog.Info("trade", $"Confirmed on PKForge: {_offered.Info.Nickname} for {_theirs.Info.Nickname} (round {_acceptedRound})");
-            SoundEffects.Play(SoundCue.Confirm);
-            Close();
-            ShowWaiting();
-        }
-        finally
-        {
-            _asking = false;
+            AppLog.Info("trade", "Not confirmed: the Switch's offer changed as Trade it was chosen");
+            _say($"{Capital(Who)} changed their offer. Look at it, then choose Trade it again.");
             Update();
+            return;
         }
+        _session.Partner.Accept();
+        _acceptedTheirs = now;
+        _acceptedRound = _session.Partner.Round;
+        AppLog.Info("trade", $"Confirmed on PKForge: {_offered.Info.Nickname} for {_theirs.Info.Nickname} (round {_acceptedRound})");
+        SoundEffects.Play(SoundCue.Confirm);
+        Close();
+        ShowWaiting();
+        Update();
     }
 
     /// <summary>The wait after Trade it: what the Switch's player decides, with Don't trade (A or B) until they have.</summary>
