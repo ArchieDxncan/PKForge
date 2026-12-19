@@ -694,8 +694,40 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 default: return;
             }
         }
-        if (await SaveIdentitySheet.ShowAsync(_hostGrid, _viewModel, save))
+        // Start a Live Trade: Sword/Shield, BD/SP and Legends Arceus are Gen 8, Scarlet/Violet and Z-A Gen 9; which game it is
+        // is checked once the save is open.
+        Func<Task>? liveTrade = Pokeldn.Available && save.Generation is 8 or 9 ? () => LiveTradeFromSaveAsync(save) : null;
+        if (await SaveIdentitySheet.ShowAsync(_hostGrid, _viewModel, save, liveTrade: liveTrade))
             await OpenSaveAsync(save);
+    }
+
+    /// <summary>
+    /// Start a Live Trade from a save's menu: the save opens, the live trade starts with its game, and its boxes open
+    /// beside the Bank with the trade running: a Pokémon offered there is traded, and what comes over takes its slot.
+    /// </summary>
+    private async Task LiveTradeFromSaveAsync(DetectedSave save)
+    {
+        if (await TradeFlow.ExeAsync(_hostGrid) is not { } exe) return;
+        if (!await ChooseEditionOnceAsync(save)) return;
+        save = _viewModel.Saves.FirstOrDefault(s => s.DocumentId == save.DocumentId) ?? save;
+        await _viewModel.OpenAsync(save);
+        var services = IPlatformApplication.Current?.Services;
+        if (!_viewModel.OpenedSave || services?.GetService<ISaveSessionService>()?.CurrentSession is not { } session)
+        {
+            if (_viewModel.Status.StartsWith("Could not", StringComparison.Ordinal))
+                await PadMenu.ShowAsync(_hostGrid, "Save could not open", AfterFirstSentence(_viewModel.Status), "OK");
+            return;
+        }
+        if (TradeFlow.GameOfSave(session) is not { } trading || !global::PKForge.Engine.LiveTradeWire.Games.Contains(trading.Game))
+        {
+            await PadMenu.ShowAsync(_hostGrid, "Live trades don't play this game",
+                "Start a Live Trade plays Sword/Shield, Brilliant Diamond/Shining Pearl, Legends Arceus, Scarlet/Violet and Legends Z-A.", "OK");
+            return;
+        }
+        if (await TradeFlow.StartLiveAsync(_hostGrid, exe, trading.Game) is not { } trade) return;
+        StorageScreens.OpenGame = OpenSaveAsync;
+        await Navigation.PushAsync(PairedBoxPage.ForGameLive(services!, trade));
+        _viewModel.Status = $"{trading.Game.Name}: pick a Pokémon in your save and choose Offer for trade.";
     }
 
     /// <summary>The Bank card's label: "Bank", or the open bank's name when it isn't the main one.</summary>

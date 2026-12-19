@@ -102,25 +102,33 @@ internal static class TradeFlow
         var game = trading.Game;
         var export = session.ExportSlot(box, slot);
         return await FromSaveAsync(host, bank, nickname, save.ConnectedName, export.Data, export.Format, game, trading.LeafGreen,
-            async (got, format) =>
-            {
-                var name = engine.TryDescribeEntity(got, $"{game.Name} (trade)", format) is { } info ? info.Nickname : "what came over";
-                string? refusal = null;
-                var placed = await save.RunMutationAsync(s =>
-                    BankTransfers.TryReplace(s, box, slot, got, out refusal, format)
-                        ? new GenerationOutcome(true, $"Traded {nickname} for {name}.")
-                        : new GenerationOutcome(false, refusal ?? $"{name} can't go in this save."),
-                    slot, changeDescription: $"Trade {nickname} for {name} ({BoxBrowserViewModel.SlotLabel(box, slot)})", action: SaveAction.Move);
-                if (placed) return $"Traded {nickname} for {name}: it took {nickname}'s slot.";
-                // It can't go in the slot: it is kept in the Bank, and the traded Pokémon still leaves the save.
-                if (engine.TryDescribeEntity(got, $"{game.Name} (trade)", format) is { } banked) bank.Add(got, banked);
-                await save.RunMutationAsync(s =>
-                {
-                    s.ReleaseSlot(box, slot);
-                    return new GenerationOutcome(true, $"Traded {nickname}.");
-                }, slot, changeDescription: $"Trade {nickname} away ({BoxBrowserViewModel.SlotLabel(box, slot)})", action: SaveAction.Move);
-                return $"Traded {nickname} for {name}. It couldn't go in this save ({refusal}), so it is in the Bank.";
-            });
+            (got, format) => IntoSaveSlotAsync(save, bank, engine, game, box, slot, nickname, got, format));
+    }
+
+    /// <summary>
+    /// What came over in a trade of a save's Pokémon (<paramref name="box"/>, <paramref name="slot"/>; box -1 the party)
+    /// takes its place, in one safe write; when it can't go in the save, it goes into the Bank and the slot empties.
+    /// Returns the status line.
+    /// </summary>
+    internal static async Task<string> IntoSaveSlotAsync(BoxBrowserViewModel save, IBankService bank, ISaveEngine engine, TradeGame game,
+        int box, int slot, string nickname, byte[] got, string format)
+    {
+        var name = engine.TryDescribeEntity(got, $"{game.Name} (trade)", format) is { } info ? info.Nickname : "what came over";
+        string? refusal = null;
+        var placed = await save.RunMutationAsync(s =>
+            BankTransfers.TryReplace(s, box, slot, got, out refusal, format)
+                ? new GenerationOutcome(true, $"Traded {nickname} for {name}.")
+                : new GenerationOutcome(false, refusal ?? $"{name} can't go in this save."),
+            slot, changeDescription: $"Trade {nickname} for {name} ({BoxBrowserViewModel.SlotLabel(box, slot)})", action: SaveAction.Move);
+        if (placed) return $"Traded {nickname} for {name}: it took {nickname}'s slot.";
+        // It can't go in the slot: it is kept in the Bank, and the traded Pokémon still leaves the save.
+        if (engine.TryDescribeEntity(got, $"{game.Name} (trade)", format) is { } banked) bank.Add(got, banked);
+        await save.RunMutationAsync(s =>
+        {
+            s.ReleaseSlot(box, slot);
+            return new GenerationOutcome(true, $"Traded {nickname}.");
+        }, slot, changeDescription: $"Trade {nickname} away ({BoxBrowserViewModel.SlotLabel(box, slot)})", action: SaveAction.Move);
+        return $"Traded {nickname} for {name}. It couldn't go in this save ({refusal}), so it is in the Bank.";
     }
 
     private static async Task<string?> RunAsync(Grid host, IBankService bank, IReadOnlyList<Outgoing> outgoing,
@@ -447,6 +455,43 @@ internal static class TradeFlow
         if (failed is null) return true;
         await PadMenu.ShowAsync(host, "The adapter didn't start", failed, new PadOption("OK"));
         return false;
+    }
+
+    /// <summary>
+    /// Starts a live trade with <paramref name="game"/> (Start a Live Trade): Sword/Shield over LAN, the other games over
+    /// local wireless through the adapter; the Link Code, then pokeldn hosts and this waits for the Switch to join. The
+    /// running session, or null when it was backed out of or couldn't start (having said why).
+    /// </summary>
+    internal static async Task<OnlineTradeSession?> StartLiveAsync(Grid host, string exe, TradeGame game)
+    {
+        PokeldnLink link;
+        if (game == TradeGames.SwordShield)
+        {
+            if (!await PadMenu.ConfirmAsync(host, "Start a Live Trade",
+                    "Sword/Shield plays live over LAN: turn on LAN mode on the Switch (Options, then L, R and the Left Stick together) and keep it on the same network as this PC.",
+                    "Continue"))
+                return null;
+            link = PokeldnLink.Lan;
+        }
+        else if (WirelessMissing() is { } missing)
+        {
+            await PadMenu.ShowAsync(host, "Local wireless isn't set up",
+                $"{game.Name} trades over local wireless, through the USB Wi-Fi adapter. {missing} Set it up in PokeLDN → Setup on Home.", new PadOption("OK"));
+            return null;
+        }
+        else link = PokeldnLink.Wireless;
+        if (await AskCodeAsync(host, game) is not { } code) return null;
+        if (link == PokeldnLink.Wireless && !await AdapterReadyAsync(host)) return null;
+        OnlineTradeSession session;
+        try { session = OnlineTradeSession.Start(exe, game, link, code, link == PokeldnLink.Wireless ? Pokeldn.Keys : null); }
+        catch (Exception error) when (error is System.Net.Sockets.SocketException or IOException or ArgumentException or InvalidOperationException)
+        {
+            AppLog.Error("pokeldn", "The live trade could not start", error);
+            await PadMenu.ShowAsync(host, "The trade couldn't start", ErrorText.Plain(error), new PadOption("OK"));
+            return null;
+        }
+        // The Pokémon to offer open once the Switch has joined: until then there is no one to offer to.
+        return await OnlineTradePanel.WaitForSwitchAsync(host, session) ? session : null;
     }
 
     /// <summary>One Bank-style Pokémon as a legal record of <paramref name="game"/> (unencrypted, as PKHeX exports it), or

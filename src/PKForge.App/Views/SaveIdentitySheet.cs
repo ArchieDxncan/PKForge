@@ -15,6 +15,7 @@ public static class SaveIdentitySheet
 {
     public const string OpenOption = "Open save";
     private const string RenameOption = "Rename";
+    private const string LiveTradeOption = "Start a Live Trade";
     private const string ColorOption = "Cartridge color";
     private const string GameOption = "Set game…";
     private const string ArtOption = "Game art…";
@@ -28,7 +29,9 @@ public static class SaveIdentitySheet
     /// Shows the save menu. Returns true when the player picked "Open save" (the caller
     /// opens it); every other action edits the identity in place and returns false.
     /// </summary>
-    public static async Task<bool> ShowAsync(Grid host, SavePickerViewModel picker, DetectedSave save, bool offerOpen = true)
+    /// <remarks><paramref name="liveTrade"/>, when given, is Start a Live Trade: the live trade hosted with this save.</remarks>
+    public static async Task<bool> ShowAsync(Grid host, SavePickerViewModel picker, DetectedSave save, bool offerOpen = true,
+        Func<Task>? liveTrade = null)
     {
         var store = picker.Identities;
         var guess = (picker.DetectedFor(save.DocumentId) ?? save).Guess;
@@ -36,6 +39,7 @@ public static class SaveIdentitySheet
 
         var options = new List<PadOption>();
         if (offerOpen) options.Add(new PadOption(OpenOption, IconPath: "play"));
+        if (liveTrade is not null) options.Add(new PadOption(LiveTradeOption, IconPath: "trade", Detail: "Experimental"));
         options.Add(new PadOption(RenameOption, IconPath: "rename"));
         options.Add(new PadOption(ColorOption, Glyph: "●", Accent: SaveColors.For(resolved?.ColorKey, save.Generation)));
         if (guess is not null) options.Add(new PadOption(GameOption, IconPath: "game", Detail: "Which game it is, or which one the ROM hack is built on."));
@@ -66,6 +70,9 @@ public static class SaveIdentitySheet
         {
             case OpenOption:
                 return true;
+            case LiveTradeOption when liveTrade is not null:
+                await liveTrade();
+                return false;
             case RenameOption:
                 await RenameAsync(host, store, current, current.DisplayName ?? guess?.SuggestedName ?? save.GameLabel);
                 return false;

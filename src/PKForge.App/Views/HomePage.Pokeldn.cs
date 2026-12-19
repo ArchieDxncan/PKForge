@@ -151,35 +151,7 @@ public sealed partial class HomePage
             [.. games.Select(g => new PadOption(g.Name, IconPath: "game"))]);
         if (which is not { } index) return false;
         var game = games[index];
-        var swordShield = game == global::PKForge.Engine.TradeGames.SwordShield;
-        PokeldnLink link;
-        if (swordShield)
-        {
-            if (!await PadMenu.ConfirmAsync(_hostGrid, "Start a Live Trade",
-                    "Sword/Shield plays live over LAN: turn on LAN mode on the Switch (Options, then L, R and the Left Stick together) and keep it on the same network as this PC.",
-                    "Continue"))
-                return false;
-            link = PokeldnLink.Lan;
-        }
-        else if (TradeFlow.WirelessMissing() is { } missing)
-        {
-            await PadMenu.ShowAsync(_hostGrid, "Local wireless isn't set up",
-                $"{game.Name} trades over local wireless, through the USB Wi-Fi adapter. {missing} Set it up in PokeLDN → Setup.", "OK");
-            return false;
-        }
-        else link = PokeldnLink.Wireless;
-        if (await TradeFlow.AskCodeAsync(_hostGrid, game) is not { } code) return false;
-        if (link == PokeldnLink.Wireless && !await TradeFlow.AdapterReadyAsync(_hostGrid)) return false;
-        OnlineTradeSession session;
-        try { session = OnlineTradeSession.Start(exe, game, link, code, link == PokeldnLink.Wireless ? Pokeldn.Keys : null); }
-        catch (Exception error) when (error is System.Net.Sockets.SocketException or IOException or ArgumentException or InvalidOperationException)
-        {
-            AppLog.Error("pokeldn", "The live trade could not start", error);
-            await PadMenu.ShowAsync(_hostGrid, "The trade couldn't start", Domain.ErrorText.Plain(error), "OK");
-            return false;
-        }
-        // The PokeLDN bank opens once the Switch has linked: until then there is no one to offer to.
-        if (!await OnlineTradePanel.WaitForSwitchAsync(_hostGrid, session)) return false;
+        if (await TradeFlow.StartLiveAsync(_hostGrid, exe, game) is not { } session) return false;
         await OpenPokeldnBankAsync(session);
         _viewModel.Status = $"{game.Name}: pick a Pokémon in the PokeLDN bank and choose Offer for trade.";
         return true;

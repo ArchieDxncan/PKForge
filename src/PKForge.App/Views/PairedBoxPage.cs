@@ -77,6 +77,18 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     }
 
     /// <summary>
+    /// The open save beside the Bank with a live trade running on it (Start a Live Trade, from the save's menu): a
+    /// Pokémon of the save offered for trade opens the trade, and what comes over takes its slot.
+    /// </summary>
+    public static PairedBoxPage ForGameLive(IServiceProvider services, OnlineTradeSession trade)
+    {
+        var page = ForGame(services);
+        page._trade = trade;
+        page._tradePanel = new OnlineTradePanel(page._hostGrid, trade, page.Say, page.RefreshRight);
+        return page;
+    }
+
+    /// <summary>
     /// The Bank card: the Bank's one box with the classic Bank screen's side panel beside it, and
     /// the same cursor, modes and controls. + › Change game puts a game (or HOME) on the right.
     /// </summary>
@@ -103,7 +115,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             services.GetRequiredService<ISaveEngine>(), services.GetRequiredService<IMonSummaryService>());
         var page = new PairedBoxPage(services, new EmptySide(), bankView: true, left: left);
         page._trade = trade;
-        var panel = new OnlineTradePanel(page._hostGrid, trade, received, page.Say, page.RefreshRight);
+        var panel = new OnlineTradePanel(page._hostGrid, trade, page.Say, page.RefreshRight);
         panel.Changed += () => MainThread.BeginInvokeOnMainThread(() => page._panel?.InvalidateSurface());
         page._tradePanel = panel;
         return page;
@@ -1040,7 +1052,45 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             await PadMenu.ShowAsync(_hostGrid, "It can't be traded", refusal ?? $"{entry.Info.Nickname} can't go to {game.Name}.", "OK");
             return;
         }
-        _tradePanel!.Offer(entry, record);
+        var format = game.Format;
+        _tradePanel!.Offer(record, entry.Info, "the PokeLDN bank", async got =>
+        {
+            // What came over joins pokeldn's Bank and takes the offered one's slot.
+            var kept = received.Keep(got, "." + format.ToLowerInvariant(), "PKForge trade");
+            await received.SwapInAsync(entry.Id, kept);
+            var name = engine.TryDescribeEntity(got, game.Name, format)?.Nickname ?? "It";
+            return $"{name} is in the PokeLDN bank.";
+        });
+    }
+
+    /// <summary>Offers a Pokémon of the open save in the live trade running here; what comes over takes its slot (box -1:
+    /// the party). A locked one stays.</summary>
+    private async Task OfferFromSaveAsync(ISaveEngineSession session, int box, int slot, string nickname)
+    {
+        var game = _trade!.Game;
+        if (HardcoreMode.Blocks(SaveAction.Move, out var blocked))
+        {
+            Say(blocked);
+            return;
+        }
+        var documentId = _services.GetService<ISaveSessionService>()?.Current?.Document.DocumentId;
+        if (documentId is not null && _services.GetService<ProtectionStore>() is { } protection
+            && !protection.CanRelease(documentId, box, slot, session.GetRngInfo(box, slot).Pid))
+        {
+            Say($"{nickname} is locked. Unlock it first.");
+            return;
+        }
+        var export = session.ExportSlot(box, slot);
+        var engine = _services.GetRequiredService<ISaveEngine>();
+        if (engine.TryDescribeEntity(export.Data, Game.ConnectedName, export.Format) is not { } info)
+        {
+            Say($"{nickname} couldn't be read.");
+            return;
+        }
+        var bank = _services.GetRequiredService<IBankService>();
+        var save = Game;
+        _tradePanel!.Offer(export.Data, info, Game.ConnectedName,
+            got => TradeFlow.IntoSaveSlotAsync(save, bank, engine, game, box, slot, nickname, got, game.Format));
     }
 
     /// <summary>Game → Bank (<paramref name="source"/> in grid slots): the Bank holds the copies
@@ -1220,7 +1270,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                 options.Add(new("Copy to the PokeLDN bank", IconPath: "copy", Detail: "To offer it in a trade. The Bank keeps it."));
             if (bankEntry is not null && Pokeldn.Available && !_bank.Bank.LockedBoxes.Contains(bankEntry.Box))
                 options.Add(new("Trade…", IconPath: "trade", Detail: "With a Switch game. What comes back takes its slot."));
-            if (session is not null && TradeFlow.GameOfSave(session) is { } saveGame)
+            if (session is not null && _trade is { Ended: null } && side is GameSide)
+                options.Insert(0, new("Offer for trade", IconPath: "trade", Detail: "The Switch sees it; the trade goes ahead once you both press Trade."));
+            if (session is not null && _trade is null && TradeFlow.GameOfSave(session) is { } saveGame)
                 options.Add(new("Trade…", IconPath: "trade",
                     Detail: $"With {saveGame.Game.Name} on your Switch, through pokeldn. What comes back takes its slot."));
             options.Add(new("More options…", IconPath: session is not null ? "game" : "bank",
@@ -1284,6 +1336,9 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
                 break;
             case "Trade it" when transferEntry is not null && _pickGame is not null:
                 await TradePickAsync(transferEntry);
+                break;
+            case "Offer for trade" when side is GameSide && session is not null && _trade is not null && _tradePanel is not null:
+                await OfferFromSaveAsync(session, gameBox, gameSlot, name);
                 break;
             case "Offer for trade" when side is TransferSide { Received: { } offering } && transferEntry is not null && _trade is not null && _tradePanel is not null:
                 await OfferForTradeAsync(offering, transferEntry);

@@ -19,7 +19,6 @@ internal sealed class OnlineTradePanel
 {
     private readonly Grid _host;
     private readonly OnlineTradeSession _session;
-    private readonly PokeldnBankView _bankView;
     private readonly Action<string> _say;
     private readonly Action _refresh;
     private readonly ISpriteService _sprites;
@@ -45,7 +44,10 @@ internal sealed class OnlineTradePanel
     private Grid? _overlay;
     private PadOverlay? _pad;
     private BankEntry? _offered;
-    private BankEntry? _offeredFrom;
+    // Where the offer came from, for its caption, and what takes it in when its trade completes (what came over, as
+    // the game's record and its format; returns the status line).
+    private string? _offeredFromLabel;
+    private Func<byte[], Task<string>>? _arrive;
     private byte[]? _theirsShown;
     private BankEntry? _theirs;
     private bool? _theirsLegal;
@@ -56,11 +58,10 @@ internal sealed class OnlineTradePanel
     private (Color? Background, Color? Text)[] _resting = [];
     private int _focus;
 
-    public OnlineTradePanel(Grid host, OnlineTradeSession session, PokeldnBankView bankView, Action<string> say, Action refresh)
+    public OnlineTradePanel(Grid host, OnlineTradeSession session, Action<string> say, Action refresh)
     {
         _host = host;
         _session = session;
-        _bankView = bankView;
         _say = say;
         _refresh = refresh;
         var services = IPlatformApplication.Current!.Services;
@@ -108,13 +109,17 @@ internal sealed class OnlineTradePanel
 
     private string Who => _player ?? _session.Trainer ?? "your Switch";
 
-    /// <summary>Offers <paramref name="entry"/> (a PokeLDN bank Pokémon) as <paramref name="record"/>, the legal record of
-    /// the session's game, sent as that game's console sends it, and opens the trade.</summary>
-    public void Offer(BankEntry entry, byte[] record)
+    /// <summary>
+    /// Offers <paramref name="record"/>, the session game's own record (<paramref name="info"/> when PKHeX can't describe
+    /// it), sent as that game's console sends it, and opens the trade. <paramref name="from"/> names where it came from;
+    /// <paramref name="arrive"/> takes in what comes over once the trade completes, where the offered one was.
+    /// </summary>
+    public void Offer(byte[] record, BankEntryInfo info, string? from, Func<byte[], Task<string>> arrive)
     {
-        var info = _engine.TryDescribeEntity(record, entry.Info.SourceName, Game.Format) ?? entry.Info;
+        info = _engine.TryDescribeEntity(record, info.SourceName, Game.Format) ?? info;
         _offered = _bank.Put(new TradeScreen.Mon(record, info));
-        _offeredFrom = entry;
+        _offeredFromLabel = from;
+        _arrive = arrive;
         _session.Partner.Offer(PKForge.Engine.LiveTradeWire.ToWire(Game, record));
         Open();
         Update();
@@ -212,7 +217,8 @@ internal sealed class OnlineTradePanel
         if (theirs.Refused.Length > 0 && _offered is not null && _session.Partner.MyOffer is null)
         {
             _offered = null;
-            _offeredFrom = null;
+            _offeredFromLabel = null;
+            _arrive = null;
             Close();
             _ = PadMenu.ShowAsync(_host, "pokeldn refused it", theirs.Refused, "OK");
             return;
@@ -235,7 +241,7 @@ internal sealed class OnlineTradePanel
         _change.IsEnabled = !_trading && !(accepted && theirs.Accepted);
         _mineSummary.IsEnabled = !_trading && _offered is not null;
         _theirSummary.IsEnabled = !_trading && _theirs is not null;
-        _leftCaption.Text = _offeredFrom is null ? "Your offer" : "Your offer · from the PokeLDN bank";
+        _leftCaption.Text = _offeredFromLabel is null ? "Your offer" : $"Your offer · from {_offeredFromLabel}";
         _rightCaption.Text = _theirs is null ? $"{Capital(who)}'s offer" : _theirsLegal switch
         {
             false => $"{Capital(who)}'s offer · not legal by PKHeX",
@@ -405,7 +411,8 @@ internal sealed class OnlineTradePanel
         if (_trading || (_session.Partner.MyAccepted && _session.Partner.Theirs.Accepted)) return;
         if (_offered is not null) _session.Partner.Withdraw();
         _offered = null;
-        _offeredFrom = null;
+        _offeredFromLabel = null;
+        _arrive = null;
         Close();
         _say("Offer taken back. Pick another Pokémon and choose Offer for trade.");
     }
@@ -419,23 +426,26 @@ internal sealed class OnlineTradePanel
         _say("The trade ended.");
     }
 
-    /// <summary>A trade completed: the scene plays, what came over is kept, what went leaves the bank.</summary>
+    /// <summary>A trade completed: what came over takes the offered one's place, then the scene plays.</summary>
     private async Task TradedAsync(byte[] wire)
     {
         // The console's own form, read as the game's record; kept as it came when it can't be read.
         var record = PKForge.Engine.LiveTradeWire.FromWire(Game, wire) ?? wire;
         _trading = true;
         var sent = _offered;
-        var sentFrom = _offeredFrom;
+        var arrive = _arrive;
         var got = _theirs;
         try
         {
-            string? kept = null;
-            try { kept = _bankView.Keep(record, "." + Game.Format.ToLowerInvariant(), "PKForge trade"); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+            var said = "Traded.";
+            if (arrive is not null)
             {
-                AppLog.Error("pokeldn", "What came over could not be kept", error);
-                await PadMenu.ShowAsync(_host, "It couldn't be kept", $"{Domain.ErrorText.Plain(error)} pokeldn's own copy is in its trades folder.", "OK");
+                try { said = await arrive(record); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+                {
+                    AppLog.Error("pokeldn", "What came over could not be kept", error);
+                    await PadMenu.ShowAsync(_host, "It couldn't be kept", $"{Domain.ErrorText.Plain(error)} pokeldn's own copy is in its trades folder.", "OK");
+                }
             }
             Close();
             // What came over is the record itself: it stands in when the Switch's offer was not read in time.
@@ -447,16 +457,14 @@ internal sealed class OnlineTradePanel
                 await TradeOverlay.PlayAsync(_host, new TradeOverlay.Side(sent, _bank.GetData(sent.Id)), new TradeOverlay.Side(got, _bank.GetData(got.Id)),
                     $"{got.Info.Nickname} came over from {Who}!", _sprites,
                     DateTime.UtcNow.AddSeconds(PKForge.Engine.TradeGames.ArrivalSeconds(Game)), null);
-            // What came over takes the sent Pokémon's slot.
-            if (sentFrom is not null) await _bankView.SwapInAsync(sentFrom.Id, kept);
-            else await _bankView.ReloadAsync();
             _refresh();
-            _say(kept is null ? "Traded." : $"{got?.Info.Nickname ?? "It"} is in the PokeLDN bank. Pick another Pokémon to trade again, or end the trade.");
+            _say($"{said} Pick another Pokémon to trade again, or end the trade.");
         }
         finally
         {
             _offered = null;
-            _offeredFrom = null;
+            _offeredFromLabel = null;
+            _arrive = null;
             _theirs = null;
             _theirsShown = null;
             _theirsLegal = null;
