@@ -177,4 +177,21 @@ public sealed class PokeldnOnlineHostTests
     [InlineData("1234", null)]
     [InlineData("1234567a", null)]
     public void A_link_code_is_eight_digits_or_none(string typed, string? code) => Assert.Equal(code, PokeldnTrade.LinkCode(typed));
+
+    [Theory]
+    [InlineData("[bh] t=   4.20 *** CONSOLE ASSOCIATED *** ip=169.254.1.2 mac=aabbccddeeff", PokeldnStage.Connected)]
+    [InlineData("[bh] t=  60.00 the console left its seat", PokeldnStage.Waiting)]
+    [InlineData("[pla] -> 169.254.1.2: session join response (type 2, status 1, station 1)", PokeldnStage.Connected)]
+    [InlineData("[sv] -> 169.254.1.2: session join response (type 2)", PokeldnStage.Connected)]
+    [InlineData("[sv] 169.254.1.2: left the lobby; seat 1 is free", PokeldnStage.Waiting)]
+    [InlineData("[za-host] a console is seated at 169.254.1.2", PokeldnStage.Connected)]
+    [InlineData("[za-host] the console at 169.254.1.2 left; 2 offer(s), 4 step(s)", PokeldnStage.Waiting)]
+    public void The_other_games_hosts_say_when_the_Switch_joins_and_leaves(string line, PokeldnStage stage) =>
+        Assert.Equal(stage, PokeldnTrade.Read(line)?.Stage);
+
+    [Theory]
+    [InlineData("[pla] -> 169.254.1.2: session join-request-ack (type 1)")]
+    [InlineData("[sv] 169.254.1.2: join request did not parse")]
+    [InlineData("[online] connected to PKForge")]
+    public void Lines_before_the_Switch_is_in_say_nothing(string line) => Assert.Null(PokeldnTrade.Read(line));
 }

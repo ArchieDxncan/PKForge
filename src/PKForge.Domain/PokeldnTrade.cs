@@ -186,6 +186,23 @@ public static class PokeldnTrade
         if (text.StartsWith("[sw] advertising comm id", StringComparison.Ordinal))
             return new(PokeldnStage.Waiting, "Waiting for your Switch to join from Link Trade…");
 
+        // The other games' hosts: the console joining and leaving (bin/bdsp_host.py, pla_host.py, sv_host.py, za_host.py).
+        const string joined = "Your Switch joined. Pick a Pokémon on the trade screen.";
+        const string left = "Your Switch left. Waiting for it to join again…";
+        if (text.StartsWith("[bh] ", StringComparison.Ordinal) && text.Contains("*** CONSOLE ASSOCIATED ***", StringComparison.Ordinal))
+            return new(PokeldnStage.Connected, joined);
+        if (text.StartsWith("[bh] ", StringComparison.Ordinal) && text.Contains(" the console left its seat", StringComparison.Ordinal))
+            return new(PokeldnStage.Waiting, left);
+        if ((text.StartsWith("[pla] -> ", StringComparison.Ordinal) || text.StartsWith("[sv] -> ", StringComparison.Ordinal))
+            && text.Contains(": session join response (type 2", StringComparison.Ordinal))
+            return new(PokeldnStage.Connected, joined);
+        if (text.StartsWith("[sv] ", StringComparison.Ordinal) && text.Contains(": left the lobby", StringComparison.Ordinal))
+            return new(PokeldnStage.Waiting, left);
+        if (text.StartsWith("[za-host] a console is seated at ", StringComparison.Ordinal))
+            return new(PokeldnStage.Connected, joined);
+        if (text.StartsWith("[za-host] the console at ", StringComparison.Ordinal) && text.Contains(" left;", StringComparison.Ordinal))
+            return new(PokeldnStage.Waiting, left);
+
         // Either (pokeldn/pokemon.py, save_shown): written before the line, so the file is whole.
         const string shown = "[pokemon] saved the Pokemon the console showed, ";
         if (text.StartsWith(shown, StringComparison.Ordinal) && text.Length > shown.Length)

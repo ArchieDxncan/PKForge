@@ -31,9 +31,8 @@ public sealed class OnlineTradeSession : IAsyncDisposable
         _relay.Note += line => AppLog.Info("pokeldn", line);
         Partner.Changed += () =>
         {
-            // pokeldn's log is read for Sword/Shield only: the other games count as linked once pokeldn's side is up,
-            // an offer then waiting in pokeldn for the Switch.
-            if (game != PKForge.Engine.TradeGames.SwordShield && Partner.State == PartnerState.Paired) SwitchHere = true;
+            // The Switch putting a Pokémon up is proof it is here, should its joining line have been missed.
+            if (Partner.Theirs.Offer is not null) SwitchHere = true;
             Changed?.Invoke();
         };
         Partner.Traded += (_, record) => Traded?.Invoke(record);

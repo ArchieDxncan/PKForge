@@ -48,6 +48,10 @@ internal sealed class OnlineTradePanel
     private bool? _theirsLegal;
     private bool _asking;
     private bool _trading;
+    // The pad's cursor on the buttons: Left/Right move it, A presses the button under it.
+    private Button[] _buttons = [];
+    private (Color? Background, Color? Text)[] _resting = [];
+    private int _focus;
 
     public OnlineTradePanel(Grid host, OnlineTradeSession session, PokeldnBankView bankView, Action<string> say, Action refresh)
     {
@@ -77,6 +81,8 @@ internal sealed class OnlineTradePanel
         _change.Clicked += (_, _) => ChangeOffer();
         _end = Kit.Capsule("End trade", UiTokens.Ink1);
         _end.Clicked += async (_, _) => await EndAsync();
+        _buttons = [_trade, _change, _end];
+        _resting = [.. _buttons.Select(b => (b.BackgroundColor, b.TextColor))];
         session.Changed += () => MainThread.BeginInvokeOnMainThread(Update);
         session.Traded += record => MainThread.BeginInvokeOnMainThread(() => _ = TradedAsync(record));
         Update();
@@ -121,7 +127,44 @@ internal sealed class OnlineTradePanel
         var window = Kit.OverlayWindow(_host, content, preferredMaxWidth: 980, padding: 16, scroll: true);
         window.WidthRequest = window.MaximumWidthRequest;
         _overlay = Kit.AttachOverlay(_host, window, ChangeOffer);
-        _pad = new PadOverlay(ChangeOffer, () => _ = TradeAsync());
+        _focus = 0;
+        _pad = new PadOverlay(ChangeOffer, PressFocused, button => button switch
+        {
+            PadButton.Left => MoveFocus(-1),
+            PadButton.Right => MoveFocus(1),
+            _ => false,
+        });
+        ShowFocus();
+    }
+
+    private bool MoveFocus(int step)
+    {
+        for (var i = 1; i < _buttons.Length; i++)
+        {
+            var next = ((_focus + step * i) % _buttons.Length + _buttons.Length) % _buttons.Length;
+            if (!_buttons[next].IsEnabled) continue;
+            _focus = next;
+            SoundEffects.Play(SoundCue.CursorMove);
+            break;
+        }
+        ShowFocus();
+        return true;
+    }
+
+    /// <summary>The cursor on an enabled button (the first, when its own went grey), drawn as the pad's focus.</summary>
+    private void ShowFocus()
+    {
+        if (_overlay is null) return;
+        if (!_buttons[_focus].IsEnabled && Array.FindIndex(_buttons, b => b.IsEnabled) is var first and >= 0) _focus = first;
+        for (var i = 0; i < _buttons.Length; i++) Kit.SetButtonFocus(_buttons[i], i == _focus, _resting[i].Background, _resting[i].Text);
+    }
+
+    private void PressFocused()
+    {
+        if (!_buttons[_focus].IsEnabled) return;
+        if (_buttons[_focus] == _trade) _ = TradeAsync();
+        else if (_buttons[_focus] == _change) ChangeOffer();
+        else _ = EndAsync();
     }
 
     private void Close()
@@ -178,6 +221,7 @@ internal sealed class OnlineTradePanel
             _ => $"{Capital(who)}'s offer",
         };
         _rightCaption.TextColor = _theirsLegal == false ? UiTokens.Bad : UiTokens.InkSoft;
+        ShowFocus();
         Repaint();
     }
 
