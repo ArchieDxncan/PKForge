@@ -29,7 +29,7 @@ public static class TradeGames
     /// <summary>
     /// Seconds from a trade's last step (when pokeldn says it is complete) to the Switch showing the Pokémon that came
     /// over, at the end of its own trade animation: pokeldn's measurements (docs/hardware_esp32.md, marked by hand, up
-    /// to 2 s late). The trade scene opens its ball then.
+    /// to 2 s late; Scarlet and Violet's set by eye against a Violet trade). The trade scene opens its ball then.
     /// </summary>
     public static double ArrivalSeconds(TradeGame game) => game.Key switch
     {
@@ -38,7 +38,7 @@ public static class TradeGames
         "swsh" => 15.0,
         "bdsp" => 18.6,
         "pla" => 28.5,
-        "sv" => 19.8,
+        "sv" => 18.3,
         _ => 26.2,
     };
 

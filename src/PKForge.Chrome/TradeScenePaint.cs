@@ -17,10 +17,11 @@ public static class TradeScenePaint
     private const int StandAt = 3;
     /// <summary>The opening: the camera pans across to the stage, the Pokémon on it coming in from the left.</summary>
     private const int ArriveAt = 26;
-    private const int FlashAt = 30;
-    private const int ShrinkAt = 50;
-    private const int WobbleAt = 66;
-    private const int RiseAt = 98;
+    // Called back into its ball a second after it has arrived, as Scarlet and Violet do.
+    private const int FlashAt = 60;
+    private const int ShrinkAt = 80;
+    private const int WobbleAt = 96;
+    private const int RiseAt = 128;
     /// <summary>The rise: sucked up off the stage into the pipe's opening, then up the pipe, the camera tilting with it.</summary>
     private const int Suck = 12, Climb = 46;
     private const int LinkAt = RiseAt + Suck + Climb;
@@ -39,6 +40,14 @@ public static class TradeScenePaint
     /// </summary>
     public sealed record Timing(int FallAt, int OpenAt, int CrossFrames)
     {
+        /// <summary>When the machine starts swapping the balls over: three fifths of the way to the ball opening, where
+        /// the Switch's own balls pass. The way out takes up the time before it, the way back the time after.</summary>
+        public int SwapAt => Math.Clamp((int)Math.Round(OpenAt * SwapShare), LinkAt + CrossFrom + MinLeg, FallAt - Swap - MinLeg);
+
+        public int OutLeg => SwapAt - LinkAt - CrossFrom;
+
+        public int BackLeg => FallAt - SwapAt - Swap;
+
         public int RestAt => FallAt + RestAfterFall;
         public int ColourAt => OpenAt + ColourAfterOpen;
         public int Length => ColourAt + 75;
@@ -49,7 +58,7 @@ public static class TradeScenePaint
     /// the scene allows: about six seconds).</summary>
     public static Timing TimedFor(double openSeconds)
     {
-        var open = Math.Max(LinkAt + 70 + FallToOpen, (int)Math.Round(openSeconds * EvolutionScenePaint.FramesPerSecond));
+        var open = Math.Max(LinkAt + CrossFrom + 2 * MinLeg + Swap + FallToOpen, (int)Math.Round(openSeconds * EvolutionScenePaint.FramesPerSecond));
         var fall = open - FallToOpen;
         var link = fall - LinkAt;
         // The balls cross over the whole link, once the camera has set off.
@@ -85,7 +94,7 @@ public static class TradeScenePaint
     public static IReadOnlyList<(int Tick, TradeCue Cue)> Cues(Timing timing)
     {
         // The machine starts to swap the balls over.
-        var pass = LinkAt + CrossFrom + Leg(timing);
+        var pass = timing.SwapAt;
         List<(int, TradeCue)> cues =
         [
             (ArriveAt, TradeCue.SentCry),
@@ -222,7 +231,13 @@ public static class TradeScenePaint
 
     /// <summary>How long each ball takes along the pipe between the stage's elbow and the machine (the crossing is two
     /// of these and the swap).</summary>
-    private static int Leg(Timing timing) => Math.Max(12, (timing.CrossFrames - Swap) / 2);
+    private static int Leg(Timing timing) => (timing.OutLeg + timing.BackLeg) / 2;
+
+    /// <summary>Where the swap falls, as a share of the time to the ball opening.</summary>
+    private const double SwapShare = 0.6;
+
+    /// <summary>The shortest a ball's way along the pipe can be.</summary>
+    private const int MinLeg = 30;
 
     /// <summary>From the stage's elbow to the machine's middle (art pixels).</summary>
     private static float ToMachine(Timing timing, int width) => Math.Max(width * 0.9f, Leg(timing) * Pace);
@@ -249,10 +264,10 @@ public static class TradeScenePaint
     private static (int Part, float V) Stage(int tick, Timing timing)
     {
         var t = tick - LinkAt - CrossFrom;
-        var leg = Leg(timing);
+        var leg = timing.OutLeg;
         if (t < leg) return (0, Math.Max(0, t) / (float)leg);
         if (t < leg + Swap) return (1, (t - leg) / (float)Swap);
-        return (2, Math.Min(1f, (t - leg - Swap) / (float)leg));
+        return (2, Math.Min(1f, (t - leg - Swap) / (float)timing.BackLeg));
     }
 
     /// <summary>
@@ -268,8 +283,8 @@ public static class TradeScenePaint
         if (tick < LinkAt + CrossFrom || tick >= timing.FallAt) return 0;
         var machine = ToMachine(timing, width);
         var (part, v) = Stage(tick, timing);
-        var lag = Lag / Leg(timing);
         if (part == 1) return machine;
+        var lag = Lag / (part == 0 ? timing.OutLeg : timing.BackLeg);
         var w = Math.Max(0, v - lag);
         // Out: the sent ball, docking at machine − Slot, with the camera drifting the last Slot onto the machine.
         if (part == 0) return (machine - Slot) * Along(w) + Slot * SmoothStep(w);
@@ -411,7 +426,7 @@ public static class TradeScenePaint
             var (part, v) = Stage(tick, timing);
             var y = pipe + tilt;
             var mx = fx + machine - pan;
-            var legPace = (machine - Slot) / Leg(timing) * AlongPace(v);
+            var legPace = (machine - Slot) / (part == 0 ? timing.OutLeg : timing.BackLeg) * AlongPace(v);
             switch (part)
             {
                 case 0:

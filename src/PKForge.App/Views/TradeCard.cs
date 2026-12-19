@@ -62,7 +62,7 @@ internal sealed class TradeCard(ISpriteService sprites, Action invalidate)
         var signWidth = sign is null ? 0 : SummaryInk.Width(" " + sign, name);
         var nick = SummaryInk.Fit(info.Nickname, name, room4Text - signWidth);
         var level = $"Lv. {info.Level}";
-        var ot = Ot(entry, bank) is { Length: > 0 } trainer ? SummaryInk.Fit($"OT {trainer}", text, room4Text) : null;
+        var ot = Ot(entry, bank) is { Length: > 0 } trainer ? SummaryInk.Fit($"OT/{trainer}", text, room4Text) : null;
         var textWidth = Math.Max(SummaryInk.Width(nick, name) + signWidth, Math.Max(SummaryInk.Width(level, text), ot is null ? 0 : SummaryInk.Width(ot, text)));
         // Centred on what shows: the sprite's own pixels at the size they are drawn, not the room kept for them.
         var sprite = Sprite(info.Look);

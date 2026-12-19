@@ -87,7 +87,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         LastGame = services.GetService<ISaveSessionService>()?.Current?.Document.DocumentId;
         var page = new PairedBoxPage(services, new GameSide(game, services.GetRequiredService<ISaveSessionService>(),
             services.GetRequiredService<IMonSummaryService>(), title), saveLive: true);
-        page._trade = trade;
+        page.StartTrade(trade);
         var panel = new OnlineTradePanel(page._hostGrid, trade, page.Say, page.RefreshRight, page.TradeEndedAsync);
         panel.Changed += () => MainThread.BeginInvokeOnMainThread(() =>
         {
@@ -124,7 +124,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         var left = new TransferSide(received, services.GetRequiredService<IGameDataService>(),
             services.GetRequiredService<ISaveEngine>(), services.GetRequiredService<IMonSummaryService>());
         var page = new PairedBoxPage(services, new EmptySide(), bankView: true, left: left);
-        page._trade = trade;
+        page.StartTrade(trade);
         var panel = new OnlineTradePanel(page._hostGrid, trade, page.Say, page.RefreshRight, page.TradeEndedAsync);
         panel.Changed += () => MainThread.BeginInvokeOnMainThread(() =>
         {
@@ -136,6 +136,35 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     }
 
     private OnlineTradeSession? _trade;
+
+    private readonly Grid _root;
+    private View _footer;
+
+    /// <summary>The hint bar. In a trade, the cursor modes and Swap aren't there to use, so they aren't shown.</summary>
+    private View Footer(bool trading)
+    {
+        var desktop = PlatformFeatures.IsDesktop;
+        var hints = new List<(string, string, Action?)>();
+        if (!trading) hints.Add((desktop ? "LT/RT" : "ZL/ZR", "Mode", () => OnPadButton(PadButton.ZR)));
+        hints.Add(("A", "Select", () => OnPadButton(PadButton.A)));
+        if (!trading) hints.Add(("Y", "Swap", () => OnPadButton(PadButton.Y)));
+        hints.Add(("B", "Back", () => OnPadButton(PadButton.B)));
+        hints.Add((desktop ? "LB/RB" : "LR", "Box", () => OnPadButton(PadButton.R)));
+        hints.Add((desktop ? "View" : "-", "Help", () => OnPadButton(PadButton.Select)));
+        hints.Add((desktop ? "Menu" : "+", "Quit", () => OnPadButton(PadButton.Start)));
+        return DsChrome.Footer([.. hints]);
+    }
+
+    /// <summary>The page set up for <paramref name="trade"/>: its hint bar without what a trade doesn't use.</summary>
+    private void StartTrade(OnlineTradeSession trade)
+    {
+        _trade = trade;
+        var footer = Footer(trading: true);
+        _root.Children.Remove(_footer);
+        Grid.SetRow(footer, 3);
+        _root.Children.Add(footer);
+        _footer = footer;
+    }
 
     /// <summary>The live trade ended: why, when it wasn't ended here, then the whole trade screen closes.</summary>
     private async Task TradeEndedAsync(string why)
@@ -281,15 +310,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         var readoutHost = Kit.LcdPanel(_readout, padding: 6);
         readoutHost.Margin = new Thickness(12, 0, 12, 6);
 
-        var desktop = PlatformFeatures.IsDesktop;
-        var footer = DsChrome.Footer(
-            (desktop ? "LT/RT" : "ZL/ZR", "Mode", () => OnPadButton(PadButton.ZR)),
-            ("A", "Select", () => OnPadButton(PadButton.A)),
-            ("Y", "Swap", () => OnPadButton(PadButton.Y)),
-            ("B", "Back", () => OnPadButton(PadButton.B)),
-            (desktop ? "LB/RB" : "LR", "Box", () => OnPadButton(PadButton.R)),
-            (desktop ? "View" : "-", "Help", () => OnPadButton(PadButton.Select)),
-            (desktop ? "Menu" : "+", "Quit", () => OnPadButton(PadButton.Start)));
+        var footer = Footer(trading: false);
 
         var body = new Grid
         {
@@ -305,6 +326,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         Grid.SetRow((View)root.Children[1], 1);
         Grid.SetRow(readoutHost, 2);
         Grid.SetRow(footer, 3);
+        _root = root;
+        _footer = footer;
         _hostGrid = new Grid { Children = { root } };
         Content = _hostGrid;
         LoadInfo();
@@ -1772,6 +1795,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
 
     private Task HelpAsync()
     {
+        if (_trade is { } trade) return TradeHelpAsync(trade);
         var desktop = PlatformFeatures.IsDesktop;
         var text = string.Join("\n",
             $"{(desktop ? "LT / RT" : "ZL / ZR")}: cursor mode (Swap, Normal, Range)",
@@ -1820,6 +1844,55 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     }
 
     /// <summary>The trade screen's menu: leave, which ends the trade (backing out with B does too).</summary>
+    /// <summary>
+    /// The Link Trade guide, paged like the games' own help (the Poké Portal's, the Union Room's): linking the Switch,
+    /// making a trade, the controls, and what's good to know.
+    /// </summary>
+    private async Task TradeHelpAsync(OnlineTradeSession trade)
+    {
+        var desktop = PlatformFeatures.IsDesktop;
+        var steps = OnlineTradePanel.LinkSteps(trade);
+        var pages = new (string Title, string Text)[]
+        {
+            ("Linking up",
+                $"PKForge joins in as another player nearby, so {trade.Game.Name} links with it the way it links with a friend.\n"
+                + string.Join("\n", steps.Select((step, i) => $"{i + 1}. {step}"))),
+            ("Making a trade", string.Join("\n",
+                "1. Pick a Pokémon in your boxes and choose Trade it: it goes up on the left.",
+                "2. The other player's offer shows on the right. Check its summary before you agree.",
+                "3. Choose Trade it. PKForge waits for the other player's decision.",
+                "4. Once you both agree, it says Communicating. The Pokémon swap over, and what came over takes your Pokémon's place.")),
+            ("Controls", string.Join("\n",
+                "D-pad or stick: move the cursor",
+                "A: choose a Pokémon to offer; choose on the trade menu",
+                "B: back; backing all the way out ends the trade",
+                $"{(desktop ? "LB / RB" : "L / R")}: previous / next box",
+                $"{(desktop ? "View" : "-")}: this guide",
+                $"{(desktop ? "Menu" : "+")}: leave the trade")),
+            ("Good to know", string.Join("\n",
+                "Change offer puts up another Pokémon; the other player then decides again.",
+                "Don't trade backs out while waiting for their decision.",
+                "An offer PKHeX finds not legal is marked under it. The game may refuse it.",
+                "Pokémon that evolve by trade evolve as they come over.",
+                "Keep the Switch close to the Wi-Fi adapter until the trade finishes.")),
+        };
+        var at = 0;
+        while (true)
+        {
+            var options = new List<PadOption>();
+            if (at < pages.Length - 1) options.Add(new PadOption("Next", IconPath: "next"));
+            if (at > 0) options.Add(new PadOption("Back", IconPath: "back"));
+            options.Add(new PadOption("Close"));
+            var (title, text) = pages[at];
+            switch (await PadMenu.ShowAsync(_hostGrid, $"Link Trade Guide · {title} ({at + 1}/{pages.Length})", text, [.. options]))
+            {
+                case "Next": at++; break;
+                case "Back": at--; break;
+                default: return;
+            }
+        }
+    }
+
     private async Task TradeQuitMenuAsync(OnlineTradeSession trade)
     {
         var leave = new PadOption("Leave", IconPath: "back", Detail: trade.Ended is null ? "The trade ends too." : null);
