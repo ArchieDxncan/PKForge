@@ -298,8 +298,8 @@ internal sealed class OnlineTradePanel
         _status.Text = _trading ? "Trading…"
             : !_session.SwitchHere && _session.Status?.Text == PokeldnTrade.SwitchLeft ? $"{Capital(who)} left. Waiting for them to join again from Link Trade…"
             : !_session.SwitchHere ? WaitingText()
-            : _offered is null && theirs.Offer is null ? $"Linked with {who}. Pick a Pokémon on the left and choose Offer for trade."
-            : _offered is null ? $"{Capital(who)} offers {_theirs?.Info.Nickname ?? "a Pokémon"}. Pick yours on the left and choose Offer for trade."
+            : _offered is null && theirs.Offer is null ? $"Linked with {who}. Pick a Pokémon on the left and choose Trade it."
+            : _offered is null ? $"{Capital(who)} offers {_theirs?.Info.Nickname ?? "a Pokémon"}. Pick yours on the left and choose Trade it."
             : theirs.Offer is null ? $"Waiting for {who} to choose a Pokémon…"
             : accepted && theirs.Accepted ? "Trading…"
             : accepted ? $"Waiting for {who} to confirm…"
@@ -447,7 +447,7 @@ internal sealed class OnlineTradePanel
         Reload();
         Update();
         if (read is not null && _overlay is null && _offered is null)
-            _say($"{Capital(Who)} offers {read.Info.Nickname}. Pick a Pokémon here and choose Offer for trade.");
+            _say($"{Capital(Who)} offers {read.Info.Nickname}. Pick a Pokémon here and choose Trade it.");
     }
 
     private void Reload()
@@ -558,7 +558,7 @@ internal sealed class OnlineTradePanel
         _offered = null;
         _arrive = null;
         Close();
-        _say("Offer taken back. Pick another Pokémon and choose Offer for trade.");
+        _say("Offer taken back. Pick another Pokémon and choose Trade it.");
     }
 
     /// <summary>A trade completed: what came over takes the offered one's place, then the scene plays.</summary>

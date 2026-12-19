@@ -153,7 +153,7 @@ public sealed partial class HomePage
         var game = games[index];
         if (await TradeFlow.StartLiveAsync(_hostGrid, exe, game) is not { } session) return false;
         await OpenPokeldnBankAsync(session);
-        _viewModel.Status = $"{game.Name}: pick a Pokémon in the PokeLDN bank and choose Offer for trade.";
+        _viewModel.Status = $"{game.Name}: pick a Pokémon in the PokeLDN bank and choose Trade it.";
         return true;
     }
 

@@ -1258,6 +1258,30 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         // The save's own box and slot (the party's row is party 1-6) for what goes to the save.
         var (gameBox, gameSlot) = side is GameSide ? GameAt(box, slot) : (box, slot);
         var inParty = side is GameSide && box == PairedStorage.PartyBox;
+        // During a live trade a Pokémon that can be offered has the trade's own menu: offer it, look at it, or not.
+        if (_trade is { Ended: null } && _tradePanel is not null)
+        {
+            var offerable = side is GameSide { Session: { } } ? "save"
+                : side is TransferSide { Received: not null } pokeldnSide && pokeldnSide.Entry(box, slot) is not null ? "bank" : null;
+            if (offerable is not null)
+            {
+                switch (await PadMenu.ShowAsync(_hostGrid, name, null,
+                            new PadOption("Trade it", IconPath: "trade"), new PadOption("Check summary", IconPath: "info"),
+                            new PadOption("Never mind", IconPath: "back")))
+                {
+                    case "Trade it" when side is GameSide { Session: { } offerSession }:
+                        await OfferFromSaveAsync(offerSession, gameBox, gameSlot, name);
+                        break;
+                    case "Trade it" when side is TransferSide { Received: { } offerBank } bankSide && bankSide.Entry(box, slot) is { } offerEntry:
+                        await OfferForTradeAsync(offerBank, offerEntry);
+                        break;
+                    case "Check summary":
+                        await SummaryAsync(side, box, slot);
+                        break;
+                }
+                return;
+            }
+        }
         var options = new List<PadOption>
         {
             new("Move", IconPath: "move"),

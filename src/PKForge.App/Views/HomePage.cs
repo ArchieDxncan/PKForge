@@ -728,7 +728,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         if (await TradeFlow.StartLiveAsync(_hostGrid, exe, trading.Game, TradeFlow.Receiver(session)) is not { } trade) return;
         StorageScreens.OpenGame = OpenSaveAsync;
         await Navigation.PushAsync(PairedBoxPage.ForGameLive(services!, trade));
-        _viewModel.Status = $"{trading.Game.Name}: pick a Pokémon in your save and choose Offer for trade.";
+        _viewModel.Status = $"{trading.Game.Name}: pick a Pokémon in your save and choose Trade it.";
     }
 
     /// <summary>The Bank card's label: "Bank", or the open bank's name when it isn't the main one.</summary>
