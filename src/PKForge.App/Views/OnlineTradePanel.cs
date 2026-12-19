@@ -29,16 +29,18 @@ internal sealed class OnlineTradePanel
     private readonly TradeCard _rightPanel;
     private readonly TradeCard _theirsCard;
     private readonly TradeCard _selectedCard;
-    private readonly SKCanvasView _left = new() { InputTransparent = true, HeightRequest = TradeScreen.CardHeight };
-    private readonly SKCanvasView _right = new() { InputTransparent = true, HeightRequest = TradeScreen.CardHeight };
-    private readonly Label _leftCaption = Caption();
-    private readonly Label _rightCaption = Caption();
-    private readonly Label _status;
-    private readonly Button _trade;
-    private readonly Button _change;
-    private readonly Button _end;
-    private readonly Button _mineSummary;
-    private readonly Button _theirSummary;
+    // The trade window's views: made new for each window (BuildViews), since a view moved between windows is still
+    // held by the last one's native layout on Windows and can't join the next.
+    private SKCanvasView _left = null!;
+    private SKCanvasView _right = null!;
+    private Label _leftCaption = null!;
+    private Label _rightCaption = null!;
+    private Label _status = null!;
+    private Button _trade = null!;
+    private Button _change = null!;
+    private Button _end = null!;
+    private Button _mineSummary = null!;
+    private Button _theirSummary = null!;
     private bool _summaryOpen;
 
     private Grid? _overlay;
@@ -78,6 +80,24 @@ internal sealed class OnlineTradePanel
         _rightPanel = new TradeCard(_sprites, () => MainThread.BeginInvokeOnMainThread(_right.InvalidateSurface));
         _theirsCard = new TradeCard(_sprites, Repaint);
         _selectedCard = new TradeCard(_sprites, Repaint);
+        BuildViews();
+        session.Changed += () => MainThread.BeginInvokeOnMainThread(Update);
+        session.Traded += record => MainThread.BeginInvokeOnMainThread(() => _ = TradedAsync(record));
+        Update();
+    }
+
+    /// <summary>Something the side panel shows changed. Any thread.</summary>
+    public event Action? Changed;
+
+    private void Repaint() => Changed?.Invoke();
+
+    /// <summary>The trade window's views, new: the cards, captions, status line and buttons.</summary>
+    private void BuildViews()
+    {
+        _left = new SKCanvasView { InputTransparent = true, HeightRequest = TradeScreen.CardHeight };
+        _right = new SKCanvasView { InputTransparent = true, HeightRequest = TradeScreen.CardHeight };
+        _leftCaption = Caption();
+        _rightCaption = Caption();
         _left.PaintSurface += PaintGuard.Wrap("OnlineTrade.Left", (_, e) => _leftPanel.Paint(e.Surface.Canvas, e.Info, _offered, _bank, "Nothing offered."));
         _right.PaintSurface += PaintGuard.Wrap("OnlineTrade.Right", (_, e) => _rightPanel.Paint(e.Surface.Canvas, e.Info, _theirs, _bank, "Waiting for the Switch to choose…"));
         _status = new Label
@@ -97,15 +117,7 @@ internal sealed class OnlineTradePanel
         _theirSummary.Clicked += async (_, _) => await SummaryAsync(_theirs);
         _buttons = [_trade, _mineSummary, _theirSummary, _change, _end];
         _resting = [.. _buttons.Select(b => (b.BackgroundColor, b.TextColor))];
-        session.Changed += () => MainThread.BeginInvokeOnMainThread(Update);
-        session.Traded += record => MainThread.BeginInvokeOnMainThread(() => _ = TradedAsync(record));
-        Update();
     }
-
-    /// <summary>Something the side panel shows changed. Any thread.</summary>
-    public event Action? Changed;
-
-    private void Repaint() => Changed?.Invoke();
 
     private PKForge.Engine.TradeGame Game => _session.Game;
 
@@ -136,11 +148,8 @@ internal sealed class OnlineTradePanel
     private void Open()
     {
         if (_overlay is not null) return;
-        // The cards, captions, status and buttons are this panel's own and outlive a window: each still sits in the last
-        // one's layout, and a view can have only one parent (WinUI throws), so they leave it before the new window.
-        View[] reused = [_left, _right, _leftCaption, _rightCaption, _status, .. _buttons];
-        foreach (var view in reused)
-            if (view.Parent is Layout layout) layout.Remove(view);
+        // New views for each window: ones that sat in the last window are still held by its native layout on Windows.
+        BuildViews();
         var sides = new Grid
         {
             ColumnDefinitions = [new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Star)],
