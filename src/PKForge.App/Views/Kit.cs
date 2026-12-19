@@ -816,9 +816,9 @@ public static class Kit
     /// Layers scrim + window over the whole host grid (spanning every row/column) and
     /// plays the pop-in. Returns the overlay grid so the caller can remove it on close.
     /// </summary>
-    public static Grid AttachOverlay(Grid host, View window, Action? onScrimTap = null)
+    public static Grid AttachOverlay(Grid host, View window, Action? onScrimTap = null, Color? scrimColor = null)
     {
-        var scrim = Scrim(onScrimTap);
+        var scrim = Scrim(onScrimTap, scrimColor);
         var overlay = new Grid { Children = { scrim, window } };
         host.Add(overlay);
         Grid.SetRowSpan(overlay, Math.Max(1, host.RowDefinitions.Count));

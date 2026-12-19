@@ -177,7 +177,8 @@ internal sealed class OnlineTradePanel
         var content = new VerticalStackLayout { Spacing = 10, Children = { Kit.HeaderBar(title), sides, bottom } };
         var window = Kit.OverlayWindow(_host, content, preferredMaxWidth: 980, padding: 16, scroll: true);
         window.WidthRequest = window.MaximumWidthRequest;
-        _overlay = Kit.AttachOverlay(_host, window, ChangeOffer);
+        // The trade stands on its own: nothing behind it shows through.
+        _overlay = Kit.AttachOverlay(_host, window, ChangeOffer, UiTokens.ScrimSolid);
         _focus = 0;
         _pad = new PadOverlay(ChangeOffer, PressFocused, button => button switch
         {
@@ -506,7 +507,7 @@ internal sealed class OnlineTradePanel
         var content = new VerticalStackLayout { Spacing = 12, Children = { Kit.HeaderBar(title), TradeScreen.MessageBox(_waitStatus), dontTrade } };
         var window = Kit.OverlayWindow(_host, content, preferredMaxWidth: 620, padding: 16);
         var (background, text) = (dontTrade.BackgroundColor, dontTrade.TextColor);
-        _waitOverlay = Kit.AttachOverlay(_host, window, DontTrade);
+        _waitOverlay = Kit.AttachOverlay(_host, window, DontTrade, UiTokens.ScrimSolid);
         _waitPad = new PadOverlay(DontTrade, DontTrade);
         Kit.SetButtonFocus(dontTrade, true, background, text);
     }

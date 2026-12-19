@@ -108,6 +108,9 @@ public static class UiTokens
     public static Color DarkInk => Themed(As(Pksm.LogoVoid));                   // dark ink on a pale coloured fill
     public static Color Scrim => Themed(As(Pksm.LogoVoid).WithAlpha(0xCC / 255f));
 
+    /// <summary>The scrim with nothing showing through, for a screen that stands on its own (the trade).</summary>
+    public static Color ScrimSolid => Themed(As(Pksm.LogoVoid));
+
     // ---- The designer's editor rows ----
     public static Color EditorLabel => Themed(As(EditorPaint.Label));
     public static Color EditorValue => Themed(As(EditorPaint.Value));
