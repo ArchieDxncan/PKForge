@@ -87,14 +87,16 @@ internal sealed class OnlineTradePanel
 
     private void Repaint() => Changed?.Invoke();
 
-    /// <summary>Offers <paramref name="entry"/> (a PokeLDN bank Pokémon) as the legal Sword/Shield record
-    /// <paramref name="pk8"/>, and opens the trade.</summary>
-    public void Offer(BankEntry entry, byte[] pk8)
+    private PKForge.Engine.TradeGame Game => _session.Game;
+
+    /// <summary>Offers <paramref name="entry"/> (a PokeLDN bank Pokémon) as <paramref name="record"/>, the legal record of
+    /// the session's game, sent as that game's console sends it, and opens the trade.</summary>
+    public void Offer(BankEntry entry, byte[] record)
     {
-        var info = _engine.TryDescribeEntity(pk8, entry.Info.SourceName, "PK8") ?? entry.Info;
-        _offered = _bank.Put(new TradeScreen.Mon(pk8, info));
+        var info = _engine.TryDescribeEntity(record, entry.Info.SourceName, Game.Format) ?? entry.Info;
+        _offered = _bank.Put(new TradeScreen.Mon(record, info));
         _offeredFrom = entry;
-        _session.Partner.Offer(pk8);
+        _session.Partner.Offer(PKForge.Engine.LiveTradeWire.ToWire(Game, record));
         Open();
         Update();
     }
@@ -181,9 +183,12 @@ internal sealed class OnlineTradePanel
 
     private string WaitingText() => WaitingText(_session);
 
-    private static string WaitingText(OnlineTradeSession session) => session.LinkCode.Length > 0
-        ? $"On the Switch: Y-Comm › Link Trade › Set Link Code {session.LinkCode[..4]} {session.LinkCode[4..]}, then search."
-        : "On the Switch: Y-Comm › Link Trade, then search with no Link Code.";
+    private static string WaitingText(OnlineTradeSession session) =>
+        session.Game != PKForge.Engine.TradeGames.SwordShield
+            ? $"On the Switch: {PokeldnGames.Steps(session.Game.Key, PokeldnRole.Host, session.LinkCode)[2]}"
+            : session.LinkCode.Length > 0
+                ? $"On the Switch: Y-Comm › Link Trade › Set Link Code {session.LinkCode[..4]} {session.LinkCode[4..]}, then search."
+                : "On the Switch: Y-Comm › Link Trade, then search with no Link Code.";
 
     /// <summary>
     /// Waits, on a small screen over <paramref name="host"/>, for the Switch to link with <paramref name="session"/>: true
@@ -237,9 +242,11 @@ internal sealed class OnlineTradePanel
     private static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
     /// <summary>The Switch's offer, read and checked off the main thread.</summary>
-    private async Task ShowTheirsAsync(byte[]? record)
+    private async Task ShowTheirsAsync(byte[]? wire)
     {
-        _theirsShown = record;
+        _theirsShown = wire;
+        // The console's own form, read as the game's record.
+        var record = wire is null ? null : PKForge.Engine.LiveTradeWire.FromWire(Game, wire);
         if (record is null)
         {
             _theirs = null;
@@ -253,9 +260,9 @@ internal sealed class OnlineTradePanel
         {
             try
             {
-                if (_engine.TryDescribeEntity(record, who, "PK8") is not { } info) return null;
+                if (_engine.TryDescribeEntity(record, who, Game.Format) is not { } info) return null;
                 bool? legal = null;
-                using (var check = _engine.OpenEntitySession(record, null, "PK8"))
+                using (var check = _engine.OpenEntitySession(record, null, Game.Format))
                     if (check is not null) legal = _legality.Analyze(check, 0, 0).Valid;
                 return new { Info = info, Legal = legal };
             }
@@ -265,7 +272,7 @@ internal sealed class OnlineTradePanel
                 return null;
             }
         });
-        if (!ReferenceEquals(_theirsShown, record)) return;
+        if (!ReferenceEquals(_theirsShown, wire)) return;
         _theirs = read is null ? null : _bank.Put(new TradeScreen.Mon(record, read.Info));
         _theirsLegal = read?.Legal;
         Reload();
@@ -331,8 +338,10 @@ internal sealed class OnlineTradePanel
     }
 
     /// <summary>A trade completed: the scene plays, what came over is kept, what went leaves the bank.</summary>
-    private async Task TradedAsync(byte[] record)
+    private async Task TradedAsync(byte[] wire)
     {
+        // The console's own form, read as the game's record; kept as it came when it can't be read.
+        var record = PKForge.Engine.LiveTradeWire.FromWire(Game, wire) ?? wire;
         _trading = true;
         var sent = _offered;
         var sentFrom = _offeredFrom;
@@ -340,7 +349,7 @@ internal sealed class OnlineTradePanel
         try
         {
             string? kept = null;
-            try { kept = _bankView.Keep(record, ".pk8", "PKForge trade"); }
+            try { kept = _bankView.Keep(record, "." + Game.Format.ToLowerInvariant(), "PKForge trade"); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
                 AppLog.Error("pokeldn", "What came over could not be kept", error);
@@ -348,14 +357,14 @@ internal sealed class OnlineTradePanel
             }
             Close();
             // What came over is the record itself: it stands in when the Switch's offer was not read in time.
-            if (got is null && _engine.TryDescribeEntity(record, _session.Trainer ?? "Your Switch", "PK8") is { } info)
+            if (got is null && _engine.TryDescribeEntity(record, _session.Trainer ?? "Your Switch", Game.Format) is { } info)
                 got = _bank.Put(new TradeScreen.Mon(record, info));
             if (sent is null || got is null)
                 AppLog.Warn("trade", $"No trade scene: {(sent is null ? "what was sent" : "what came over")} isn't known.");
             else
                 await TradeOverlay.PlayAsync(_host, new TradeOverlay.Side(sent, _bank.GetData(sent.Id)), new TradeOverlay.Side(got, _bank.GetData(got.Id)),
                     $"{got.Info.Nickname} came over from {_session.Trainer ?? "your Switch"}!", _sprites,
-                    DateTime.UtcNow.AddSeconds(PKForge.Engine.TradeGames.ArrivalSeconds(PKForge.Engine.TradeGames.SwordShield)), null);
+                    DateTime.UtcNow.AddSeconds(PKForge.Engine.TradeGames.ArrivalSeconds(Game)), null);
             // What came over takes the sent Pokémon's slot.
             if (sentFrom is not null) await _bankView.SwapInAsync(sentFrom.Id, kept);
             else await _bankView.ReloadAsync();

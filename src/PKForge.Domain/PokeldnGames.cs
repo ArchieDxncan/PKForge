@@ -41,9 +41,25 @@ public static class PokeldnGames
     /// Code (8 digits or empty); <paramref name="version"/> "firered" or "leafgreen" for FireRed/LeafGreen.
     /// </summary>
     public static IReadOnlyList<string> Arguments(string game, PokeldnRole role, IReadOnlyList<string> offers, string received,
-        string shown, string keys, string code = "", string? version = null)
+        string shown, string keys, string code = "", string? version = null) =>
+        Arguments(game, role, offers, received, shown, keys, code, version, onlineRoom: null);
+
+    /// <summary>
+    /// A live trade (Start a Live Trade): pokeldn hosts <paramref name="game"/> (Brilliant Diamond/Shining Pearl, Legends
+    /// Arceus, Scarlet/Violet or Legends Z-A) with <c>--online</c>, so what it offers the Switch is what PKForge sends
+    /// through the relay, in the online room <paramref name="room"/> only they share (pokeldn docs/online.md, In a launcher).
+    /// </summary>
+    public static IReadOnlyList<string> OnlineHost(string game, string received, string shown, string keys, string code, string room)
     {
-        ArgumentOutOfRangeException.ThrowIfZero(offers.Count);
+        if (game is not ("bdsp" or "pla" or "sv" or "za")) throw new ArgumentException($"PKForge doesn't play live trades with '{game}'.", nameof(game));
+        ArgumentException.ThrowIfNullOrWhiteSpace(room);
+        return Arguments(game, PokeldnRole.Host, [], received, shown, keys, code, null, room);
+    }
+
+    private static List<string> Arguments(string game, PokeldnRole role, IReadOnlyList<string> offers, string received,
+        string shown, string keys, string code, string? version, string? onlineRoom)
+    {
+        if (onlineRoom is null) ArgumentOutOfRangeException.ThrowIfZero(offers.Count);
         ArgumentException.ThrowIfNullOrWhiteSpace(keys);
         code = CodeFor(game, code);
         var name = PokeldnTrade.PlayerName;
@@ -137,6 +153,7 @@ public static class PokeldnGames
             default:
                 throw new ArgumentException($"PKForge doesn't trade with '{game}' this way.", nameof(game));
         }
+        if (onlineRoom is not null) args.AddRange(["--online", "--online-code", onlineRoom]);
         args.AddRange(["--save-shown", shown, "--keys", keys]);
         // FireRed/LeafGreen takes its party as plain files at the end.
         if (game == "frlg") args.AddRange(offers);

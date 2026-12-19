@@ -32,6 +32,28 @@ public sealed class PokeldnGamesTests
         Assert.Equal(4, PokeldnGames.Steps(game, role).Count);
     }
 
+    [Theory]
+    [InlineData("bdsp", "bin/bdsp_host.py", "--offer")]
+    [InlineData("pla", "bin/pla_host.py", "--trade-box-record")]
+    [InlineData("sv", "bin/sv_host.py", "--trade-offer")]
+    [InlineData("za", "bin/za_host.py", "--trade-offer")]
+    public void A_live_trade_hosts_online_in_its_own_room_with_no_offer_of_its_own(string game, string script, string offerFlag)
+    {
+        var args = PokeldnGames.OnlineHost(game, "rx", "shown", "prod.keys", "12345678", "room42");
+        Assert.Equal(["--run", script], args.Take(2));
+        Assert.Contains("--online", args);
+        Assert.Equal("room42", After(args, "--online-code"));
+        Assert.Equal("prod.keys", After(args, "--keys"));
+        Assert.DoesNotContain(offerFlag, args);
+    }
+
+    [Theory]
+    [InlineData("frlg")]
+    [InlineData("lgpe")]
+    [InlineData("swsh")]
+    public void A_live_trade_is_not_played_with_the_other_games(string game) =>
+        Assert.Throws<ArgumentException>(() => PokeldnGames.OnlineHost(game, "rx", "shown", "k", "", "room"));
+
     [Fact]
     public void FireRed_takes_its_party_as_files_at_the_end_and_counts_the_trades()
     {

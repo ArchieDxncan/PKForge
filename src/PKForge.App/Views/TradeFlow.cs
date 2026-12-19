@@ -449,20 +449,20 @@ internal static class TradeFlow
         return false;
     }
 
-    /// <summary>One Bank-style Pokémon as a legal Sword/Shield .pk8, or why it can't go: its game must reach
-    /// Sword/Shield (<see cref="TradeGames"/>) and PKHeX must find it legal there.</summary>
-    internal static (byte[]? Pk8, string? Refusal) ForSwordShield(ISaveEngine engine, ILegalityService legality, BankEntry entry, byte[] data)
+    /// <summary>One Bank-style Pokémon as a legal record of <paramref name="game"/> (unencrypted, as PKHeX exports it), or
+    /// why it can't go: its game must reach <paramref name="game"/> (<see cref="TradeGames"/>) and PKHeX must find it legal there.</summary>
+    internal static (byte[]? Record, string? Refusal) ForGame(ISaveEngine engine, ILegalityService legality, BankEntry entry, byte[] data, TradeGame game)
     {
         var nickname = entry.Info.Nickname;
-        if (!TradeGames.For(data, entry.Info.Format).Contains(TradeGames.SwordShield))
-            return (null, $"{nickname} can't go to {Game}: its own game is newer, or HOME doesn't link the two.");
-        var (bytes, format) = BankHomeForms.ForGame(entry, data, 8, Game);
-        using var session = engine.OpenBlankSession(8, Game);
+        if (!TradeGames.For(data, entry.Info.Format).Contains(game))
+            return (null, $"{nickname} can't go to {game.Name}: its own game is newer, or HOME doesn't link the two.");
+        var (bytes, format) = BankHomeForms.ForGame(entry, data, TradeGames.Generation(game), game.Name);
+        using var session = OpenBlank(engine, game, leafGreen: false);
         if (!TransferService.TryImport(session, 0, 0, bytes, out var refusal, format))
-            return (null, refusal ?? TransferService.Refusal(bytes, nickname, session.Snapshot, Game, format));
+            return (null, refusal ?? TransferService.Refusal(bytes, nickname, session.Snapshot, game.Name, format));
         var report = legality.Analyze(session, 0, 0);
         if (!report.Valid)
-            return (null, $"{nickname} isn't legal in {Game}, so it can't be traded." + (report.Lines.Count > 0 ? $"\n{report.Lines[0]}" : ""));
+            return (null, $"{nickname} isn't legal in {game.Name}, so it can't be traded." + (report.Lines.Count > 0 ? $"\n{report.Lines[0]}" : ""));
         return (session.ExportSlot(0, 0).Data, null);
     }
 

@@ -4,9 +4,11 @@ using PKForge.Domain.PokeldnOnline;
 namespace PKForge.App.Services;
 
 /// <summary>
-/// A Sword/Shield trade PKForge plays itself (Start a Trade, on the PokeLDN page): a relay on this PC
+/// A trade PKForge plays itself (Start a Live Trade, on the PokeLDN page): a relay on this PC
 /// (<see cref="LocalRelay"/>), PKForge's side of pokeldn's online trade (<see cref="OnlinePartner"/>) and pokeldn
-/// hosting the Switch with <c>--online</c> in a room only they share. What PKForge offers, the Switch sees; what the
+/// hosting the Switch with <c>--online</c> in a room only they share. Sword/Shield over LAN or local wireless; Brilliant
+/// Diamond/Shining Pearl, Legends Arceus, Scarlet/Violet and Legends Z-A over local wireless. Records cross in each
+/// game's console form (<see cref="PKForge.Engine.LiveTradeWire"/>). What PKForge offers, the Switch sees; what the
 /// Switch offers, PKForge sees; each side confirms, and the trade happens once both have, as between two consoles.
 /// Ends when it is stopped, pokeldn exits, or the hour is up.
 /// </summary>
@@ -17,19 +19,29 @@ public sealed class OnlineTradeSession : IAsyncDisposable
     private readonly System.Threading.Timer _ticker;
     private Task<int>? _pokeldn;
 
-    private OnlineTradeSession(string linkCode, PokeldnLink link)
+    private OnlineTradeSession(PKForge.Engine.TradeGame game, string linkCode, PokeldnLink link)
     {
+        Game = game;
         LinkCode = linkCode;
         Link = link;
         // The online room only PKForge and this run of pokeldn know: pokeldn joins it from --online-code.
         RoomCode = Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8));
-        Partner = new OnlinePartner("swsh", RoomCode, PokeldnTrade.PlayerName, _relay.Publish, () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0);
+        Partner = new OnlinePartner(game.Key, RoomCode, PokeldnTrade.PlayerName, _relay.Publish, () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0);
         _relay.Published += Partner.Receive;
         _relay.Note += line => AppLog.Info("pokeldn", line);
-        Partner.Changed += () => Changed?.Invoke();
+        Partner.Changed += () =>
+        {
+            // pokeldn's log is read for Sword/Shield only: the other games count as linked once pokeldn's side is up,
+            // an offer then waiting in pokeldn for the Switch.
+            if (game != PKForge.Engine.TradeGames.SwordShield && Partner.State == PartnerState.Paired) SwitchHere = true;
+            Changed?.Invoke();
+        };
         Partner.Traded += (_, record) => Traded?.Invoke(record);
         _ticker = new System.Threading.Timer(_ => Partner.Tick(), null, Timeout.Infinite, Timeout.Infinite);
     }
+
+    /// <summary>The game the Switch is playing.</summary>
+    public PKForge.Engine.TradeGame Game { get; }
 
     /// <summary>PKForge's side of the trade: its offer and confirmation, and the Switch's.</summary>
     public OnlinePartner Partner { get; }
@@ -59,14 +71,23 @@ public sealed class OnlineTradeSession : IAsyncDisposable
     public event Action<byte[]>? Traded;
 
     /// <summary>Starts the relay and pokeldn; the session runs until <see cref="StopAsync"/> or pokeldn exits.</summary>
-    public static OnlineTradeSession Start(string exe, PokeldnLink link, string linkCode, string? keys)
+    public static OnlineTradeSession Start(string exe, PKForge.Engine.TradeGame game, PokeldnLink link, string linkCode, string? keys)
     {
-        var session = new OnlineTradeSession(linkCode, link);
+        var swordShield = game == PKForge.Engine.TradeGames.SwordShield;
+        if (!swordShield)
+        {
+            if (link != PokeldnLink.Wireless) throw new ArgumentException($"{game.Name} trades over local wireless only.", nameof(link));
+            if (string.IsNullOrWhiteSpace(keys)) throw new ArgumentException("Local wireless needs the Switch's keys file.", nameof(keys));
+            linkCode = PokeldnGames.CodeFor(game.Key, linkCode);
+        }
+        var session = new OnlineTradeSession(game, linkCode, link);
         session._relay.Start();
         session._ticker.Change(100, 100);
         var folder = Path.Combine(Pokeldn.TradesFolder, "online-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture));
         Directory.CreateDirectory(folder);
-        var args = PokeldnTrade.OnlineHost(link, linkCode, session.RoomCode, Path.Combine(folder, "received.pk8"), keys);
+        var args = swordShield
+            ? PokeldnTrade.OnlineHost(link, linkCode, session.RoomCode, Path.Combine(folder, "received.pk8"), keys)
+            : PokeldnGames.OnlineHost(game.Key, folder, Path.Combine(folder, "shown"), keys!, linkCode, session.RoomCode);
         // pokeldn's online partner finds PKForge's only through this PC's relay (pokeldn/online/relays.py).
         var environment = new Dictionary<string, string> { ["POKELDN_RELAYS"] = session._relay.Url };
         session._pokeldn = Pokeldn.RunAsync(exe, args, session.OnLine, session._stop.Token,

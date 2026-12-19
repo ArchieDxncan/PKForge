@@ -1027,19 +1027,20 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         };
     }
 
-    /// <summary>Offers a PokeLDN bank Pokémon in the trade running here: made Sword/Shield's and checked first, so
+    /// <summary>Offers a PokeLDN bank Pokémon in the trade running here: made the live game's and checked first, so
     /// one that wouldn't be legal there is never sent.</summary>
     private async Task OfferForTradeAsync(PokeldnBankView received, BankEntry entry)
     {
         var engine = _services.GetRequiredService<ISaveEngine>();
         var legality = _services.GetRequiredService<ILegalityService>();
-        var (pk8, refusal) = await Task.Run(() => TradeFlow.ForSwordShield(engine, legality, entry, received.GetData(entry.Id)));
-        if (pk8 is null)
+        var game = _trade!.Game;
+        var (record, refusal) = await Task.Run(() => TradeFlow.ForGame(engine, legality, entry, received.GetData(entry.Id), game));
+        if (record is null)
         {
-            await PadMenu.ShowAsync(_hostGrid, "It can't be traded", refusal ?? $"{entry.Info.Nickname} can't go to Sword/Shield.", "OK");
+            await PadMenu.ShowAsync(_hostGrid, "It can't be traded", refusal ?? $"{entry.Info.Nickname} can't go to {game.Name}.", "OK");
             return;
         }
-        _tradePanel!.Offer(entry, pk8);
+        _tradePanel!.Offer(entry, record);
     }
 
     /// <summary>Game → Bank (<paramref name="source"/> in grid slots): the Bank holds the copies
@@ -2208,8 +2209,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         return refused;
     }
 
-    /// <summary>The game a trade on this page is with: the pick page's, or Sword/Shield for the live trade; null otherwise.</summary>
-    private TradeGame? TradingWith => _pickGame ?? (_trade is not null ? TradeGames.SwordShield : null);
+    /// <summary>The game a trade on this page is with: the pick page's, or the live trade's; null otherwise.</summary>
+    private TradeGame? TradingWith => _pickGame ?? _trade?.Game;
 
     private readonly Dictionary<Guid, bool> _notLegal = [];
     private readonly HashSet<Guid> _checkingLegal = [];
