@@ -82,4 +82,17 @@ public sealed class LiveTradeWireTests
         Assert.Null(LiveTradeWire.FromWire(TradeGames.ScarletViolet, new byte[348]));
         Assert.Null(LiveTradeWire.FromWire(TradeGames.SwordShield, new byte[10]));
     }
+
+    [Theory]
+    [MemberData(nameof(Games))]
+    public void The_holder_is_the_original_trainer_until_traded_then_the_handler(string key)
+    {
+        var pk = Pikachu(Game(key));
+        pk.OriginalTrainerName = "Archie";
+        pk.HandlingTrainerName = "Leon";
+        pk.CurrentHandler = 0;
+        Assert.Equal("Archie", LiveTradeWire.Holder(Game(key), Plain(pk)));
+        pk.CurrentHandler = 1;
+        Assert.Equal("Leon", LiveTradeWire.Holder(Game(key), Plain(pk)));
+    }
 }

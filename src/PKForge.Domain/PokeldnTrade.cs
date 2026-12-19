@@ -237,8 +237,40 @@ public static class PokeldnTrade
         var open = text.IndexOf(" (", text.IndexOf(" seated at LDN node ", StringComparison.Ordinal), StringComparison.Ordinal);
         if (open < 0 || !text.EndsWith(')')) return null;
         var name = text[(open + 2)..^1];
+        // Python's repr of bytes (b'Name\x00\x00'): its escapes are the name's UTF-8 bytes, NULs pad it.
+        var bytes = name.Length >= 3 && name[0] == 'b' && (name[1] is '\'' or '"') && name[^1] == name[1];
+        if (bytes) name = name[1..];
         if (name.Length >= 2 && (name[0] is '\'' or '"') && name[^1] == name[0]) name = name[1..^1];
+        if (bytes) name = Unescape(name);
+        name = name.TrimEnd('\0').Trim();
         return string.IsNullOrWhiteSpace(name) ? null : name;
+    }
+
+    /// <summary>The text in a Python bytes literal's body: \xNN, \\, \' and \" escapes read as UTF-8 bytes.</summary>
+    private static string Unescape(string body)
+    {
+        var bytes = new List<byte>();
+        for (var i = 0; i < body.Length; i++)
+        {
+            if (body[i] == '\\' && i + 1 < body.Length)
+            {
+                var next = body[i + 1];
+                if (next == 'x' && i + 3 < body.Length && byte.TryParse(body.AsSpan(i + 2, 2), System.Globalization.NumberStyles.HexNumber, null, out var b))
+                {
+                    bytes.Add(b);
+                    i += 3;
+                    continue;
+                }
+                if (next is '\\' or '\'' or '"')
+                {
+                    bytes.Add((byte)next);
+                    i++;
+                    continue;
+                }
+            }
+            bytes.AddRange(System.Text.Encoding.UTF8.GetBytes(body[i].ToString()));
+        }
+        return System.Text.Encoding.UTF8.GetString([.. bytes]);
     }
 
     private static int? Number(string text, string after)

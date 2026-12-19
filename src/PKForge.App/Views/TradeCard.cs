@@ -44,20 +44,26 @@ internal sealed class TradeCard(ISpriteService sprites, Action invalidate)
 
         var info = entry.Info;
         var side = Math.Min(room.Height - 24, room.Width * 0.42f);
-        var spriteRoom = SKRect.Create(room.Left + 18, room.MidY - side / 2, side, side);
+        const float name = 40, text = 32, between = 22;
+        // The sprite and its three lines sit together in the middle of the card, however long the lines are.
+        var room4Text = room.Width - 36 - side - between;
+        var nick = SummaryInk.Fit(info.Nickname, name, room4Text);
+        var level = $"Lv. {info.Level}";
+        var ot = Ot(entry, bank) is { Length: > 0 } trainer ? SummaryInk.Fit($"OT {trainer}", text, room4Text) : null;
+        var textWidth = Math.Max(SummaryInk.Width(nick, name), Math.Max(SummaryInk.Width(level, text), ot is null ? 0 : SummaryInk.Width(ot, text)));
+        var left = room.MidX - (side + between + textWidth) / 2;
+        var spriteRoom = SKRect.Create(left, room.MidY - side / 2, side, side);
         PaintSprite(canvas, spriteRoom, info.Look);
 
-        var x = spriteRoom.Right + 22;
-        var width = room.Right - x - 18;
-        const float name = 40, text = 32;
+        var x = spriteRoom.Right + between;
         var gap = SummaryInk.Leading(text);
-        var y = room.MidY - gap;
-        SummaryInk.Draw(canvas, SummaryInk.Fit(info.Nickname, name, width), x, SummaryInk.Center(y, name), name, EditorPaint.Value);
+        // Two lines or three, centred on the card's middle.
+        var y = room.MidY - (ot is null ? gap / 2 : gap);
+        SummaryInk.Draw(canvas, nick, x, SummaryInk.Center(y, name), name, EditorPaint.Value);
         y += gap;
-        SummaryInk.Draw(canvas, $"Lv. {info.Level}", x, SummaryInk.Center(y, text), text, EditorPaint.ExpInk);
+        SummaryInk.Draw(canvas, level, x, SummaryInk.Center(y, text), text, EditorPaint.ExpInk);
         y += gap;
-        if (Ot(entry, bank) is { Length: > 0 } ot)
-            SummaryInk.Draw(canvas, SummaryInk.Fit($"OT {ot}", text, width), x, SummaryInk.Center(y, text), text, EditorPaint.ExpInk);
+        if (ot is not null) SummaryInk.Draw(canvas, ot, x, SummaryInk.Center(y, text), text, EditorPaint.ExpInk);
     }
 
     /// <summary>The summary screen's sprite, scaled by a whole number so its pixels stay square.</summary>

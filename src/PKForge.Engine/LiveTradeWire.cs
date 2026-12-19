@@ -68,6 +68,16 @@ public static class LiveTradeWire
         return plain;
     }
 
+    /// <summary>The trainer holding the Pokémon in <paramref name="record"/> (the game's own record): its original trainer
+    /// while it is with them, else its handling trainer. For the console's offer, the player; null when unreadable.</summary>
+    public static string? Holder(TradeGame game, byte[] record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        if (Entity(game, record) is not { } entity) return null;
+        var name = entity.CurrentHandler == 0 ? entity.OriginalTrainerName : entity.HandlingTrainerName;
+        return string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+    }
+
     private static PKM? Entity(TradeGame game, byte[] data)
     {
         var copy = data.ToArray();

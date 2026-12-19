@@ -102,6 +102,12 @@ internal sealed class OnlineTradePanel
 
     private PKForge.Engine.TradeGame Game => _session.Game;
 
+    // The player on the Switch: the trainer holding what it offers (its record names them), else the name pokeldn's log
+    // gave the console, else just "your Switch".
+    private string? _player;
+
+    private string Who => _player ?? _session.Trainer ?? "your Switch";
+
     /// <summary>Offers <paramref name="entry"/> (a PokeLDN bank Pokémon) as <paramref name="record"/>, the legal record of
     /// the session's game, sent as that game's console sends it, and opens the trade.</summary>
     public void Offer(BankEntry entry, byte[] record)
@@ -117,6 +123,10 @@ internal sealed class OnlineTradePanel
     private void Open()
     {
         if (_overlay is not null) return;
+        // The cards, captions, status and buttons are this panel's own and outlive a window: each still sits in the last
+        // one's layout, and a view can have only one parent (WinUI throws), so they leave it before the new window.
+        foreach (var view in new View[] { _left, _right, _leftCaption, _rightCaption, _status, .. _buttons })
+            if (view.Parent is Layout layout) layout.Remove(view);
         var sides = new Grid
         {
             ColumnDefinitions = [new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Star)],
@@ -208,7 +218,7 @@ internal sealed class OnlineTradePanel
             return;
         }
         // pokeldn hosts under PKForge's name: the Switch's own trainer comes from pokeldn's log.
-        var who = _session.Trainer ?? "your Switch";
+        var who = Who;
         var mine = _offered?.Info.Nickname ?? "your Pokémon";
         var accepted = _session.Partner.MyAccepted;
         _status.Text = _trading ? "Trading…"
@@ -310,16 +320,17 @@ internal sealed class OnlineTradePanel
             Update();
             return;
         }
-        var who = _session.Trainer is { } trainer ? $"{trainer}'s Switch" : "Your Switch";
+        var who = Capital(Who);
         var read = await Task.Run(() =>
         {
             try
             {
                 if (_engine.TryDescribeEntity(record, who, Game.Format) is not { } info) return null;
+                var holder = PKForge.Engine.LiveTradeWire.Holder(Game, record);
                 bool? legal = null;
                 using (var check = _engine.OpenEntitySession(record, null, Game.Format))
                     if (check is not null) legal = _legality.Analyze(check, 0, 0).Valid;
-                return new { Info = info, Legal = legal };
+                return new { Info = info, Legal = legal, Holder = holder };
             }
             catch (Exception error) when (error is InvalidOperationException or ArgumentException)
             {
@@ -330,10 +341,11 @@ internal sealed class OnlineTradePanel
         if (!ReferenceEquals(_theirsShown, wire)) return;
         _theirs = read is null ? null : _bank.Put(new TradeScreen.Mon(record, read.Info));
         _theirsLegal = read?.Legal;
+        if (read?.Holder is { } player) _player = player;
         Reload();
         Update();
         if (read is not null && _overlay is null && _offered is null)
-            _say($"{_session.Trainer ?? "Your Switch"} offers {read.Info.Nickname}. Pick a Pokémon here and choose Offer for trade.");
+            _say($"{Capital(Who)} offers {read.Info.Nickname}. Pick a Pokémon here and choose Offer for trade.");
     }
 
     private void Reload()
@@ -380,7 +392,7 @@ internal sealed class OnlineTradePanel
         try
         {
             var summaries = IPlatformApplication.Current!.Services.GetRequiredService<IMonSummaryService>();
-            var where = ReferenceEquals(mon, _theirs) ? $"{Capital(_session.Trainer ?? "your Switch")}'s offer" : "Your offer";
+            var where = ReferenceEquals(mon, _theirs) ? $"{Capital(Who)}'s offer" : "Your offer";
             var deck = new SummaryDeck(1, _ => true, 0, (_, legality) => SummaryLoaders.FromBank(_bank, _engine, summaries, mon, legality), where);
             await MonSummaryScreen.ShowAsync(_host, _sprites, deck);
         }
@@ -427,13 +439,13 @@ internal sealed class OnlineTradePanel
             }
             Close();
             // What came over is the record itself: it stands in when the Switch's offer was not read in time.
-            if (got is null && _engine.TryDescribeEntity(record, _session.Trainer ?? "Your Switch", Game.Format) is { } info)
+            if (got is null && _engine.TryDescribeEntity(record, Capital(Who), Game.Format) is { } info)
                 got = _bank.Put(new TradeScreen.Mon(record, info));
             if (sent is null || got is null)
                 AppLog.Warn("trade", $"No trade scene: {(sent is null ? "what was sent" : "what came over")} isn't known.");
             else
                 await TradeOverlay.PlayAsync(_host, new TradeOverlay.Side(sent, _bank.GetData(sent.Id)), new TradeOverlay.Side(got, _bank.GetData(got.Id)),
-                    $"{got.Info.Nickname} came over from {_session.Trainer ?? "your Switch"}!", _sprites,
+                    $"{got.Info.Nickname} came over from {Who}!", _sprites,
                     DateTime.UtcNow.AddSeconds(PKForge.Engine.TradeGames.ArrivalSeconds(Game)), null);
             // What came over takes the sent Pokémon's slot.
             if (sentFrom is not null) await _bankView.SwapInAsync(sentFrom.Id, kept);
@@ -467,7 +479,7 @@ internal sealed class OnlineTradePanel
         var height = surface.Height / unit;
         var face = BoxBrowserPage.PixelTypeface();
         const float text = 30;
-        var who = _session.Trainer ?? "your Switch";
+        var who = Who;
 
         EditorPaint.PaintSection(canvas, new SKRect(0, 28, width, 92), "Link Trade", face, 1);
         var y = 92 + SummaryInk.Leading(text);

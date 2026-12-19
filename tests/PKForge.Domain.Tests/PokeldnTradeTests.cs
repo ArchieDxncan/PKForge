@@ -194,4 +194,12 @@ public sealed class PokeldnOnlineHostTests
     [InlineData("[sv] 169.254.1.2: join request did not parse")]
     [InlineData("[online] connected to PKForge")]
     public void Lines_before_the_Switch_is_in_say_nothing(string line) => Assert.Null(PokeldnTrade.Read(line));
+
+    [Theory]
+    [InlineData("[sw] 192.168.1.5 seated at LDN node 1 (b'Archie')", "Archie")]
+    [InlineData("[sw] 192.168.1.5 seated at LDN node 1 (b'Archie\\x00\\x00')", "Archie")]
+    [InlineData("[sw] 192.168.1.5 seated at LDN node 1 (b'Jos\\xc3\\xa9')", "José")]
+    [InlineData("[sw] 192.168.1.5 seated at LDN node 1 ('Archie')", "Archie")]
+    public void The_Switchs_name_is_read_from_pythons_bytes(string line, string name) =>
+        Assert.Equal(name, PokeldnTrade.Read(line)?.Trainer);
 }
