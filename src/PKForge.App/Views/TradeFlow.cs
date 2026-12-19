@@ -69,7 +69,7 @@ internal static class TradeFlow
     /// returning the status line. Returns the status line, or null when nothing was tried.
     /// </summary>
     public static Task<string?> FromSaveAsync(Grid host, IBankService bank, string nickname, string source, byte[] data, string? format,
-        TradeGame game, bool leafGreen, Func<byte[], string, Task<string>> settle) =>
+        TradeGame game, bool? leafGreen, Func<byte[], string, Task<string>> settle) =>
         RunAsync(host, bank, [new Outgoing(nickname, source, () => (data, format), _ => (data, format, null))], fromTransfer: null, [game],
             preset: game, presetLeafGreen: leafGreen, toSave: async received =>
             {
@@ -81,7 +81,7 @@ internal static class TradeFlow
             });
 
     /// <summary>The Switch game an open save trades as through pokeldn (Windows, with pokeldn downloaded), or null.</summary>
-    internal static (TradeGame Game, bool LeafGreen)? GameOfSave(ISaveEngineSession? session) =>
+    internal static (TradeGame Game, bool? LeafGreen)? GameOfSave(ISaveEngineSession? session) =>
         Pokeldn.Available && session is not null ? TradeGames.ForSave(session.Snapshot.Format, session.GameNames) : null;
 
     /// <summary>

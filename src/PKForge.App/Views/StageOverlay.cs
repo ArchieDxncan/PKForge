@@ -48,7 +48,7 @@ internal sealed class StageOverlay
     private readonly Grid _host;
     private readonly Scene _scene;
     private readonly SKCanvasView _canvas = new() { EnableTouchEvents = true, ZIndex = 60 };
-    private readonly FrameInvalidator _frame;
+    private readonly SceneTicker _frame;
     private readonly PadOverlay _buttons;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly SKPaint _dot = new() { IsAntialias = false };
@@ -107,12 +107,13 @@ internal sealed class StageOverlay
     {
         _host = host;
         _scene = scene;
-        _frame = new FrameInvalidator(_canvas);
+        _frame = new SceneTicker(_canvas, host.Dispatcher, EvolutionScenePaint.FramesPerSecond);
         host.Add(_canvas);
         Grid.SetRowSpan(_canvas, Math.Max(1, host.RowDefinitions.Count));
         Grid.SetColumnSpan(_canvas, Math.Max(1, host.ColumnDefinitions.Count));
         _canvas.PaintSurface += Paint;
         _canvas.Touch += Touch;
+        _frame.Start();
         // Every button skips it, and none reaches the page while it plays.
         _buttons = new PadOverlay(Skip, Skip, _ => { Skip(); return true; });
         // The scene says it: the page's notice of the same thing does not sit over it.
@@ -195,7 +196,6 @@ internal sealed class StageOverlay
             EvolutionScenePaint.Caption(canvas, line, SKPoint.Empty, scale, _scene.Line, BoxBrowserPage.PixelTypeface(),
                 letters >= 4 ? letters - 1 : letters);
         }
-        _frame.Request();
     }
 
     private void Finish()
@@ -205,6 +205,7 @@ internal sealed class StageOverlay
         if (_current == this) _current = null;
         _scene.Ended?.Invoke();
         _buttons.Dispose();
+        _frame.Stop();
         _canvas.PaintSurface -= Paint;
         _canvas.Touch -= Touch;
         _canvas.InputTransparent = true;

@@ -19,7 +19,7 @@ public sealed class BadAppleEgg : IPadHandler
     private readonly Grid _overlay;
     private readonly GamepadRouter? _router;
     private readonly SKCanvasView _canvas;
-    private readonly FrameInvalidator _frame;
+    private readonly SceneTicker _frame;
     private readonly BadAppleFrames _frames;
     private readonly BadApplePainter _painter;
     private readonly SKFont _font = new(BoxBrowserPage.PixelTypeface(), 20);
@@ -63,7 +63,7 @@ public sealed class BadAppleEgg : IPadHandler
             args.Handled = true;
             if (args.ActionType == SKTouchAction.Released) Close();
         };
-        _frame = new FrameInvalidator(_canvas);
+        _frame = new SceneTicker(_canvas, host.Dispatcher, Math.Max(1, _frames.Fps));
         _overlay = new Grid { BackgroundColor = Colors.Transparent, Children = { _canvas } };
         Grid.SetRowSpan(_overlay, Math.Max(1, host.RowDefinitions.Count));
         Grid.SetColumnSpan(_overlay, Math.Max(1, host.ColumnDefinitions.Count));
@@ -104,7 +104,7 @@ public sealed class BadAppleEgg : IPadHandler
             AppLog.Warn("about", $"The easter egg plays without its song: {error.Message}");
         }
         _clock.Start();
-        _frame.Request();
+        MainThread.BeginInvokeOnMainThread(() => { if (!_closed) _frame.Start(); });
     }
 
     public bool OnPadButton(PadButton button)
@@ -119,6 +119,7 @@ public sealed class BadAppleEgg : IPadHandler
         _closed = true;
         App.Suspended -= Close;
         _router?.Remove(this);
+        _frame.Stop();
         _host.Remove(_overlay);
         _song?.Stop();
         _song?.Release();
@@ -142,6 +143,5 @@ public sealed class BadAppleEgg : IPadHandler
             return;
         }
         _painter.Paint(canvas, new SKRect(0, 0, args.Info.Width, args.Info.Height), _frames, _font, theme);
-        _frame.Request();
     }
 }

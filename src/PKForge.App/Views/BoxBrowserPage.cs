@@ -4333,7 +4333,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     }
 
     /// <summary>The Switch game this save trades as through pokeldn (Windows, with pokeldn downloaded), or null.</summary>
-    private (PKForge.Engine.TradeGame Game, bool LeafGreen)? TradeGameOfSave() => TradeFlow.GameOfSave(_sessionsFor());
+    private (PKForge.Engine.TradeGame Game, bool? LeafGreen)? TradeGameOfSave() => TradeFlow.GameOfSave(_sessionsFor());
 
     /// <summary>Trades this slot's Pokémon with the same game on the Switch: what comes back takes its slot.</summary>
     private async Task TradeSlotAsync(int slot, string nickname)

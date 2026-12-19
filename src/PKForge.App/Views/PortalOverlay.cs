@@ -25,7 +25,7 @@ internal sealed class PortalOverlay
 
     private readonly SKCanvasView _canvas;
     private readonly SKCanvasView _source;
-    private readonly FrameInvalidator _frame;
+    private readonly SceneTicker _frame;
     private readonly PadOverlay _buttons;
     private readonly PortalMember[] _members;
     private readonly PortalMon[] _mons;
@@ -176,7 +176,7 @@ internal sealed class PortalOverlay
         _canvas.Touch += Touch;
         _canvas.InputTransparent = false;
         _canvas.IsVisible = true;
-        _canvas.InvalidateSurface();
+        _frame.Start();
         // Every button skips it, and none reaches the page while it plays.
         _buttons = new PadOverlay(Finish, Finish, _ => { Finish(); return true; });
         // If the screen stops painting (the page left), the portal still gives the buttons back.
@@ -187,7 +187,7 @@ internal sealed class PortalOverlay
     // again: no view is added to or taken off the page on each transfer.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Grid, Surface> Surfaces = new();
 
-    private sealed record Surface(SKCanvasView Canvas, FrameInvalidator Frame);
+    private sealed record Surface(SKCanvasView Canvas, SceneTicker Frame);
 
     private static Surface Attach(Grid host)
     {
@@ -195,7 +195,7 @@ internal sealed class PortalOverlay
         host.Add(canvas);
         Grid.SetRowSpan(canvas, Math.Max(1, host.RowDefinitions.Count));
         Grid.SetColumnSpan(canvas, Math.Max(1, host.ColumnDefinitions.Count));
-        return new Surface(canvas, new FrameInvalidator(canvas));
+        return new Surface(canvas, new SceneTicker(canvas, host.Dispatcher, PortalPaint.FramesPerSecond));
     }
 
     private void Touch(object? sender, SKTouchEventArgs args)
@@ -244,7 +244,6 @@ internal sealed class PortalOverlay
         canvas.Scale(_artScale * density);
         PortalPaint.Draw(canvas, _pad, _star, _members, _centre, tick, _dot);
         canvas.Restore();
-        _frame.Request();
     }
 
     private void Finish()
@@ -253,6 +252,7 @@ internal sealed class PortalOverlay
         _done = true;
         if (_current == this) _current = null;
         _buttons.Dispose();
+        _frame.Stop();
         _canvas.PaintSurface -= Paint;
         _canvas.Touch -= Touch;
         _canvas.InputTransparent = true;

@@ -48,15 +48,22 @@ public static class TradeGames
         _ => GameVersion.ZA,
     };
 
+    /// <summary>Gen 3's games that trade with FireRed/LeafGreen: those two, Ruby, Sapphire, Emerald, Colosseum and XD.</summary>
+    private static readonly HashSet<string> Gen3Names =
+        [.. new[] { GameVersion.R, GameVersion.S, GameVersion.E, GameVersion.FR, GameVersion.LG, GameVersion.COLO, GameVersion.XD }
+            .Select(GameInfo.GetVersionName)];
+
     /// <summary>
-    /// The game an open save is, of those pokeldn trades with, from its records' context (the snapshot's Format) and
-    /// the games it can be: null for any other (Gen 3's other games and ROM hacks included). <c>LeafGreen</c> is true
-    /// for a LeafGreen save.
+    /// The game an open save trades with, of those pokeldn trades with, from its records' context (the snapshot's
+    /// Format) and the games it can be: Gen 3's own games (Ruby, Sapphire, Emerald, Colosseum, XD) trade with
+    /// FireRed/LeafGreen; null for any other (ROM hacks included). <c>LeafGreen</c> is true for a LeafGreen save, false
+    /// for FireRed, and null when the Switch's game is still to be asked.
     /// </summary>
-    public static (TradeGame Game, bool LeafGreen)? ForSave(string context, IReadOnlyList<string> gameNames) => context switch
+    public static (TradeGame Game, bool? LeafGreen)? ForSave(string context, IReadOnlyList<string> gameNames) => context switch
     {
-        "Gen3" when gameNames.Contains("FireRed") || gameNames.Contains("LeafGreen") =>
-            (FireRedLeafGreen, !gameNames.Contains("FireRed")),
+        "Gen3" when gameNames.Any(Gen3Names.Contains) =>
+            (FireRedLeafGreen, gameNames.Contains(GameInfo.GetVersionName(GameVersion.LG)) ? true
+                : gameNames.Contains(GameInfo.GetVersionName(GameVersion.FR)) ? false : null),
         "Gen7b" => (LetsGo, false),
         "Gen8" => (SwordShield, false),
         "Gen8b" => (BrilliantDiamond, false),
@@ -83,7 +90,8 @@ public static class TradeGames
         var home = HomeGameOf(origin);
         if (home is not null) return [.. All.Where(g => HomeLinked.Contains(g.Key) || g.Released >= home.Released)];
         var released = Released(origin);
-        return [.. All.Where(game => game.Released >= released && Takes(game, origin))];
+        // Gen 3's games all trade with each other: Emerald, though newer, trades with FireRed/LeafGreen.
+        return [.. All.Where(game => (game.Released >= released || game == FireRedLeafGreen) && Takes(game, origin))];
     }
 
     /// <summary>The HOME-linked game <paramref name="origin"/> belongs to, or null.</summary>
