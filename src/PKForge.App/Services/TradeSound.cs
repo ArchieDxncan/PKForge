@@ -37,7 +37,7 @@ public static class TradeSound
         }
     }
 
-    /// <summary>Plays one of the made effects (the chime and fanfare, from <see cref="SceneMusic"/>), on the main thread.</summary>
+    /// <summary>Plays one of the made effects (the chime, from <see cref="TradeMusic"/>), on the main thread.</summary>
     public static void PlayEffect(TradeCue cue) => MainThread.BeginInvokeOnMainThread(() =>
     {
         try

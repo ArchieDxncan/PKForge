@@ -86,10 +86,11 @@ Pokémon © Nintendo / Game Freak / The Pokémon Company.
 
 ## Achievement and evolution sounds (Resources/Sounds)
 
-`gym-badge.m4a` is the gym badge fanfare of Pokémon Crystal, rendered from the scores in
-[pret/pokecrystal](https://github.com/pret/pokecrystal). `evolution-music.m4a` is the Pokémon
-evolution theme. The chime and fanfare that follow it are PKForge's own, made in code
-(`PKForge.Domain/TradeSounds.cs`). Pokémon © Nintendo / Game Freak /
+`gym-badge.m4a` is the gym badge fanfare of Pokémon Crystal, and `evolution.m4a` its evolution
+music, chime and fanfare, rendered from the scores in
+[pret/pokecrystal](https://github.com/pret/pokecrystal). `trade-music.m4a`, the trade scene's
+music, is the Pokémon evolution theme; the trade scene's sound effects are PKForge's own, made
+in code (`PKForge.Domain/TradeSounds.cs`). Pokémon © Nintendo / Game Freak /
 The Pokémon Company.
 
 ## Bad Apple!! (Resources/BadApple)

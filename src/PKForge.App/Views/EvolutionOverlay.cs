@@ -8,8 +8,8 @@ namespace PKForge.App.Views;
 /// <summary>
 /// The evolution scene (<see cref="EvolutionScenePaint"/>) played over a page once an evolution
 /// has been written: the silhouettes trade places, the stage flashes, the new Pokémon appears
-/// in colour and the line says what happened. It lasts three seconds, five with its music
-/// (<see cref="SceneMusic"/>), which stops with it. It plays on Full and Reduced; with
+/// in colour and the line says what happened. It lasts three seconds, five with its sound
+/// (<see cref="GameSound.Evolution"/>), which stops with it. It plays on Full and Reduced; with
 /// Animations Off the caller says it in words.
 /// </summary>
 internal static class EvolutionOverlay
@@ -28,13 +28,12 @@ internal static class EvolutionOverlay
         StageOverlay.Stop();
         var from = await Task.Run(() => new EvolutionMon(before));
         var into = await Task.Run(() => new EvolutionMon(after));
-        // The music starts last, so the scene's clock starts with it: the chime rings as the new Pokémon shows.
-        var music = SceneMusic.Begin();
-        music?.RevealAfter(TimeSpan.FromSeconds(EvolutionScenePaint.RevealAt / (double)EvolutionScenePaint.FramesPerSecond));
-        return new StageOverlay.Scene(music is null ? EvolutionScenePaint.Length : EvolutionScenePaint.LengthWithSound,
+        // The sound is opened last, so the scene's clock starts with it.
+        var sound = await GameSound.Evolution.StartAsync();
+        return new StageOverlay.Scene(sound is null ? EvolutionScenePaint.Length : EvolutionScenePaint.LengthWithSound,
             EvolutionScenePaint.ScaleFor,
             (c, width, height, tick, dot) => EvolutionScenePaint.Draw(c, width, height, from, into, choice.Line.Length, tick, dot),
-            choice.Line, () => music?.End(),
+            choice.Line, GameSound.Evolution.Stop,
             () =>
             {
                 from.Dispose();

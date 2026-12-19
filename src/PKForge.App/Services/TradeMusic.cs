@@ -3,18 +3,15 @@ using PKForge.Domain;
 namespace PKForge.App.Services;
 
 /// <summary>
-/// The evolution music under the evolution and trade scenes: the player's own music fades out where it is, the
-/// evolution theme (<c>Resources/Sounds/evolution-music.m4a</c>) fades in and loops; as the new Pokémon shows it
-/// stops and the chime and fanfare play (<see cref="TradeSounds"/>); when the scene ends the player's music fades
-/// back in from its place. Follows the Evolution sound setting (<see cref="GameSound.Evolution"/>).
+/// The trade's music, while the trade scene plays: the player's own music fades out where it is, the trade music
+/// (<c>Resources/Sounds/trade-music.m4a</c>) fades in and loops, a chime rings as what came over shows in colour,
+/// and when the scene ends the trade music fades out as the player's music fades back in from its place.
 /// </summary>
-public sealed class SceneMusic
+public sealed class TradeMusic
 {
-    private const string Asset = "evolution-music.m4a";
+    private const string Asset = "trade-music.m4a";
     private const int FadeSteps = 12, FadeStepMs = 40;
     private const float Gain = 0.64f;
-    /// <summary>From the chime to the fanfare.</summary>
-    private static readonly TimeSpan FanfareAfter = TimeSpan.FromSeconds(0.55);
 
     private readonly CancellationTokenSource _ended = new();
     private AudioVoice? _voice;
@@ -22,28 +19,24 @@ public sealed class SceneMusic
     private static MusicPlayer? Music =>
         IPlatformApplication.Current?.Services.GetService<IMusicPlayer>() as MusicPlayer;
 
-    private SceneMusic() { }
+    private TradeMusic() { }
 
-    /// <summary>Sets the player's music aside and starts the evolution theme; null when the Evolution sound is off.</summary>
-    public static SceneMusic? Begin()
+    /// <summary>Sets the player's music aside and starts the trade music.</summary>
+    public static TradeMusic Begin()
     {
-        if (!GameSound.Evolution.IsOn) return null;
-        var music = new SceneMusic();
+        var music = new TradeMusic();
         Music?.SetAside(true);
         _ = music.StartAsync();
         return music;
     }
 
-    /// <summary>The new Pokémon shows <paramref name="after"/> from now: the theme stops then, for the chime and fanfare.</summary>
+    /// <summary>What came over shows <paramref name="after"/> from now: the chime rings then, over the music.</summary>
     public void RevealAfter(TimeSpan after) => _ = Task.Run(async () =>
     {
         try
         {
             if (after > TimeSpan.Zero) await Task.Delay(after, _ended.Token);
-            MainThread.BeginInvokeOnMainThread(() => { if (!_ended.IsCancellationRequested) _ = FadeOutAsync(fast: true); });
             TradeSound.PlayEffect(TradeCue.Chime);
-            await Task.Delay(FanfareAfter, _ended.Token);
-            TradeSound.PlayEffect(TradeCue.Fanfare);
         }
         catch (OperationCanceledException)
         {
@@ -51,12 +44,12 @@ public sealed class SceneMusic
         }
     });
 
-    /// <summary>The scene ended: the theme fades out (if it still plays) and the player's music comes back.</summary>
+    /// <summary>The scene ended: the trade music fades out and the player's music comes back.</summary>
     public void End()
     {
         if (_ended.IsCancellationRequested) return;
         _ended.Cancel();
-        _ = FadeOutAsync(fast: false);
+        _ = FadeOutAsync();
         Music?.SetAside(false);
     }
 
@@ -75,7 +68,7 @@ public sealed class SceneMusic
                 voice.SeekTo(0);
                 voice.Start();
             };
-            voice.Failed += message => AppLog.Warn("sound", $"The evolution music stopped: {message}");
+            voice.Failed += message => AppLog.Warn("sound", $"The trade music stopped: {message}");
             _voice = voice;
             voice.Start();
             for (var step = 1; step <= FadeSteps && _voice == voice; step++)
@@ -90,25 +83,24 @@ public sealed class SceneMusic
 #endif
             )
         {
-            AppLog.Warn("sound", $"The evolution music could not play: {error.Message}");
+            AppLog.Warn("sound", $"The trade music could not play: {error.Message}");
         }
     }
 
-    private async Task FadeOutAsync(bool fast)
+    private async Task FadeOutAsync()
     {
         if (_voice is not { } voice) return;
         _voice = null;
-        var steps = fast ? FadeSteps / 2 : FadeSteps;
-        for (var step = steps - 1; step >= 0; step--)
+        for (var step = FadeSteps - 1; step >= 0; step--)
         {
-            voice.SetVolume(Gain * step / steps);
+            voice.SetVolume(Gain * step / FadeSteps);
             await Task.Delay(FadeStepMs);
         }
         voice.Stop();
         voice.Release();
     }
 
-    /// <summary>A player cannot read the app package's compressed assets: the theme plays from a copy in the cache.</summary>
+    /// <summary>A player cannot read the app package's compressed assets: the music plays from a copy in the cache.</summary>
     private static async Task<string> CopyAsync()
     {
         var path = Path.Combine(FileSystem.CacheDirectory, Asset);

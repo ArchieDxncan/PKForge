@@ -11,10 +11,10 @@ public sealed class GameSound
     public static GameSound Achievement { get; } = new("achievement_sound", "gym-badge.m4a", TimeSpan.FromSeconds(5));
 
     /// <summary>
-    /// The Evolution sound setting: whether the evolution and trade scenes play the evolution music, chime and
-    /// fanfare (<see cref="SceneMusic"/>, which plays them; this sound itself is never played).
+    /// The evolution scene: the evolution music, the evolved chime as the new Pokémon appears
+    /// (1.93 s) and the fanfare under its line (5.41 s in all, <see cref="Chrome.EvolutionScenePaint.LengthWithSound"/>).
     /// </summary>
-    public static GameSound Evolution { get; } = new("evolution_sound", "evolution-music.m4a", TimeSpan.FromSeconds(7));
+    public static GameSound Evolution { get; } = new("evolution_sound", "evolution.m4a", TimeSpan.FromSeconds(7));
 
     private const float Gain = 0.64f;
 
