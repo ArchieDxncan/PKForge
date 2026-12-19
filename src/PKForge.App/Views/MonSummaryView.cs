@@ -1138,16 +1138,35 @@ public sealed class MonSummaryView : ContentView
     // Pokémon History records read for this view, by identity: one disk read per Pokémon shown.
     private readonly Dictionary<string, PokemonHistoryRecord?> _histories = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// The Pokémon's Pokémon History, once read: the first time a Pokémon's Origin page is drawn it is looked up off the
+    /// UI thread (finding it reads the history folder), the page showing without it meanwhile and redrawn with it.
+    /// </summary>
     private PokemonHistoryRecord? HistoryOf(MonSummary s)
     {
         if (s.HistoryKey is not { } key) return null;
-        if (!_histories.TryGetValue(key, out var record))
+        if (_histories.TryGetValue(key, out var record)) return record;
+        if (_historyLoading.Add(key)) _ = LoadHistoryAsync(key);
+        return null;
+    }
+
+    private readonly HashSet<string> _historyLoading = new(StringComparer.Ordinal);
+
+    private async Task LoadHistoryAsync(string key)
+    {
+        PokemonHistoryRecord? record;
+        try { record = await Task.Run(() => PokemonHistorySetting.Store.Find([key])); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            try { record = PokemonHistorySetting.Store.Find([key]); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { record = null; }
-            _histories[key] = record;
+            AppLog.Warn("history", $"Pokémon History could not be read: {error.Message}");
+            record = null;
         }
-        return record;
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            _histories[key] = record;
+            _historyLoading.Remove(key);
+            if (record is { Trips.Count: > 0 } && _pageKind == SummaryPage.Origin && _summary?.HistoryKey == key) RefreshPage(resetScroll: false);
+        });
     }
 
     /// <summary>The games a Pokémon has travelled between (Pokémon History), newest trip first.</summary>

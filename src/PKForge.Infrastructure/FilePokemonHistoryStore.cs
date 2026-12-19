@@ -7,7 +7,9 @@ namespace PKForge.Infrastructure;
 /// Pokémon History on disk: one small JSON per Pokémon (<c>&lt;id&gt;.json</c>, the copies' bytes
 /// inline as base64) under app data's <c>pokemon-history/</c>. Writes go through a temporary file,
 /// so a record is either the old one or the new one. Records are read when asked for (the folder
-/// mirror and data imports change files underneath), so nothing here goes stale.
+/// mirror and data imports change files underneath), so nothing here goes stale; to find one, an
+/// index of each file's identities is kept, read again only for a file whose size or time changed,
+/// so a lookup reads just the files that match rather than every record in full.
 /// </summary>
 public sealed class FilePokemonHistoryStore(string directory) : IPokemonHistoryStore
 {
@@ -15,6 +17,12 @@ public sealed class FilePokemonHistoryStore(string directory) : IPokemonHistoryS
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly Lock _gate = new();
+    private readonly Lock _indexGate = new();
+    // Each file's identities, with the size and time they were read at.
+    private readonly Dictionary<string, (DateTime Written, long Length, string[] Souls)> _index = new(StringComparer.Ordinal);
+
+    /// <summary>Just a record's identities: the rest (the copies' bytes) is skipped over.</summary>
+    private sealed record Identities(List<string>? Souls);
 
     public string Directory => directory;
 
@@ -26,7 +34,10 @@ public sealed class FilePokemonHistoryStore(string directory) : IPokemonHistoryS
     public PokemonHistoryRecord? Find(IEnumerable<string> souls)
     {
         var wanted = souls.ToHashSet(StringComparer.Ordinal);
-        var matches = Files().Where(file => file.Record.Souls.Any(wanted.Contains))
+        var matches = Matching(wanted)
+            .Select(path => (Name: Path.GetFileNameWithoutExtension(path), Record: Read(path)))
+            .Where(file => file.Record is not null && file.Record.Souls.Any(wanted.Contains))
+            .Select(file => (file.Name, Record: file.Record!))
             .OrderBy(file => file.Name == file.Record.Id ? 0 : 1)
             .ThenBy(file => file.Name, StringComparer.Ordinal)
             .Select(file => file.Record)
@@ -47,6 +58,41 @@ public sealed class FilePokemonHistoryStore(string directory) : IPokemonHistoryS
             if (Path.GetDirectoryName(path) != root.TrimEnd(Path.DirectorySeparatorChar))
                 throw new ArgumentException("A Pokémon History record must stay in its folder.", nameof(record));
             AtomicFile.WriteText(path, JsonSerializer.Serialize(record, Json));
+        }
+    }
+
+    /// <summary>The files whose identities include any of <paramref name="wanted"/>, by the index, brought up to date
+    /// first: a file new or changed since it was read is read again (its identities only), one gone is dropped.</summary>
+    private List<string> Matching(HashSet<string> wanted)
+    {
+        var folder = new DirectoryInfo(directory);
+        if (!folder.Exists) return [];
+        lock (_indexGate)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var file in folder.EnumerateFiles("*.json"))
+            {
+                seen.Add(file.FullName);
+                if (_index.TryGetValue(file.FullName, out var known) && known.Written == file.LastWriteTimeUtc && known.Length == file.Length)
+                    continue;
+                _index[file.FullName] = (file.LastWriteTimeUtc, file.Length, SoulsIn(file.FullName));
+            }
+            foreach (var gone in _index.Keys.Where(path => !seen.Contains(path)).ToList()) _index.Remove(gone);
+            return [.. _index.Where(entry => entry.Value.Souls.Any(wanted.Contains)).Select(entry => entry.Key)];
+        }
+    }
+
+    /// <summary>A record file's identities, or none when it can't be read as one.</summary>
+    private static string[] SoulsIn(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return JsonSerializer.Deserialize<Identities>(stream, Json)?.Souls?.Where(soul => soul is not null).ToArray() ?? [];
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            return [];
         }
     }
 

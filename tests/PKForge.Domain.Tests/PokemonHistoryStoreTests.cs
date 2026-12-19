@@ -31,6 +31,28 @@ public sealed class PokemonHistoryStoreTests : IDisposable
     }
 
     [Fact]
+    public void A_record_changed_or_added_underneath_is_found_by_its_new_identities()
+    {
+        var directory = Path.Combine(_root, FilePokemonHistoryStore.Folder);
+        var store = new FilePokemonHistoryStore(directory);
+        var record = Trip(null, ["soul:a"], "White", "PK5", "Emerald", "PK3", Monday, 1);
+        store.Save(record);
+        Assert.Null(store.Find(["soul:b"]));
+
+        // Another writer (the folder mirror, an import) gives the same file a new identity and adds another record.
+        var grown = Trip(null, ["soul:a", "soul:b", "soul:longer"], "White", "PK5", "Emerald", "PK3", Monday, 1) with { Id = record.Id };
+        File.WriteAllText(Path.Combine(directory, record.Id + ".json"), FilePokemonHistoryStore.Serialize(grown));
+        var other = Trip(null, ["soul:c"], "Ruby", "PK3", "White", "PK5", Monday, 2);
+        File.WriteAllText(Path.Combine(directory, other.Id + ".json"), FilePokemonHistoryStore.Serialize(other));
+
+        Assert.Equal(record.Id, store.Find(["soul:b"])?.Id);
+        Assert.Equal(other.Id, store.Find(["soul:c"])?.Id);
+
+        File.Delete(Path.Combine(directory, other.Id + ".json"));
+        Assert.Null(store.Find(["soul:c"]));
+    }
+
+    [Fact]
     public void ADamagedFileIsSkippedNotFatal()
     {
         var directory = Path.Combine(_root, FilePokemonHistoryStore.Folder);
