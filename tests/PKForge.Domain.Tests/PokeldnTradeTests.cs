@@ -146,6 +146,16 @@ public sealed class PokeldnTradeTests
 /// <summary>A trade PKForge plays itself, through pokeldn's online mode.</summary>
 public sealed class PokeldnOnlineHostTests
 {
+    [Fact]
+    public void It_reads_the_console_trainer_line()
+    {
+        var status = PokeldnTrade.Read("[trainer] {\"game\": \"sv\", \"ot\": \"Archie\", \"sid\": 1, \"source\": \"session\", \"tid\": 2}");
+        Assert.NotNull(status);
+        Assert.Equal(PokeldnStage.Connected, status.Stage);
+        Assert.Equal("Archie", status.Trainer);
+        Assert.Null(PokeldnTrade.Read("[trainer] not json"));
+    }
+
     [Theory]
     [InlineData("[sw] the console left after the trade; closing")]
     [InlineData("[pla] the console left after the trade; closing")]

@@ -14,6 +14,9 @@ internal sealed class TradeCard(ISpriteService sprites, Action invalidate)
 {
     private Guid _otFor;
     private string? _ot;
+    // The sprite last drawn and its visible pixels (sprites carry see-through margins), read once per sprite.
+    private SKBitmap? _boundsFor;
+    private SKRectI _bounds;
 
     /// <summary>Paints the card over the whole of <paramref name="surface"/>; <paramref name="empty"/> when there is no Pokémon.</summary>
     public void Paint(SKCanvas canvas, SKImageInfo surface, BankEntry? entry, IBankService? bank, string empty)
@@ -51,11 +54,17 @@ internal sealed class TradeCard(ISpriteService sprites, Action invalidate)
         var level = $"Lv. {info.Level}";
         var ot = Ot(entry, bank) is { Length: > 0 } trainer ? SummaryInk.Fit($"OT {trainer}", text, room4Text) : null;
         var textWidth = Math.Max(SummaryInk.Width(nick, name), Math.Max(SummaryInk.Width(level, text), ot is null ? 0 : SummaryInk.Width(ot, text)));
-        var left = room.MidX - (side + between + textWidth) / 2;
-        var spriteRoom = SKRect.Create(left, room.MidY - side / 2, side, side);
-        PaintSprite(canvas, spriteRoom, info.Look);
+        // Centred on what shows: the sprite's own pixels at the size they are drawn, not the room kept for them.
+        var sprite = Sprite(info.Look);
+        var source = sprite is null ? default : VisibleBounds(sprite);
+        var k = sprite is null || source.Width <= 0 ? 0 : Math.Max(1, MathF.Floor(Math.Min(side / source.Width, side / source.Height)));
+        var drawn = k == 0 ? new SKSize(side, side) : new SKSize(source.Width * k, source.Height * k);
+        var left = room.MidX - (drawn.Width + between + textWidth) / 2;
+        if (sprite is not null && k > 0)
+            canvas.DrawImage(SpriteImages.Of(sprite), SKRect.Create(source.Left, source.Top, source.Width, source.Height),
+                SKRect.Create(left, room.MidY - drawn.Height / 2, drawn.Width, drawn.Height), new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None), null);
 
-        var x = spriteRoom.Right + between;
+        var x = left + drawn.Width + between;
         var gap = SummaryInk.Leading(text);
         // Two lines or three, centred on the card's middle.
         var y = room.MidY - (ot is null ? gap / 2 : gap);
@@ -66,20 +75,25 @@ internal sealed class TradeCard(ISpriteService sprites, Action invalidate)
         if (ot is not null) SummaryInk.Draw(canvas, ot, x, SummaryInk.Center(y, text), text, EditorPaint.ExpInk);
     }
 
-    /// <summary>The summary screen's sprite, scaled by a whole number so its pixels stay square.</summary>
-    private void PaintSprite(SKCanvas canvas, SKRect room, SpriteLook look)
+    /// <summary>The summary screen's sprite (Showdown's front, PKHeX's art when it has none); null while it loads.</summary>
+    private SKBitmap? Sprite(SpriteLook look)
     {
-        if (!sprites.TryGetShowdownFront(look, invalidate, out var sprite)) return;
-        if (sprite is null)
-        {
-            sprite = sprites.GetSprite(look);
-            if (sprite is null) { sprites.Warm(look, invalidate); return; }
-        }
-        var k = Math.Max(1, MathF.Floor(Math.Min(room.Width / sprite.Width, room.Height / sprite.Height)));
-        var w = sprite.Width * k;
-        var h = sprite.Height * k;
-        canvas.DrawImage(SpriteImages.Of(sprite), new SKRect(room.MidX - w / 2, room.MidY - h / 2, room.MidX + w / 2, room.MidY + h / 2),
-            new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None));
+        if (!sprites.TryGetShowdownFront(look, invalidate, out var sprite)) return null;
+        if (sprite is not null) return sprite;
+        sprite = sprites.GetSprite(look);
+        if (sprite is null) sprites.Warm(look, invalidate);
+        return sprite;
+    }
+
+    /// <summary>The sprite's visible pixels (all of it when it has none).</summary>
+    private SKRectI VisibleBounds(SKBitmap sprite)
+    {
+        if (ReferenceEquals(_boundsFor, sprite)) return _bounds;
+        var whole = new SKRectI(0, 0, sprite.Width, sprite.Height);
+        var bounds = StoragePaint.OpaqueBounds(sprite, whole);
+        _boundsFor = sprite;
+        _bounds = bounds.Width > 0 && bounds.Height > 0 ? bounds : whole;
+        return _bounds;
     }
 
     /// <summary>The original trainer's name, read from the record once per Pokémon.</summary>

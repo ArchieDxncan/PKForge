@@ -322,6 +322,8 @@ public sealed class OnlinePartner
         {
             case "offer":
                 var record = Record(Text(msg, "d"));
+                // The same Pokémon offered again stays the same offer (it still has to be confirmed again).
+                if (record is not null && theirs.Offer is { } before && before.AsSpan().SequenceEqual(record)) record = before;
                 _rounds[number] = record is null ? theirs with { Offer = null, Accepted = false } : theirs with { Offer = record, Accepted = false, Refused = "" };
                 if (record is not null) _traded = true;
                 break;

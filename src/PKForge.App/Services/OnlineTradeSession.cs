@@ -31,8 +31,14 @@ public sealed class OnlineTradeSession : IAsyncDisposable
         _relay.Note += line => AppLog.Info("pokeldn", line);
         Partner.Changed += () =>
         {
-            // The Switch putting a Pokémon up is proof it is here, should its joining line have been missed.
-            if (Partner.Theirs.Offer is not null) SwitchHere = true;
+            // The Switch putting a Pokémon up is proof it is here, should its joining line have been missed; and the
+            // Pokémon names its player where pokeldn's log doesn't.
+            if (Partner.Theirs.Offer is { } offer)
+            {
+                SwitchHere = true;
+                if (Trainer is null && PKForge.Engine.LiveTradeWire.FromWire(game, offer) is { } record)
+                    Trainer = PKForge.Engine.LiveTradeWire.Holder(game, record);
+            }
             Changed?.Invoke();
         };
         Partner.Traded += (_, record) => Traded?.Invoke(record);

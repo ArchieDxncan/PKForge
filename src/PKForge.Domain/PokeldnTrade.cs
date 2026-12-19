@@ -161,6 +161,19 @@ public static class PokeldnTrade
         return Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(path)}-{n}{Path.GetExtension(path)}");
     }
 
+    /// <summary>The "ot" of a console trainer line's JSON; null when it has none.</summary>
+    private static string? TrainerOf(string json)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(json);
+            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && document.RootElement.TryGetProperty("ot", out var ot) && ot.ValueKind == System.Text.Json.JsonValueKind.String
+                && ot.GetString() is { Length: > 0 } name ? name.Trim('\0', ' ') : null;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
     /// <summary>What <see cref="Read"/> says when the Switch has left a host's session.</summary>
     public const string SwitchLeft = "Your Switch left. Waiting for it to join again…";
 
@@ -210,6 +223,10 @@ public static class PokeldnTrade
             return new(PokeldnStage.Connected, joined);
         if (text.StartsWith("[za-host] the console at ", StringComparison.Ordinal) && text.Contains(" left;", StringComparison.Ordinal))
             return new(PokeldnStage.Waiting, left);
+
+        // The console's own trainer, from its link data (pokeldn/console_trainer.py; Scarlet/Violet as it joins).
+        if (text.StartsWith("[trainer] ", StringComparison.Ordinal) && TrainerOf(text["[trainer] ".Length..]) is { } player)
+            return new(PokeldnStage.Connected, joined, Trainer: player);
 
         // Either (pokeldn/pokemon.py, save_shown): written before the line, so the file is whole.
         const string shown = "[pokemon] saved the Pokemon the console showed, ";

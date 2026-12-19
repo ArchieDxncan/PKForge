@@ -148,6 +148,22 @@ public sealed class PokeldnOnlineTests
     }
 
     [Fact]
+    public void The_same_Pokemon_offered_again_is_the_same_offer()
+    {
+        var pair = new Pair();
+        pair.Run(4);
+        pair.A.Offer([1, 2, 3]);
+        pair.Run(1);
+        var first = pair.B.Theirs.Offer;
+        pair.A.Offer([1, 2, 3]);
+        pair.Run(1);
+        Assert.Same(first, pair.B.Theirs.Offer);
+        pair.A.Offer([4]);
+        pair.Run(1);
+        Assert.Equal([4], pair.B.Theirs.Offer);
+    }
+
+    [Fact]
     public void An_offer_made_before_pairing_goes_once_paired()
     {
         var pair = new Pair();

@@ -50,6 +50,9 @@ internal sealed class OnlineTradePanel
     private Func<byte[], Task<string>>? _arrive;
     // Who what comes over arrives with (the save's trainer), recorded when it evolves on arriving.
     private string? _receiver;
+    // The trade's screen closing once the trade has ended (with why), and whether it has been told.
+    private readonly Func<string, Task>? _ended;
+    private bool _endTold;
     private byte[]? _theirsShown;
     private BankEntry? _theirs;
     private bool? _theirsLegal;
@@ -60,8 +63,9 @@ internal sealed class OnlineTradePanel
     private (Color? Background, Color? Text)[] _resting = [];
     private int _focus;
 
-    public OnlineTradePanel(Grid host, OnlineTradeSession session, Action<string> say, Action refresh)
+    public OnlineTradePanel(Grid host, OnlineTradeSession session, Action<string> say, Action refresh, Func<string, Task>? ended = null)
     {
+        _ended = ended;
         _host = host;
         _session = session;
         _say = say;
@@ -210,10 +214,17 @@ internal sealed class OnlineTradePanel
     {
         if (_session.Ended is { } ended)
         {
+            // A trade under way finishes its scene first; then the whole trade screen closes.
+            if (_trading) return;
             Close();
             _status.Text = ended;
             Repaint();
             _say(ended);
+            if (!_endTold && _ended is not null)
+            {
+                _endTold = true;
+                _ = _ended(ended);
+            }
             return;
         }
         var theirs = _session.Partner.Theirs;
@@ -300,15 +311,19 @@ internal sealed class OnlineTradePanel
         timer.Start();
         var overlay = Kit.AttachOverlay(host, window, () => linked.TrySetResult(false));
         using var pad = new PadOverlay(() => linked.TrySetResult(false), () => { });
+        // Starting pokeldn, then searching; the trade opens once the Switch has linked and its player is known (by
+        // name from pokeldn, or from the Pokémon they put up, which the Switch always does first).
         void Changed() => MainThread.BeginInvokeOnMainThread(() =>
         {
-            if (session.SwitchHere) linked.TrySetResult(true);
+            if (session.SwitchHere && (session.Trainer is not null || session.Partner.Theirs.Offer is not null)) linked.TrySetResult(true);
             else if (session.Ended is { } ended)
             {
                 status.Text = ended;
                 linked.TrySetResult(false);
             }
-            else if (session.Status is { } now) status.Text = now.Text;
+            else if (session.SwitchHere) status.Text = "Linked with your Switch. Pick a Pokémon to trade on it.";
+            else if (session.Status is { Stage: PokeldnStage.Failed } failed) status.Text = failed.Text;
+            else if (session.Status is not null || session.Partner.State == PKForge.Domain.PokeldnOnline.PartnerState.Paired) status.Text = "Searching for a trade partner…";
         });
         session.Changed += Changed;
         Changed();
@@ -406,9 +421,15 @@ internal sealed class OnlineTradePanel
             var warning = _theirsLegal == false ? "\nPKHeX finds what the Switch offers not legal." : "";
             if (!await PadMenu.ConfirmAsync(_host, "Trade?", $"Trade your {_offered.Info.Nickname} for {_theirs.Info.Nickname}?{warning}", "Trade"))
                 return;
-            // The Switch may have changed its offer while this was asked.
-            if (!ReferenceEquals(_session.Partner.Theirs.Offer, _theirsShown)) return;
+            // The Switch may have changed its offer while this was asked (the same Pokémon sent again is no change).
+            if (_session.Partner.Theirs.Offer is not { } now || _theirsShown is null || !now.AsSpan().SequenceEqual(_theirsShown))
+            {
+                AppLog.Info("trade", "Not confirmed: the Switch changed its offer while Trade? was asked");
+                _say($"{Capital(Who)} changed their offer. Look at it, then press Trade again.");
+                return;
+            }
             _session.Partner.Accept();
+            AppLog.Info("trade", $"Confirmed on PKForge: {_offered.Info.Nickname} for {_theirs.Info.Nickname} (round {_session.Partner.Round})");
             SoundEffects.Play(SoundCue.Confirm);
         }
         finally
@@ -508,6 +529,7 @@ internal sealed class OnlineTradePanel
             _theirsShown = null;
             _theirsLegal = null;
             _trading = false;
+            Update();
         }
     }
 

@@ -82,9 +82,13 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     /// </summary>
     public static PairedBoxPage ForGameLive(IServiceProvider services, OnlineTradeSession trade)
     {
-        var page = ForGame(services);
+        var game = services.GetRequiredService<BoxBrowserViewModel>();
+        var title = string.IsNullOrEmpty(game.ConnectedName) ? "Game" : game.ConnectedName;
+        LastGame = services.GetService<ISaveSessionService>()?.Current?.Document.DocumentId;
+        var page = new PairedBoxPage(services, new GameSide(game, services.GetRequiredService<ISaveSessionService>(),
+            services.GetRequiredService<IMonSummaryService>(), title), saveLive: true);
         page._trade = trade;
-        page._tradePanel = new OnlineTradePanel(page._hostGrid, trade, page.Say, page.RefreshRight);
+        page._tradePanel = new OnlineTradePanel(page._hostGrid, trade, page.Say, page.RefreshRight, page.TradeEndedAsync);
         return page;
     }
 
@@ -115,13 +119,23 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             services.GetRequiredService<ISaveEngine>(), services.GetRequiredService<IMonSummaryService>());
         var page = new PairedBoxPage(services, new EmptySide(), bankView: true, left: left);
         page._trade = trade;
-        var panel = new OnlineTradePanel(page._hostGrid, trade, page.Say, page.RefreshRight);
+        var panel = new OnlineTradePanel(page._hostGrid, trade, page.Say, page.RefreshRight, page.TradeEndedAsync);
         panel.Changed += () => MainThread.BeginInvokeOnMainThread(() => page._panel?.InvalidateSurface());
         page._tradePanel = panel;
         return page;
     }
 
     private OnlineTradeSession? _trade;
+
+    /// <summary>The live trade ended: why, when it wasn't ended here, then the whole trade screen closes.</summary>
+    private async Task TradeEndedAsync(string why)
+    {
+        if (!Navigation.NavigationStack.Contains(this)) return;
+        if (why != "The trade ended.") await PadMenu.ShowAsync(_hostGrid, "The trade ended", why, "OK");
+        if (Navigation.NavigationStack.LastOrDefault() != this) return;
+        SoundEffects.Play(SoundCue.StorageLeave);
+        await Navigation.PopAsync();
+    }
     private OnlineTradePanel? _tradePanel;
 
     /// <summary>
@@ -189,6 +203,7 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     /// <summary>The PokeLDN bank read again after a trade, and shown.</summary>
     private void RefreshRight() => MainThread.BeginInvokeOnMainThread(() =>
     {
+        _cursorEntry = null;
         _right.Refresh();
         _bank.Refresh();
         ClampBoxes();
@@ -203,9 +218,12 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     internal static string? LastGame { get; private set; }
 
     /// <param name="left">The left side when it is not the Bank (the PokeLDN bank, on the trade screen).</param>
-    private PairedBoxPage(IServiceProvider services, PairedSide right, bool bankView = false, BankSide? left = null)
+    /// <param name="saveLive">A live trade with the save (<see cref="ForGameLive"/>): the live trade screen's layout, the
+    /// save's box where the PokeLDN bank's is and the trade's panel beside it; the Bank side is left out.</param>
+    private PairedBoxPage(IServiceProvider services, PairedSide right, bool bankView = false, BankSide? left = null, bool saveLive = false)
     {
         _bankView = bankView;
+        _saveLive = saveLive;
         _services = services;
         _sprites = services.GetRequiredService<ISpriteService>();
         _bank = left ?? new BankSide(services.GetRequiredService<IBankService>(), services.GetRequiredService<IGameDataService>(),
@@ -213,11 +231,12 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         _right = right;
         if (right.Kind == PairedSideKind.Empty) _cursor = new PairedSpot(PairedSpot.Left, 0);
         if (right is GameSide game) right.Box = Math.Clamp(game.ViewModel.BoxIndex, 0, right.BoxCount - 1);
-        if (bankView)
+        if (bankView || saveLive)
         {
             _panel = new SKCanvasView { InputTransparent = true };
             _panel.PaintSurface += PaintGuard.Wrap("PairedBoxPage.Panel", PaintPanel);
-            _monPanel = new BankMonPanel(_bank.Bank, _sprites, services.GetRequiredService<IGameDataService>(), () => _panel.InvalidateSurface());
+            if (bankView)
+                _monPanel = new BankMonPanel(_bank.Bank, _sprites, services.GetRequiredService<IGameDataService>(), () => _panel.InvalidateSurface());
         }
         Title = "Pokémon";
         NavigationPage.SetHasNavigationBar(this, false);
@@ -233,11 +252,19 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
             Padding = new Thickness(Design(40), Design(6), Design(40), Design(4)),
             ColumnSpacing = Design(36),
             // The Bank view keeps the classic Bank's proportions: the box, then the narrower panel.
-            ColumnDefinitions = bankView
+            ColumnDefinitions = bankView || saveLive
                 ? [new(new GridLength(1072, GridUnitType.Star)), new(new GridLength(740, GridUnitType.Star))]
                 : [new(GridLength.Star), new(GridLength.Star)],
         };
-        for (var i = 0; i < 2; i++) columns.Add(BuildSide(i), i, 0);
+        if (saveLive)
+        {
+            // The save's box first, then the trade's panel; the Bank side is built but not shown.
+            columns.Add(BuildSide(PairedSpot.Right), 0, 0);
+            BuildSide(PairedSpot.Left);
+            columns.Add(PanelSide(), 1, 0);
+        }
+        else
+            for (var i = 0; i < 2; i++) columns.Add(BuildSide(i), i, 0);
 
         _readout = Kit.LcdLabel(UiTokens.TextBody);
         _readout.FontFamily = DsChrome.PixelFont;
@@ -301,37 +328,57 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
         Grid.SetRow(bar, 1);
         Grid.SetRow(box, 2);
         Grid.SetRow(spaces, 3);
-        if (index == PairedSpot.Right && _panel is not null)
+        // The Bank view: the classic side panel where the second box would be.
+        return index == PairedSpot.Right && _bankView ? PanelSide() : side;
+    }
+
+    /// <summary>The side panel (the Bank's, or a live trade's) where the second box would be, level with the box.</summary>
+    private Grid PanelSide()
+    {
+        var panelSide = new Grid
         {
-            // The Bank view: the classic side panel where the second box would be, level with the box.
-            var panelSide = new Grid
-            {
-                RowDefinitions = [new(GridLength.Auto), new(GridLength.Star)],
-                Children = { new BoxView { HeightRequest = Design(42), Margin = new Thickness(0, 0, 0, Design(4)), Color = Colors.Transparent }, _panel },
-            };
-            _panel.Margin = new Thickness(0, 0, 0, Design(60));
-            Grid.SetRow(_panel, 1);
-            return panelSide;
-        }
-        return side;
+            RowDefinitions = [new(GridLength.Auto), new(GridLength.Star)],
+            Children = { new BoxView { HeightRequest = Design(42), Margin = new Thickness(0, 0, 0, Design(4)), Color = Colors.Transparent }, _panel! },
+        };
+        _panel!.Margin = new Thickness(0, 0, 0, Design(60));
+        Grid.SetRow(_panel, 1);
+        return panelSide;
     }
 
     // ── The Bank view's side panel ───────────────────────────────────────────
 
     private readonly bool _bankView;
+    private readonly bool _saveLive;
+    // A live trade with the save: the Pokémon under the cursor, as the trade panel shows it (read once per slot).
+    private readonly TradeScreen.ScreenBank _cursorBank = new();
+    private (int Box, int Slot, BankEntry? Entry)? _cursorEntry;
     private readonly SKCanvasView? _panel;
     private readonly BankMonPanel? _monPanel;
     private IDispatcherTimer? _factTimer;
 
     /// <summary>The Bank entry the panel shows: the one under the cursor (none on the banner, Box Spaces, or an empty slot).</summary>
-    private BankEntry? PanelEntry =>
-        _cursor is { Side: PairedSpot.Left, InGrid: true } && !_spaces[PairedSpot.Left] ? _bank.Entry(_bank.Box, _cursor.Slot) : null;
+    private BankEntry? PanelEntry => _saveLive ? SaveEntry()
+        : _cursor is { Side: PairedSpot.Left, InGrid: true } && !_spaces[PairedSpot.Left] ? _bank.Entry(_bank.Box, _cursor.Slot) : null;
+
+    /// <summary>The save's Pokémon under the cursor, for the trade panel (none on the banner, Box Spaces or an empty slot).</summary>
+    private BankEntry? SaveEntry()
+    {
+        if (_cursor is not { Side: PairedSpot.Right, InGrid: true } || _spaces[PairedSpot.Right]) return null;
+        var (box, slot) = (_right.Box, _cursor.Slot);
+        if (_cursorEntry is { } known && known.Box == box && known.Slot == slot) return known.Entry;
+        BankEntry? entry = null;
+        if (_right.Read(box, slot) is { } mon
+            && _services.GetRequiredService<ISaveEngine>().TryDescribeEntity(mon.Data, _right.Title, mon.Format) is { } info)
+            entry = _cursorBank.Put(new TradeScreen.Mon(mon.Data, info));
+        _cursorEntry = (box, slot, entry);
+        return entry;
+    }
 
     private void PaintPanel(object? sender, SKPaintSurfaceEventArgs args)
     {
         if (_tradePanel is not null)
         {
-            _tradePanel.PaintSummary(args.Surface.Canvas, args.Info, PanelEntry, _bank.Bank);
+            _tradePanel.PaintSummary(args.Surface.Canvas, args.Info, PanelEntry, _saveLive ? _cursorBank : _bank.Bank);
             return;
         }
         if (_pickGame is { } game)
@@ -443,7 +490,10 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
 
     private void OnGameChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(BoxBrowserViewModel.VisibleSlots) or nameof(BoxBrowserViewModel.Save)) Repaint();
+        if (e.PropertyName is not (nameof(BoxBrowserViewModel.VisibleSlots) or nameof(BoxBrowserViewModel.Save))) return;
+        _cursorEntry = null;
+        Repaint();
+        _panel?.InvalidateSurface();
     }
 
     private void ClampBoxes()
@@ -525,6 +575,8 @@ public sealed class PairedBoxPage : ContentPage, IPadPagingHandler, IPadSoundOwn
     {
         var was = _cursor;
         _cursor = PairedStorage.Step(_cursor, dx, dy, HasRight, ShowsParty(PairedSpot.Right), RightShape);
+        // A live trade with the save shows only the save: the cursor stays on it.
+        if (_saveLive && _cursor.Side == PairedSpot.Left) _cursor = was;
         if (_cursor != was) SoundEffects.Play(SoundCue.CursorMove);
         Repaint();
         LoadInfo();
