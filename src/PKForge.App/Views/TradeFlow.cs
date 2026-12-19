@@ -107,7 +107,7 @@ internal static class TradeFlow
                 var name = engine.TryDescribeEntity(got, $"{game.Name} (trade)", format) is { } info ? info.Nickname : "what came over";
                 string? refusal = null;
                 var placed = await save.RunMutationAsync(s =>
-                    TransferService.TryImport(s, box, slot, got, out refusal, format)
+                    BankTransfers.TryReplace(s, box, slot, got, out refusal, format)
                         ? new GenerationOutcome(true, $"Traded {nickname} for {name}.")
                         : new GenerationOutcome(false, refusal ?? $"{name} can't go in this save."),
                     slot, changeDescription: $"Trade {nickname} for {name} ({BoxBrowserViewModel.SlotLabel(box, slot)})", action: SaveAction.Move);

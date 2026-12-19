@@ -61,6 +61,15 @@ public static class BankTransfers
         return session.ImportSlot(box, slot, bytes, format);
     }
 
+    /// <summary>A trade's arrival into the traded Pokémon's own slot: a party slot is overwritten in place, not appended to.</summary>
+    public static bool TryReplace(ISaveEngineSession session, int box, int slot, byte[] bytes, out string? refusal, string? format = null)
+    {
+        refusal = null;
+        if (session is SaveEngineSession engineSession)
+            return engineSession.ReplaceSlotWithReport(box, slot, bytes, out refusal, format) is not null;
+        return session.ImportSlot(box, slot, bytes, format);
+    }
+
     /// <summary>
     /// Moves (or copies, when <paramref name="releaseSource"/> is null) a whole batch of
     /// <paramref name="count"/> Pokémon. <paramref name="writeDestination"/> takes every one in

@@ -94,4 +94,26 @@ public sealed class Gen3TradeImportTests
         Assert.Equal((int)Species.Espeon, fireRed.Snapshot.Slots.First(s => s.Box == 0 && s.Slot == 0).Species);
         Assert.Equal("PK3", fireRed.ExportSlot(0, 0).Format);
     }
+
+    private static byte[] Pk3(Species species, uint pid)
+    {
+        var pk = new PK3 { Species = (ushort)species, CurrentLevel = 20, OriginalTrainerName = "RED", TID16 = 1, PID = pid, Version = GameVersion.FR };
+        pk.RefreshChecksum();
+        return pk.Data.ToArray();
+    }
+
+    [Fact]
+    public void A_trades_arrival_replaces_the_traded_party_Pokemon_in_place()
+    {
+        using var fireRed = new SaveEngine().OpenBlankSession(GameVersion.FR);
+        Species[] party = [Species.Bulbasaur, Species.Charmander, Species.Squirtle, Species.Pidgey, Species.Rattata, Species.Caterpie];
+        for (var i = 0; i < party.Length; i++)
+            Assert.True(BankTransfers.TryImport(fireRed, -1, i, Pk3(party[i], 0x1000u + (uint)i), out var refusal, "PK3"), refusal);
+
+        Assert.True(BankTransfers.TryReplace(fireRed, -1, 2, Pk3(Species.Pikachu, 0x2000), out var why, "PK3"), why);
+
+        var slots = fireRed.Snapshot.Slots.Where(s => s.Box == -1).OrderBy(s => s.Slot).Select(s => s.Species).ToList();
+        Assert.Equal([(int)Species.Bulbasaur, (int)Species.Charmander, (int)Species.Pikachu, (int)Species.Pidgey, (int)Species.Rattata, (int)Species.Caterpie],
+            slots.Where(s => s is > 0).Select(s => (int)s!).ToList());
+    }
 }

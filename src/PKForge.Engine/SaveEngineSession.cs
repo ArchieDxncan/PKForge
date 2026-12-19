@@ -1716,6 +1716,13 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         ImportCore(box, slot, fileBytes, format, allowBackwards: true, out refusal);
 
     /// <summary>
+    /// As <see cref="ImportSlotWithReport"/>, but a party slot that holds a Pokémon is overwritten where it is instead of
+    /// the arrival joining the end of the party: a trade's arrival takes the traded Pokémon's place.
+    /// </summary>
+    public TransferConversion? ReplaceSlotWithReport(int box, int slot, byte[] fileBytes, out string? refusal, string? format = null) =>
+        ImportCore(box, slot, fileBytes, format, allowBackwards: true, out refusal, replaceParty: true);
+
+    /// <summary>
     /// A Pokémon arriving in Let's Go keeps the moves the game has; each one it does not have is left
     /// blank. The moves are the ones it was sent with: PKHeX's conversion into Let's Go's format leaves
     /// them all empty, and a downgrade would refill them with level-up moves it never knew.
@@ -1734,7 +1741,8 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         return conversion with { Warnings = warnings };
     }
 
-    private TransferConversion? ImportCore(int box, int slot, byte[] fileBytes, string? format, bool allowBackwards, out string? refusal)
+    private TransferConversion? ImportCore(int box, int slot, byte[] fileBytes, string? format, bool allowBackwards, out string? refusal,
+        bool replaceParty = false)
     {
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(fileBytes);
@@ -1783,6 +1791,15 @@ public sealed partial class SaveEngineSession : ISaveEngineSession, IOriginalTra
         // Let's Go data blank), so it keeps the moves it was sent with.
         if (conversion.Entity is PB7 arriving)
             conversion = FitLetsGoMoves(conversion, arriving, fromHome is { Move1: not 0 } ? fromHome : imported);
+        if (box == -1 && replaceParty && slot >= 0 && slot < _save.PartyCount)
+        {
+            _save.SetPartySlotAtIndex(conversion.Entity, slot, ImportReceived);
+            (_save as Cobblemon.SAVCobblemon)?.Arrived(-1, slot);
+            QueueHistory(trip, conversion.Entity);
+            QueueTrail(imported, conversion.Entity);
+            QueueGameBoyOrigin(imported, conversion.Entity);
+            return conversion;
+        }
         if (box == -1)
         {
             if (_save.PartyCount >= 6)
